@@ -6807,14 +6807,11 @@ dependencies = [
  "gpui-component",
  "gpui-kit",
  "gpui-pdf",
- "serde",
- "serde_json",
  "tracing",
  "tracing-subscriber",
  "trellis-core",
  "trellis-pdf",
  "uuid",
- "walkdir",
 ]
 
 [[package]]
@@ -6861,7 +6858,6 @@ dependencies = [
  "objc2-pdf-kit",
  "objc2-quick-look-ui",
  "tempfile",
- "tracing",
  "trellis-core",
 ]
 

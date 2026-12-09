@@ -14,8 +14,7 @@ use gpui::{
     Window, WindowControlArea, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::progress::Progress;
-use gpui_component::{Disableable, Sizable, Size};
+use gpui_component::{Disableable, Sizable};
 use gpui_pdf::{PdfStyle, PdfView};
 use trellis_core::model::{PaperId, ReadingPosition};
 
@@ -392,16 +391,15 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The active tab's viewer above its reading-progress bar.
+    /// The active tab's viewer above a slim footer: the outline toggle and the
+    /// reading position.
     pub fn render_reader(&self, tab: &ReaderTab, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
-        // Read the viewer directly so the bar follows scrolling frame by frame;
-        // the saved progress catches up on the next poll.
+        // Read the viewer directly so the label follows scrolling frame by
+        // frame; the saved progress catches up on the next poll.
         let live = reading_position(tab.view.read(cx)).filter(|_| tab.position.is_some());
-        let pos = live.or(tab.position);
-        let percent = pos.map(ReadingPosition::percent).unwrap_or(0);
-        let label = match pos {
-            Some(pos) => format!("Page {} of {}", pos.page, pos.total),
+        let label = match live.or(tab.position) {
+            Some(pos) => format!("Page {} of {} · {}%", pos.page, pos.total, pos.percent()),
             None => "Opening…".into(),
         };
         div()
@@ -433,23 +431,7 @@ impl Workspace {
                             .disabled(!tab.view.read(cx).has_outline())
                             .on_click(move |_, _, cx| view.update(cx, |v, cx| v.toggle_toc(cx)))
                     })
-                    .child(div().flex_none().w(px(110.)).child(label))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Progress::new("reading-progress")
-                                .with_size(Size::XSmall)
-                                .value(percent as f32)
-                                .color(p.accent)
-                                .accessibility_label(format!("Reading progress for {}", tab.title)),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(40.))
-                            .text_right()
-                            .child(format!("{percent}%")),
-                    ),
+                    .child(label),
             )
     }
 }

@@ -19,7 +19,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "A PDF viewer for GPUI (Trellis fork rendering with PDFium): virtualized pages, text search, highlights, and fillable forms."
+description = "A PDF viewer for GPUI (Trellis fork rendering with PDFium): virtualized pages, text search, and highlights."
 homepage = "https://packetthrower.github.io/zorite/reference/crates/gpui-pdf/"
 readme = "README.md"
 keywords = [
@@ -41,27 +41,12 @@ all-features = true
 
 [features]
 default = []
-forms = ["dep:lopdf"]
 markup = []
 search = ["markup"]
 
 [lib]
 name = "gpui_pdf"
 path = "src/lib.rs"
-
-[[example]]
-name = "dump_outline"
-path = "examples/dump_outline.rs"
-
-[[example]]
-name = "extract_text"
-path = "examples/extract_text.rs"
-required-features = ["markup"]
-
-[[example]]
-name = "forms_check"
-path = "examples/forms_check.rs"
-required-features = ["forms"]
 
 [dependencies.gpui]
 version = "0.3.12"
@@ -78,7 +63,3 @@ version = "0.25"
 [dependencies.log]
 version = "0.4"
 
-[dependencies.lopdf]
-version = "0.47"
-optional = true
-default-features = false

@@ -17,8 +17,8 @@ zoom, search bar, outline panel, selection) is unchanged.
 - PDFium is loaded at runtime. `set_pdfium_search_paths` adds directories to
   look in before the executable's own folder and `../Frameworks`.
 - PDFium is not thread-safe, so every engine call holds one process-wide lock.
-- The `forms` feature (lopdf appearance fixes written for hayro) is left as is
-  but unused by Trellis; its hayro-only rendering test was removed.
+- Removed as unused by Trellis: the `forms` feature (fillable-form support,
+  with its `lopdf` dependency and `src/forms.rs`) and the example programs.
 
 ## Selection menu
 

@@ -7,7 +7,6 @@ publish.workspace = true
 
 [dependencies]
 trellis-core.workspace = true
-tracing.workspace = true
 
 # PDFKit reads text and annotations and renders annotated regions; Quick Look
 # previews files. Both are system frameworks, so Trellis bundles no PDF engine.
