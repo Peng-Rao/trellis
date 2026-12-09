@@ -1540,6 +1540,7 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
+            .relative()
             .bg(p.content)
             .child(
                 div()
@@ -1575,17 +1576,6 @@ impl Workspace {
                             .child(format!("{count}")),
                     ),
             )
-            .when(!self.pdf_reads.is_empty(), |d| {
-                d.child(
-                    div()
-                        .id("pdf-reads")
-                        .flex_none()
-                        .max_h(px(144.))
-                        .overflow_y_scroll()
-                        .pb_2()
-                        .children(self.pdf_reads.iter().cloned()),
-                )
-            })
             .child(
                 div()
                     .id("paper-table")
@@ -1630,6 +1620,27 @@ impl Workspace {
                             .stripe(false),
                     ),
             )
+            // PDFs being read float over the foot of the table, so they come
+            // and go without moving the list.
+            .when(!self.pdf_reads.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("pdf-reads")
+                        .absolute()
+                        .left_3()
+                        .right_3()
+                        .bottom_3()
+                        .max_h(px(144.))
+                        .overflow_y_scroll()
+                        .py_1()
+                        .rounded_lg()
+                        .bg(p.capsule)
+                        .border_1()
+                        .border_color(p.separator.opacity(0.6))
+                        .shadow_lg()
+                        .children(self.pdf_reads.iter().cloned()),
+                )
+            })
     }
 
     fn render_toolbar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

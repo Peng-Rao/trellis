@@ -244,7 +244,9 @@ impl Workspace {
         else {
             return;
         };
-        let progress = self.begin_pdf_read(&path, PdfStage::Opening, cx);
+        // Selecting or opening a paper re-reads it in the background; it is quick,
+        // so it shows no progress row.
+        let (progress, _) = futures::channel::mpsc::unbounded();
         let task = cx.spawn(async move |this, cx| {
             let result = blocking::unblock(move || extract(path, &progress)).await;
             this.update(cx, |ws, cx| match result {
