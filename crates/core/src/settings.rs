@@ -1,0 +1,236 @@
+//! User preferences, stored as TOML beside the library database.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::bibtex::ExportFields;
+use crate::citekey::DEFAULT_PATTERN;
+use crate::template::{DEFAULT_ANNOTATION_TEMPLATE, DEFAULT_METADATA_TEMPLATE};
+
+/// `~/Library/Application Support/Lattice`, or `$LATTICE_DATA_DIR` so the dev
+/// build and tests never touch a real library.
+pub fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("LATTICE_DATA_DIR") {
+        return PathBuf::from(dir);
+    }
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("Lattice")
+}
+
+pub fn database_path(dir: &Path) -> PathBuf {
+    dir.join("library.sqlite")
+}
+
+pub fn settings_path(dir: &Path) -> PathBuf {
+    dir.join("settings.toml")
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OrganizeMode {
+    #[default]
+    Copy,
+    Move,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrganizeScheme {
+    /// Straight into the target folder.
+    Flat,
+    #[default]
+    Year,
+    Collection,
+    AuthorInitial,
+}
+
+impl OrganizeScheme {
+    pub const ALL: [OrganizeScheme; 4] = [
+        OrganizeScheme::Flat,
+        OrganizeScheme::Year,
+        OrganizeScheme::Collection,
+        OrganizeScheme::AuthorInitial,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            OrganizeScheme::Flat => "No subfolders",
+            OrganizeScheme::Year => "By year",
+            OrganizeScheme::Collection => "By collection",
+            OrganizeScheme::AuthorInitial => "By first author's initial",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct General {
+    /// An application bundle path; `None` opens PDFs with the system default.
+    pub pdf_reader: Option<PathBuf>,
+    pub appearance: Appearance,
+    pub organize_enabled: bool,
+    pub organize_on_import: bool,
+    pub organize_dir: Option<PathBuf>,
+    pub organize_mode: OrganizeMode,
+    pub organize_scheme: OrganizeScheme,
+    pub rename_on_import: bool,
+    pub rename_template: String,
+    pub delete_pdf_with_paper: bool,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self {
+            pdf_reader: None,
+            appearance: Appearance::System,
+            organize_enabled: false,
+            organize_on_import: false,
+            organize_dir: None,
+            organize_mode: OrganizeMode::Copy,
+            organize_scheme: OrganizeScheme::Year,
+            rename_on_import: false,
+            rename_template: "{auth}_{year}_{title}".to_string(),
+            delete_pdf_with_paper: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Templates {
+    pub metadata: String,
+    pub annotation: String,
+}
+
+impl Default for Templates {
+    fn default() -> Self {
+        Self {
+            metadata: DEFAULT_METADATA_TEMPLATE.to_string(),
+            annotation: DEFAULT_ANNOTATION_TEMPLATE.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportFormat {
+    /// `.textbundle` when the note carries images, `.md` otherwise.
+    #[default]
+    Auto,
+    Markdown,
+    TextBundle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Citation {
+    pub citekey_pattern: String,
+    /// Assign a citekey to papers that have none when they are added.
+    pub auto_citekey: bool,
+    pub bibtex_fields: ExportFields,
+    pub export_format: ExportFormat,
+    pub include_annotations: bool,
+}
+
+impl Default for Citation {
+    fn default() -> Self {
+        Self {
+            citekey_pattern: DEFAULT_PATTERN.to_string(),
+            auto_citekey: true,
+            bibtex_fields: ExportFields::default(),
+            export_format: ExportFormat::Auto,
+            include_annotations: true,
+        }
+    }
+}
+
+/// Window and table state remembered between launches.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Interface {
+    pub hidden_columns: Vec<String>,
+    pub column_widths: Vec<(String, f32)>,
+    pub sort_column: String,
+    pub sort_ascending: bool,
+    pub sidebar_visible: bool,
+    pub inspector_visible: bool,
+}
+
+impl Default for Interface {
+    fn default() -> Self {
+        Self {
+            hidden_columns: vec!["note".into(), "date_added".into()],
+            column_widths: Vec::new(),
+            sort_column: "title".into(),
+            sort_ascending: true,
+            sidebar_visible: true,
+            inspector_visible: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub general: General,
+    pub templates: Templates,
+    pub citation: Citation,
+    pub interface: Interface,
+}
+
+impl Settings {
+    /// Missing or unreadable settings fall back to defaults; an unreadable file
+    /// is kept aside as `settings.toml.broken` rather than overwritten.
+    pub fn load(dir: &Path) -> Self {
+        let path = settings_path(dir);
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Self::default();
+        };
+        match toml::from_str(&text) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!("settings file unreadable, using defaults: {e}");
+                let _ = std::fs::rename(&path, path.with_extension("toml.broken"));
+                Self::default()
+            }
+        }
+    }
+
+    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        let path = settings_path(dir);
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(tmp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_and_tolerates_missing_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Settings::default();
+        s.general.organize_scheme = OrganizeScheme::Collection;
+        s.save(dir.path()).unwrap();
+        assert_eq!(Settings::load(dir.path()), s);
+        std::fs::write(settings_path(dir.path()), "[general]\nappearance = \"dark\"\n").unwrap();
+        let loaded = Settings::load(dir.path());
+        assert_eq!(loaded.general.appearance, Appearance::Dark);
+        assert_eq!(loaded.templates, Templates::default());
+    }
+}

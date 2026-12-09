@@ -1,0 +1,46 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/pdf", "crates/cli", "app"]
+default-members = ["app", "crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Exact pins: gpui is pre-1.0 and breaks on minor bumps. gpui-kit pins the
+# matching gpui-pre release (0.3.12), gpui-base and gpui-component, and turns on
+# gpui_platform's `font-kit`, without which the macOS backend renders no text.
+[workspace.dependencies]
+gpui-kit = "=0.9.1"
+lattice-core = { path = "crates/core" }
+lattice-pdf = { path = "crates/pdf" }
+rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+uuid = { version = "=1.24.1", features = ["v4", "serde"] }
+regex = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+ureq = { version = "=3.4.2", default-features = false, features = ["rustls", "gzip", "json"] }
+blocking = "=1.6.2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
+walkdir = "2.5"
+zip = { version = "2.6", default-features = false, features = ["deflate"] }
+tempfile = "3"
+strsim = "0.11"
+quick-xml = "0.41"
+dirs = "6"
+deunicode = "1"
+
+# GPUI lays out and shapes text on the CPU every frame, so an unoptimized gpui
+# drops frames the moment the paper table scrolls. Dependencies are optimized
+# even in dev; our own crates stay at opt-level 0 for fast incremental builds.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

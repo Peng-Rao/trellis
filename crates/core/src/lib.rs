@@ -1,0 +1,20 @@
+//! Everything Lattice does that is not drawing: the library store, import
+//! parsers, metadata lookup, templates and export.
+
+pub mod backup;
+pub mod bibtex;
+pub mod citekey;
+pub mod db;
+pub mod export;
+pub mod files;
+pub mod identifiers;
+pub mod import;
+pub mod library;
+pub mod metadata;
+pub mod model;
+pub mod ris;
+pub mod settings;
+pub mod store;
+pub mod template;
+pub mod text_clean;
+pub mod zotero;

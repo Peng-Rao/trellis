@@ -1,0 +1,520 @@
+//! The library as the app edits it: every change goes to SQLite and the
+//! in-memory snapshot is rebuilt from it.
+//!
+//! ponytail: a full reload after each change keeps the snapshot trivially
+//! consistent. It costs a few milliseconds per thousand papers; batch callers
+//! use `batch` so a large import reloads once.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use uuid::Uuid;
+
+use crate::db::{Database, Error, Result};
+use crate::import::{Incoming, find_duplicate};
+use crate::library::Library;
+use crate::model::{
+    Annotation, Collection, CollectionId, MAX_COLLECTION_DEPTH, Paper, PaperId, Tag, TagId,
+};
+use crate::settings::{Settings, database_path};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Duplicate {
+    Skip,
+    Replace,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddOutcome {
+    Added(PaperId),
+    Replaced(PaperId),
+    Skipped(PaperId),
+}
+
+impl AddOutcome {
+    pub fn id(&self) -> PaperId {
+        match self {
+            AddOutcome::Added(id) | AddOutcome::Replaced(id) | AddOutcome::Skipped(id) => *id,
+        }
+    }
+}
+
+pub struct Store {
+    pub dir: PathBuf,
+    db: Database,
+    pub lib: Library,
+    pub settings: Settings,
+    batching: bool,
+}
+
+pub const TAG_COLORS: [&str; 8] = [
+    "#FF3B30", "#FF9500", "#FFCC00", "#34C759", "#00C7BE", "#007AFF", "#AF52DE", "#8E8E93",
+];
+
+impl Store {
+    pub fn open(dir: &Path) -> Result<Self> {
+        let db = Database::open(&database_path(dir))?;
+        let lib = Library::load(&db)?;
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            db,
+            lib,
+            settings: Settings::load(dir),
+            batching: false,
+        })
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        let db = Database::open_in_memory()?;
+        Ok(Self {
+            dir: PathBuf::new(),
+            lib: Library::load(&db)?,
+            db,
+            settings: Settings::default(),
+            batching: false,
+        })
+    }
+
+    pub fn db(&self) -> &Database {
+        &self.db
+    }
+
+    pub fn reload(&mut self) -> Result<()> {
+        if !self.batching {
+            self.lib = Library::load(&self.db)?;
+        }
+        Ok(())
+    }
+
+    /// Runs `f` in one transaction and reloads once at the end.
+    pub fn batch<T>(&mut self, f: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+        let was = self.batching;
+        self.batching = true;
+        self.db.connection().execute_batch("BEGIN")?;
+        let out = f(self);
+        match &out {
+            Ok(_) => self.db.connection().execute_batch("COMMIT")?,
+            Err(_) => {
+                let _ = self.db.connection().execute_batch("ROLLBACK");
+            }
+        }
+        self.batching = was;
+        self.reload()?;
+        out
+    }
+
+    pub fn save_settings(&self) -> std::io::Result<()> {
+        if self.dir.as_os_str().is_empty() {
+            return Ok(());
+        }
+        self.settings.save(&self.dir)
+    }
+
+    // Papers
+
+    fn assign_citekey(&self, p: &mut Paper) {
+        if p.citekey.trim().is_empty() && self.settings.citation.auto_citekey {
+            let taken: HashSet<String> = self.lib.citekeys();
+            p.citekey =
+                crate::citekey::unique(&self.settings.citation.citekey_pattern, p, &taken);
+        }
+    }
+
+    /// Adds a paper, or handles it as a duplicate of one already present.
+    /// `collections` and `tags` are applied either way, so a duplicate dropped
+    /// onto a collection still lands in it.
+    pub fn add(
+        &mut self,
+        incoming: Incoming,
+        collections: &[CollectionId],
+        tags: &[TagId],
+        on_duplicate: Duplicate,
+    ) -> Result<AddOutcome> {
+        let mut p = incoming.paper;
+        let outcome = match find_duplicate(&self.lib, &p).map(|d| d.id) {
+            Some(existing) if on_duplicate == Duplicate::Skip => AddOutcome::Skipped(existing),
+            Some(existing) => {
+                self.replace_with(existing, p)?;
+                AddOutcome::Replaced(existing)
+            }
+            None => {
+                self.assign_citekey(&mut p);
+                self.db.insert_paper(&p)?;
+                // Keep the snapshot's citekeys current inside a batch so the
+                // next paper's key is still unique.
+                if self.batching {
+                    self.lib.papers.push(p.clone());
+                }
+                AddOutcome::Added(p.id)
+            }
+        };
+        let id = outcome.id();
+        for c in collections {
+            self.db.add_to_collection(&[id], *c)?;
+        }
+        for t in tags {
+            self.db.add_tag(&[id], *t)?;
+        }
+        for name in &incoming.tags {
+            let tag = self.ensure_tag(name)?;
+            self.db.add_tag(&[id], tag)?;
+        }
+        self.reload()?;
+        Ok(outcome)
+    }
+
+    /// Replaces a paper's bibliographic data, keeping what the user curated:
+    /// rating, note, collections, tags and date added.
+    fn replace_with(&mut self, existing: PaperId, incoming: Paper) -> Result<()> {
+        let Some(mut old) = self.db.paper(existing)? else {
+            return Err(Error::Invalid("the paper to replace no longer exists".into()));
+        };
+        let keep_pdf = incoming.pdf_path.is_none();
+        let rating = old.rating;
+        let note = if incoming.note.is_empty() { old.note.clone() } else { incoming.note.clone() };
+        let pdf = if keep_pdf { old.pdf_path.clone() } else { incoming.pdf_path.clone() };
+        let citekey = old.citekey.clone();
+        let added = old.date_added;
+        old = Paper {
+            id: existing,
+            rating,
+            note,
+            pdf_path: pdf,
+            pdf_mtime: if keep_pdf { old.pdf_mtime } else { None },
+            citekey: if incoming.citekey.is_empty() { citekey } else { incoming.citekey.clone() },
+            date_added: added,
+            ..incoming
+        };
+        self.db.update_paper(&old)
+    }
+
+    pub fn update(&mut self, p: &Paper) -> Result<()> {
+        self.db.update_paper(p)?;
+        self.reload()
+    }
+
+    pub fn update_many(&mut self, papers: &[Paper]) -> Result<()> {
+        self.batch(|s| {
+            for p in papers {
+                s.db.update_paper(p)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn set_rating(&mut self, ids: &[PaperId], rating: u8) -> Result<()> {
+        let papers: Vec<Paper> = ids
+            .iter()
+            .filter_map(|id| self.lib.paper(*id).cloned())
+            .map(|mut p| {
+                p.rating = rating.min(5);
+                p
+            })
+            .collect();
+        self.update_many(&papers)
+    }
+
+    /// Deletes papers, and their linked PDFs too when asked.
+    pub fn delete(&mut self, ids: &[PaperId], delete_pdfs: bool) -> Result<Vec<String>> {
+        let mut failures = Vec::new();
+        if delete_pdfs {
+            for p in ids.iter().filter_map(|id| self.lib.paper(*id)) {
+                if let Some(path) = p.pdf_path.as_deref().filter(|p| p.exists())
+                    && let Err(e) = std::fs::remove_file(path)
+                {
+                    failures.push(format!("{}: {e}", path.display()));
+                }
+            }
+        }
+        self.db.delete_papers(ids)?;
+        self.reload()?;
+        Ok(failures)
+    }
+
+    pub fn set_pdf(&mut self, id: PaperId, path: Option<PathBuf>) -> Result<()> {
+        let Some(mut p) = self.lib.paper(id).cloned() else {
+            return Ok(());
+        };
+        p.pdf_path = path;
+        p.pdf_mtime = None;
+        self.db.update_paper(&p)?;
+        if p.pdf_path.is_none() {
+            self.db.replace_annotations(id, &[])?;
+        }
+        self.reload()
+    }
+
+    // Annotations
+
+    pub fn annotations(&self, id: PaperId) -> Vec<Annotation> {
+        self.db.annotations(id).unwrap_or_default()
+    }
+
+    pub fn set_annotations(&mut self, id: PaperId, annotations: &[Annotation], mtime: Option<i64>) -> Result<()> {
+        self.db.replace_annotations(id, annotations)?;
+        if let Some(mut p) = self.lib.paper(id).cloned() {
+            p.pdf_mtime = mtime;
+            // Not `update_paper`: reading annotations is not an edit, so the
+            // modification date stays.
+            self.db.connection().execute(
+                "UPDATE papers SET pdf_mtime = ?2 WHERE id = ?1",
+                rusqlite::params![p.id.to_string(), mtime],
+            )?;
+        }
+        self.reload()
+    }
+
+    // Collections
+
+    pub fn create_collection(&mut self, name: &str, parent: Option<CollectionId>) -> Result<CollectionId> {
+        if let Some(parent) = parent
+            && self.lib.collection_depth(parent) >= MAX_COLLECTION_DEPTH
+        {
+            return Err(Error::Invalid(format!(
+                "Collections nest at most {MAX_COLLECTION_DEPTH} levels deep."
+            )));
+        }
+        let sort_order = self
+            .lib
+            .child_collections(parent)
+            .last()
+            .map_or(0, |c| c.sort_order + 1);
+        let c = Collection {
+            id: Uuid::new_v4(),
+            name: name.trim().to_string(),
+            parent,
+            sort_order,
+            include_children: true,
+        };
+        self.db.insert_collection(&c)?;
+        self.reload()?;
+        Ok(c.id)
+    }
+
+    pub fn rename_collection(&mut self, id: CollectionId, name: &str) -> Result<()> {
+        if let Some(mut c) = self.lib.collection(id).cloned() {
+            c.name = name.trim().to_string();
+            self.db.update_collection(&c)?;
+        }
+        self.reload()
+    }
+
+    pub fn set_include_children(&mut self, id: CollectionId, include: bool) -> Result<()> {
+        if let Some(mut c) = self.lib.collection(id).cloned() {
+            c.include_children = include;
+            self.db.update_collection(&c)?;
+        }
+        self.reload()
+    }
+
+    pub fn delete_collection(&mut self, id: CollectionId) -> Result<()> {
+        self.db.delete_collection(id)?;
+        self.reload()
+    }
+
+    /// Moves a collection under `parent` at position `index` among its new
+    /// siblings. Refused when it would exceed the depth limit or nest a
+    /// collection inside itself.
+    pub fn move_collection(&mut self, id: CollectionId, parent: Option<CollectionId>, index: usize) -> Result<()> {
+        if let Some(parent) = parent {
+            if self.lib.descendants(id).contains(&parent) {
+                return Err(Error::Invalid("A collection cannot go inside itself.".into()));
+            }
+            let subtree_height = subtree_height(&self.lib, id);
+            if self.lib.collection_depth(parent) + subtree_height > MAX_COLLECTION_DEPTH {
+                return Err(Error::Invalid(format!(
+                    "Collections nest at most {MAX_COLLECTION_DEPTH} levels deep."
+                )));
+            }
+        }
+        let Some(mut moving) = self.lib.collection(id).cloned() else {
+            return Ok(());
+        };
+        let mut siblings: Vec<Collection> = self
+            .lib
+            .child_collections(parent)
+            .into_iter()
+            .filter(|c| c.id != id)
+            .cloned()
+            .collect();
+        moving.parent = parent;
+        siblings.insert(index.min(siblings.len()), moving);
+        self.batch(|s| {
+            for (i, mut c) in siblings.into_iter().enumerate() {
+                c.sort_order = i as i64;
+                s.db.update_collection(&c)?;
+            }
+            Ok(())
+        })
+    }
+
+    // Tags
+
+    pub fn ensure_tag(&mut self, name: &str) -> Result<TagId> {
+        if let Some(t) = self.lib.tag_by_name(name) {
+            return Ok(t.id);
+        }
+        // Inside a batch the snapshot is stale, so ask the database too.
+        if let Some(t) = self
+            .db
+            .tags()?
+            .into_iter()
+            .find(|t| t.name.eq_ignore_ascii_case(name.trim()))
+        {
+            return Ok(t.id);
+        }
+        self.create_tag(name, None)
+    }
+
+    pub fn create_tag(&mut self, name: &str, color: Option<String>) -> Result<TagId> {
+        let existing = self.db.tags()?;
+        let sort_order = existing.iter().map(|t| t.sort_order + 1).max().unwrap_or(0);
+        let color = color.or_else(|| Some(TAG_COLORS[existing.len() % TAG_COLORS.len()].to_string()));
+        let t = Tag {
+            id: Uuid::new_v4(),
+            name: name.trim().to_string(),
+            color,
+            sort_order,
+        };
+        self.db.insert_tag(&t)?;
+        self.reload()?;
+        Ok(t.id)
+    }
+
+    pub fn rename_tag(&mut self, id: TagId, name: &str) -> Result<()> {
+        if let Some(mut t) = self.lib.tag(id).cloned() {
+            t.name = name.trim().to_string();
+            self.db.update_tag(&t)?;
+        }
+        self.reload()
+    }
+
+    pub fn set_tag_color(&mut self, id: TagId, color: Option<String>) -> Result<()> {
+        if let Some(mut t) = self.lib.tag(id).cloned() {
+            t.color = color;
+            self.db.update_tag(&t)?;
+        }
+        self.reload()
+    }
+
+    pub fn delete_tag(&mut self, id: TagId) -> Result<()> {
+        self.db.delete_tag(id)?;
+        self.reload()
+    }
+
+    pub fn move_tag(&mut self, id: TagId, index: usize) -> Result<()> {
+        let mut tags: Vec<Tag> = self.lib.tags.iter().filter(|t| t.id != id).cloned().collect();
+        let Some(moving) = self.lib.tag(id).cloned() else {
+            return Ok(());
+        };
+        tags.insert(index.min(tags.len()), moving);
+        self.batch(|s| {
+            for (i, mut t) in tags.into_iter().enumerate() {
+                t.sort_order = i as i64;
+                s.db.update_tag(&t)?;
+            }
+            Ok(())
+        })
+    }
+
+    // Membership
+
+    pub fn add_to_collection(&mut self, papers: &[PaperId], c: CollectionId) -> Result<()> {
+        self.db.add_to_collection(papers, c)?;
+        self.reload()
+    }
+
+    pub fn remove_from_collection(&mut self, papers: &[PaperId], c: CollectionId) -> Result<()> {
+        self.db.remove_from_collection(papers, c)?;
+        self.reload()
+    }
+
+    pub fn add_tag(&mut self, papers: &[PaperId], t: TagId) -> Result<()> {
+        self.db.add_tag(papers, t)?;
+        self.reload()
+    }
+
+    pub fn remove_tag(&mut self, papers: &[PaperId], t: TagId) -> Result<()> {
+        self.db.remove_tag(papers, t)?;
+        self.reload()
+    }
+
+    /// Replaces the database with another file (a restored backup) and reopens.
+    pub fn replace_database(&mut self, new_db: &Path) -> Result<()> {
+        let path = database_path(&self.dir);
+        // Close our handle first so SQLite releases the WAL files.
+        self.db = Database::open_in_memory()?;
+        for ext in ["sqlite-wal", "sqlite-shm"] {
+            let _ = std::fs::remove_file(path.with_extension(ext));
+        }
+        std::fs::copy(new_db, &path)
+            .map_err(|e| Error::Invalid(format!("cannot restore the library: {e}")))?;
+        self.db = Database::open(&path)?;
+        self.reload()
+    }
+}
+
+fn subtree_height(lib: &Library, id: CollectionId) -> usize {
+    1 + lib
+        .child_collections(Some(id))
+        .iter()
+        .map(|c| subtree_height(lib, c.id))
+        .max()
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Author;
+
+    fn incoming(title: &str) -> Incoming {
+        let mut p = Paper::new(title);
+        p.authors = vec![Author::new("Shannon", "Claude")];
+        p.year = Some(1948);
+        Incoming { paper: p, tags: vec!["theory".into()] }
+    }
+
+    #[test]
+    fn add_assigns_unique_citekeys_and_tags() {
+        let mut s = Store::in_memory().unwrap();
+        let a = s.add(incoming("A Mathematical Theory of Communication"), &[], &[], Duplicate::Skip).unwrap();
+        let b = s.add(incoming("Another Shannon Paper Entirely"), &[], &[], Duplicate::Skip).unwrap();
+        assert_eq!(s.lib.paper(a.id()).unwrap().citekey, "shannon:1948");
+        assert_eq!(s.lib.paper(b.id()).unwrap().citekey, "shannon:1948a");
+        assert_eq!(s.lib.tags.len(), 1);
+        assert_eq!(s.lib.tags_of(b.id()).len(), 1);
+    }
+
+    #[test]
+    fn duplicates_skip_or_replace_keeping_curation() {
+        let mut s = Store::in_memory().unwrap();
+        let a = s.add(incoming("A Mathematical Theory of Communication"), &[], &[], Duplicate::Skip).unwrap().id();
+        s.set_rating(&[a], 5).unwrap();
+        let again = s.add(incoming("A mathematical theory of communication"), &[], &[], Duplicate::Skip).unwrap();
+        assert_eq!(again, AddOutcome::Skipped(a));
+        let mut inc = incoming("A Mathematical Theory of Communication");
+        inc.paper.journal = "Bell System Technical Journal".into();
+        let replaced = s.add(inc, &[], &[], Duplicate::Replace).unwrap();
+        assert_eq!(replaced, AddOutcome::Replaced(a));
+        let p = s.lib.paper(a).unwrap();
+        assert_eq!((p.rating, p.journal.as_str()), (5, "Bell System Technical Journal"));
+        assert_eq!(s.lib.papers.len(), 1);
+    }
+
+    #[test]
+    fn collection_depth_is_limited() {
+        let mut s = Store::in_memory().unwrap();
+        let a = s.create_collection("A", None).unwrap();
+        let b = s.create_collection("B", Some(a)).unwrap();
+        let c = s.create_collection("C", Some(b)).unwrap();
+        assert!(s.create_collection("D", Some(c)).is_err());
+        let x = s.create_collection("X", None).unwrap();
+        let _y = s.create_collection("Y", Some(x)).unwrap();
+        assert!(s.move_collection(x, Some(b), 0).is_err());
+        assert!(s.move_collection(a, Some(c), 0).is_err());
+        s.move_collection(x, Some(a), 0).unwrap();
+        assert_eq!(s.lib.collection(x).unwrap().parent, Some(a));
+        assert_eq!(s.lib.child_collections(Some(a))[0].id, x);
+    }
+}
