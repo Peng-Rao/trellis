@@ -1,8 +1,8 @@
 //! The one library every window shows: a GPUI entity around the core store.
 
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global};
-use lattice_core::db;
-use lattice_core::store::Store;
+use trellis_core::db;
+use trellis_core::store::Store;
 
 pub struct Library {
     pub store: Store,

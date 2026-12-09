@@ -126,7 +126,7 @@ pub fn lookup_from_probe(probe: &PdfProbe) -> Lookup {
     }
 }
 
-/// The record Lattice can make from a PDF alone, before enrichment.
+/// The record Trellis can make from a PDF alone, before enrichment.
 pub fn baseline_paper(path: &Path, probe: &PdfProbe) -> Paper {
     let title = if plausible_title(&probe.title) {
         clean_title(&probe.title)

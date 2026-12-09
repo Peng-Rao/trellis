@@ -1,52 +1,151 @@
-# Lattice (Rust + GPUI)
+# Trellis
 
-A lightweight macOS reference manager, rebuilt in Rust on [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) and [gpui-component](https://github.com/longbridge/gpui-component). It follows the features and three-column UI of [Lattice](https://github.com/stringer07/Lattice_release).
+[![CI](https://github.com/Peng-Rao/trellis/actions/workflows/ci.yml/badge.svg)](https://github.com/Peng-Rao/trellis/actions/workflows/ci.yml)
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)
+![Rust 2024](https://img.shields.io/badge/Rust-2024_edition-orange?logo=rust)
 
-- **Library**: All Papers, Unfiled, Missing DOI and Missing PDF views; collections nested up to three levels deep, with a "show papers from subcollections" toggle; colored tags. Collections and tags can be created, renamed, deleted and reordered by dragging, and papers are filed by dragging them onto one.
-- **Paper table**: sortable and resizable columns (Title, Authors, Year, Source, Rating, plus optional Note and Date Added); multi-select with ⌘/⇧; search over title, author, source, year and citekey. Return opens the PDF, Space shows Quick Look, Delete deletes. Right-click for batch actions.
-- **Import**: PDFs, folders (searched recursively), `.bib` and `.ris` files by drag and drop or ⌘O; DOI, arXiv id or ISBN; manual entry. Duplicates prompt Skip or Replace, optionally for the whole import. New papers inherit the selected collection or tag.
-- **Metadata**: the PDF's document info and first pages are scanned for DOI, arXiv id and ISBN. Crossref, OpenAlex, Semantic Scholar, arXiv and DataCite are queried in parallel (Open Library and Google Books for ISBNs), and their answers are merged. A title check rejects records that don't match the PDF.
-- **Annotations**: highlight, underline, strikethrough, text, free text, square and circle annotations are read through PDFKit. Square and circle regions are rendered as images. Annotations are re-read when the PDF changes.
-- **Export**: Markdown or TextBundle notes from two editable templates (`{{var}}`, `{{#var}}…{{/var}}`, `{{^var}}…{{/var}}`); BibTeX with citekey patterns and per-field toggles; RIS; clipboard copies.
-- **Files**: PDFs stay linked where they are. They can be opened in a chosen reader, revealed in Finder or replaced. Optionally they are copied or moved into a folder with subfolders by year, collection or author initial, and renamed from a template.
-- **Automation**: the `lattice` CLI, a `pick` window for Shortcuts, and `lattice://paper/<id>` links.
-- **Backup**: zip backup and restore, and Zotero migration from a `zotero.sqlite` folder.
+**A lightweight reference manager for macOS, written in Rust on [GPUI](https://www.gpui.rs).**
 
-## Build and run
+Trellis keeps your PDFs where they already are and fills in their metadata. It reads the annotations you made in any PDF reader and turns papers into notes through templates you write. It has no built-in PDF reader and no hidden library folder.
 
-Requires macOS 14+ and Rust 1.88+ (edition 2024).
+![Trellis main window](docs/screenshot.jpg)
+
+## Features
+
+### Library
+- Three-column window: sidebar, paper table and inspector.
+- Smart views: **All Papers**, **Unfiled**, **Missing DOI** and **Missing PDF**.
+- **Collections** nest up to three levels deep. Each collection can show or hide papers from its subcollections.
+- **Tags** have colors. Collections and tags can be created, renamed, recolored, deleted and reordered by dragging.
+- To file papers, drag them onto a collection or tag, or use the right-click menu.
+
+### Paper table
+- Sortable, resizable columns: Title, Authors, Year, Source and Rating, plus optional Note and Date Added.
+- Select several papers with ⌘-click and ⇧-click. Batch actions are in the right-click menu.
+- Search matches title, author, source, year and citekey, and ignores accents.
+- <kbd>Return</kbd> opens the PDF, <kbd>Space</kbd> shows Quick Look, <kbd>Delete</kbd> deletes the selected papers.
+
+### Adding papers
+- Drop PDFs, folders (searched recursively), `.bib` or `.ris` files on the window, or press <kbd>⌘O</kbd>.
+- Add a paper from a DOI, arXiv id or ISBN, or type its details in by hand.
+- When a paper is already in the library, you choose **Skip** or **Replace**, optionally for the whole import.
+- Papers added while a collection or tag is selected go into it.
+
+### Metadata
+- Trellis reads the PDF's document info and scans its first pages for a DOI, arXiv id or ISBN.
+- It then asks **Crossref, OpenAlex, Semantic Scholar, arXiv and DataCite** at the same time, plus **Open Library and Google Books** for ISBNs, and merges the answers field by field.
+- If the record found doesn't match the PDF's own title, it is rejected, so a DOI from a cited paper is not taken for the paper itself.
+
+### Annotations
+- Reads highlights, underlines, strikethroughs, sticky notes, free text, squares and circles through PDFKit.
+- Square and circle annotations are rendered as images, which works well for figures and tables.
+- Annotations are read again whenever the PDF changes on disk.
+
+### Export
+- Two editable templates, one for the paper and one for each annotation. `{{var}}` substitutes a value, `{{#var}}…{{/var}}` renders only when the value is set, and `{{^var}}…{{/var}}` only when it is empty.
+- Notes export as `.md`, or as `.textbundle` when they include annotation images.
+- BibTeX export uses citekey patterns (`{auth}:{year}`, `{Auth}{year}`, `{auth}{title}`, …) and lets you choose which fields to include.
+- Also RIS export, and copying any of these formats to the clipboard.
+
+### Files
+- PDFs stay linked where they are. You can open them in the reader you choose, reveal them in Finder, or replace them.
+- Optionally, Trellis copies or moves PDFs into one folder (an iCloud Drive or Dropbox folder works), sorted into subfolders by year, collection or author initial, and renames them from a template.
+
+### Automation, backup and migration
+- The `trellis` command-line tool, a paper picker for Shortcuts, and `trellis://paper/<id>` links.
+- Back up the library to a zip file and restore it.
+- One-step migration from **Zotero**: items, collections, tags and PDF attachments.
+
+## Getting started
+
+Requires **macOS 14 Sonoma** or later and **Rust 1.88** or later.
 
 ```sh
-cargo test --workspace
-script/bundle.sh            # dist/Lattice.app (release); --debug for a faster build
-open dist/Lattice.app
+git clone https://github.com/Peng-Rao/trellis.git
+cd trellis
+script/bundle.sh          # builds dist/Trellis.app (add --debug for a faster build)
+open dist/Trellis.app
 ```
 
-The library lives in `~/Library/Application Support/Lattice`. To try things without touching it, point `LATTICE_DATA_DIR` somewhere else and seed sample papers:
+The library is stored in `~/Library/Application Support/Trellis`. To experiment without touching it, point `TRELLIS_DATA_DIR` at another folder and fill it with sample papers:
 
 ```sh
-export LATTICE_DATA_DIR=/tmp/lattice-dev
-cargo run -p lattice-cli -- seed-demo
-dist/Lattice.app/Contents/MacOS/LatticeApp
+export TRELLIS_DATA_DIR=/tmp/trellis-dev
+cargo run -p trellis-cli -- seed-demo
+dist/Trellis.app/Contents/MacOS/TrellisApp
 ```
 
-## Layout
+## Keyboard shortcuts
 
-| Crate | What it holds |
+| Keys | Action |
 | --- | --- |
-| `crates/core` | Model, SQLite store, search and sort, BibTeX/RIS, metadata services, templates, export, file organizing, Zotero, backup. No GPUI; unit-tested. |
-| `crates/pdf` | PDFKit through objc2: text, annotations, region rendering; Quick Look panel. |
-| `crates/cli` | `lattice` command-line tool (read-only apart from `seed-demo`). |
-| `app` | The GPUI app: window, sidebar, table, inspector, dialogs, settings, picker. |
+| <kbd>Return</kbd> | Open the PDF |
+| <kbd>Space</kbd> | Quick Look |
+| <kbd>Delete</kbd> | Delete the selected papers |
+| <kbd>⌘F</kbd> | Search |
+| <kbd>⌘O</kbd> | Import files |
+| <kbd>⇧⌘D</kbd> | Add by DOI, arXiv id or ISBN |
+| <kbd>⌘N</kbd> | Add manually |
+| <kbd>⌘R</kbd> | Refresh metadata |
+| <kbd>⇧⌘C</kbd> | Copy as Markdown |
+| <kbd>⌥⌘C</kbd> | Copy BibTeX |
+| <kbd>⌘E</kbd> | Export notes |
+| <kbd>⌥⌘S</kbd> / <kbd>⌥⌘I</kbd> | Toggle the sidebar / inspector |
+| <kbd>⌘,</kbd> | Settings |
 
-The app executable is `LatticeApp`, not `Lattice`: macOS file systems are case-insensitive, so `Lattice` and the `lattice` CLI cannot share a folder.
+## Command line and Shortcuts
 
-## Shortcuts
-
-In a *Run Shell Script* action:
+The `trellis` tool sits inside the app bundle at `Trellis.app/Contents/MacOS/trellis`. It only reads the library, so it is safe to run while the app is open.
 
 ```sh
-/Applications/Lattice.app/Contents/MacOS/lattice pick --annotations
+trellis search attention                    # citekey, year, authors, title
+trellis show vaswani:2017 --json
+trellis render vaswani:2017 --annotations   # Markdown from your template
+trellis copy vaswani:2017                   # render it to the clipboard
+trellis bibtex > library.bib                # whole library, or pass citekeys
+trellis export --dir ~/Notes vaswani:2017
+trellis open vaswani:2017                   # show it in Trellis
+trellis pick --annotations                  # choose a paper in a window, print it
 ```
 
-This shows a search window and prints the chosen paper rendered with your template, ready to pass to Obsidian, Bear, Notion or the clipboard.
+In **Shortcuts**, add a *Run Shell Script* action that runs `trellis pick --annotations`, then send its output to Obsidian, Bear, Notion or the clipboard. The `trellisurl` template variable links back to the paper in Trellis. Templates written for Lattice can keep using `latticeurl`.
+
+## Configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `TRELLIS_DATA_DIR` | Library folder; defaults to `~/Library/Application Support/Trellis` |
+| `TRELLIS_APP` | Path of the app executable that `trellis pick` starts |
+| `TRELLIS_LOG` | Log filter for the app, e.g. `debug` |
+
+All other preferences live in the Settings window and are saved to `settings.toml` in the library folder.
+
+## Architecture
+
+```
+crates/core   trellis-core   Model, SQLite store, search/sort, BibTeX & RIS, metadata services,
+                             templates, export, file organizing, Zotero import, backup (no GPUI)
+crates/pdf    trellis-pdf    PDFKit via objc2: text, annotations, region rendering; Quick Look
+crates/cli    trellis-cli    The `trellis` command-line tool
+app           trellis-app    The GPUI application (gpui-component widgets)
+```
+
+- `gpui-kit` and `gpui-component` are pinned to exact versions, because GPUI is pre-1.0 and changes between minor releases.
+- Network and PDF work runs on the `blocking` thread pool and never on GPUI's executor.
+- Each change is written to SQLite, and the in-memory library is then rebuilt from the database.
+- The app executable is `TrellisApp` rather than `Trellis`. macOS file systems are case-insensitive, so `Trellis` and the `trellis` CLI can't sit in the same folder.
+
+## Development
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace                          # unit tests; no network needed
+cargo test -p trellis-core -- --ignored         # live metadata lookups
+```
+
+CI runs formatting, Clippy and the tests on macOS for every push and pull request. On pushes it also builds `Trellis.app` and uploads it as an artifact.
+
+## Acknowledgements
+
+Trellis is an independent reimplementation inspired by [Lattice](https://github.com/stringer07/Lattice_release), a native Swift reference manager for macOS. Its feature set and three-column design follow Lattice. Trellis shares no code with it.

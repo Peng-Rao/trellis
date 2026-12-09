@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Lattice</string>
-  <key>CFBundleDisplayName</key><string>Lattice</string>
-  <key>CFBundleIdentifier</key><string>dev.lattice-rs.Lattice</string>
-  <key>CFBundleExecutable</key><string>LatticeApp</string>
+  <key>CFBundleName</key><string>Trellis</string>
+  <key>CFBundleDisplayName</key><string>Trellis</string>
+  <key>CFBundleIdentifier</key><string>dev.trellis.Trellis</string>
+  <key>CFBundleExecutable</key><string>TrellisApp</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>@VERSION@</string>
   <key>CFBundleVersion</key><string>@VERSION@</string>
@@ -13,12 +13,12 @@
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSHumanReadableCopyright</key><string>Lattice, in Rust and GPUI</string>
+  <key>NSHumanReadableCopyright</key><string>Trellis, in Rust and GPUI</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
-      <key>CFBundleURLName</key><string>Lattice Paper Link</string>
-      <key>CFBundleURLSchemes</key><array><string>lattice</string></array>
+      <key>CFBundleURLName</key><string>Trellis Paper Link</string>
+      <key>CFBundleURLSchemes</key><array><string>trellis</string></array>
     </dict>
   </array>
   <key>CFBundleDocumentTypes</key>

@@ -10,7 +10,7 @@ pub const DEFAULT_METADATA_TEMPLATE: &str = r#"# {{title}}
 > Authors: {{authors}}
 > Journal: {{#journal}}{{journal}}{{/journal}}{{#year}} ({{year}}){{/year}}
 > Citekey: {{bibtexKey}}
-> Source: {{#doi}}[DOI Link](https://doi.org/{{doi}}){{/doi}}{{#pdfurl}} · [PDF]({{pdfurl}}){{/pdfurl}} · [Open in Lattice]({{latticeurl}})
+> Source: {{#doi}}[DOI Link](https://doi.org/{{doi}}){{/doi}}{{#pdfurl}} · [PDF]({{pdfurl}}){{/pdfurl}} · [Open in Trellis]({{trellisurl}})
 {{#collections}}
 > Collections: {{collections}}
 {{/collections}}
@@ -63,7 +63,7 @@ pub const METADATA_VARIABLES: &[&str] = &[
     "collections",
     "tags",
     "annotations",
-    "latticeurl",
+    "trellisurl",
     "pdfurl",
 ];
 

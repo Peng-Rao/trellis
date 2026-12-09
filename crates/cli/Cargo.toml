@@ -1,16 +1,16 @@
 [package]
-name = "lattice-cli"
+name = "trellis-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "lattice"
+name = "trellis"
 path = "src/main.rs"
 
 [dependencies]
-lattice-core.workspace = true
-lattice-pdf.workspace = true
+trellis-core.workspace = true
+trellis-pdf.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

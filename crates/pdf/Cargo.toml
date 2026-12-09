@@ -1,16 +1,16 @@
 [package]
-name = "lattice-pdf"
+name = "trellis-pdf"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-lattice-core.workspace = true
+trellis-core.workspace = true
 tracing.workspace = true
 
 # PDFKit reads text and annotations and renders annotated regions; Quick Look
-# previews files. Both are system frameworks, so Lattice bundles no PDF engine.
+# previews files. Both are system frameworks, so Trellis bundles no PDF engine.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = "0.3"

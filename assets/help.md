@@ -1,6 +1,6 @@
-# Lattice Help
+# Trellis Help
 
-Lattice is a lightweight reference manager. It links your PDFs where they already live, fills in metadata from academic services, extracts the annotations you made in any PDF reader, and exports notes through your own templates.
+Trellis is a lightweight reference manager. It links your PDFs where they already live, fills in metadata from academic services, extracts the annotations you made in any PDF reader, and exports notes through your own templates.
 
 ## The window
 
@@ -25,7 +25,7 @@ Lattice is a lightweight reference manager. It links your PDFs where they alread
 
 ## Adding papers
 
-Use **+** in the toolbar, or drop PDFs, folders (searched recursively), `.bib` or `.ris` files on the window. Papers added while a collection or tag is selected go into it. Lattice reads the PDF's DOI or arXiv id and asks Crossref, OpenAlex, Semantic Scholar, arXiv and DataCite (Open Library and Google Books for ISBNs) for the rest. When a paper is already in your library you choose **Skip** or **Replace**, optionally for the whole import.
+Use **+** in the toolbar, or drop PDFs, folders (searched recursively), `.bib` or `.ris` files on the window. Papers added while a collection or tag is selected go into it. Trellis reads the PDF's DOI or arXiv id and asks Crossref, OpenAlex, Semantic Scholar, arXiv and DataCite (Open Library and Google Books for ISBNs) for the rest. When a paper is already in your library you choose **Skip** or **Replace**, optionally for the whole import.
 
 ## Annotations
 
@@ -37,13 +37,13 @@ Settings → Template holds two templates. `{{variable}}` substitutes a value an
 
 ## Automation
 
-The `lattice` command-line tool sits next to the app (`Lattice.app/Contents/MacOS/lattice`):
+The `trellis` command-line tool sits next to the app (`Trellis.app/Contents/MacOS/trellis`):
 
 ```
-lattice search attention
-lattice render --citekey vaswani:2017 --annotations
-lattice pick --annotations      # choose a paper in a picker window
-lattice bibtex --citekey vaswani:2017
+trellis search attention
+trellis render --citekey vaswani:2017 --annotations
+trellis pick --annotations      # choose a paper in a picker window
+trellis bibtex --citekey vaswani:2017
 ```
 
-In Shortcuts, use *Run Shell Script* with one of these commands and pass the output to Obsidian, Bear, Notion or the clipboard. `lattice://paper/<id>` links (the `latticeurl` template variable) open a paper in Lattice.
+In Shortcuts, use *Run Shell Script* with one of these commands and pass the output to Obsidian, Bear, Notion or the clipboard. `trellis://paper/<id>` links (the `trellisurl` template variable) open a paper in Trellis.

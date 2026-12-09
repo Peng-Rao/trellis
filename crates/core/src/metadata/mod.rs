@@ -122,7 +122,7 @@ impl Record {
 pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
-        .user_agent("Lattice-rs/0.1 (reference manager)")
+        .user_agent("Trellis/0.1 (reference manager)")
         .build()
         .into()
 }

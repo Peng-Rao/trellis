@@ -10,8 +10,8 @@ use gpui::{
 use gpui_component::menu::PopupMenu;
 use gpui_component::table::{Column, ColumnSort, TableDelegate, TableState};
 use gpui_component::{Icon, Sizable};
-use lattice_core::library::{Sort, SortKey};
-use lattice_core::model::{Paper, PaperId};
+use trellis_core::library::{Sort, SortKey};
+use trellis_core::model::{Paper, PaperId};
 
 use crate::theme::palette;
 use crate::util::icon;

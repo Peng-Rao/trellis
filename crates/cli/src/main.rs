@@ -1,4 +1,4 @@
-//! `lattice`: read the library from scripts and Shortcuts.
+//! `trellis`: read the library from scripts and Shortcuts.
 //!
 //! Everything here reads the database without locking the app out; the only
 //! command that writes is `seed-demo`, for development.
@@ -6,29 +6,29 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use lattice_core::db::Database;
-use lattice_core::export::{self, Images};
-use lattice_core::library::{Filter, Library, Sort, SortKey};
-use lattice_core::model::Paper;
-use lattice_core::settings::{Settings, data_dir, database_path};
+use trellis_core::db::Database;
+use trellis_core::export::{self, Images};
+use trellis_core::library::{Filter, Library, Sort, SortKey};
+use trellis_core::model::Paper;
+use trellis_core::settings::{Settings, data_dir, database_path};
 
 const USAGE: &str = "\
-lattice — command-line access to your Lattice library
+trellis — command-line access to your Trellis library
 
 USAGE:
-    lattice search [QUERY] [--limit N] [--json]
-    lattice show REF [--json]
-    lattice render REF [--annotations]     Render with your metadata template
-    lattice copy REF [--annotations]       Render and copy to the clipboard
-    lattice bibtex [REF...]                BibTeX for REFs, or the whole library
-    lattice ris [REF...]                   RIS for REFs, or the whole library
-    lattice export --dir DIR [REF...]      Write .md / .textbundle notes
-    lattice open REF                       Show the paper in Lattice
-    lattice pick [--annotations]           Choose a paper in a window; prints it
-    lattice seed-demo                      Fill an empty library with sample papers
+    trellis search [QUERY] [--limit N] [--json]
+    trellis show REF [--json]
+    trellis render REF [--annotations]     Render with your metadata template
+    trellis copy REF [--annotations]       Render and copy to the clipboard
+    trellis bibtex [REF...]                BibTeX for REFs, or the whole library
+    trellis ris [REF...]                   RIS for REFs, or the whole library
+    trellis export --dir DIR [REF...]      Write .md / .textbundle notes
+    trellis open REF                       Show the paper in Trellis
+    trellis pick [--annotations]           Choose a paper in a window; prints it
+    trellis seed-demo                      Fill an empty library with sample papers
 
 REF is a paper id (UUID) or a citekey.
-Set LATTICE_DATA_DIR to use a library other than the default.";
+Set TRELLIS_DATA_DIR to use a library other than the default.";
 
 struct Ctx {
     db: Database,
@@ -40,7 +40,7 @@ fn open() -> Result<Ctx, String> {
     let dir = data_dir();
     let path = database_path(&dir);
     if !path.exists() {
-        return Err(format!("no Lattice library at {}", dir.display()));
+        return Err(format!("no Trellis library at {}", dir.display()));
     }
     let db = Database::open_read_only(&path).map_err(|e| e.to_string())?;
     let lib = Library::load(&db).map_err(|e| e.to_string())?;
@@ -110,7 +110,7 @@ fn json_of(p: &Paper, lib: &Library) -> serde_json::Value {
         "pdfPath": p.pdf_path,
         "collections": lib.collections_of(p.id).iter().map(|c| lib.collection_path(c.id)).collect::<Vec<_>>(),
         "tags": lib.tags_of(p.id).iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
-        "latticeUrl": export::lattice_url(p.id),
+        "trellisUrl": export::trellis_url(p.id),
     })
 }
 
@@ -153,15 +153,15 @@ fn copy_to_clipboard(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The app binary beside this one (inside Lattice.app), or `$LATTICE_APP`.
+/// The app binary beside this one (inside Trellis.app), or `$TRELLIS_APP`.
 fn app_binary() -> PathBuf {
-    if let Some(p) = std::env::var_os("LATTICE_APP") {
+    if let Some(p) = std::env::var_os("TRELLIS_APP") {
         return PathBuf::from(p);
     }
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|d| d.join("LatticeApp")))
-        .unwrap_or_else(|| PathBuf::from("LatticeApp"))
+        .and_then(|exe| exe.parent().map(|d| d.join("TrellisApp")))
+        .unwrap_or_else(|| PathBuf::from("TrellisApp"))
 }
 
 fn run(args: Vec<String>) -> Result<(), String> {
@@ -276,7 +276,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 .ok_or("open needs a REF")?;
             let p = resolve(&ctx.lib, &r)?;
             Command::new("open")
-                .arg(export::lattice_url(p.id))
+                .arg(export::trellis_url(p.id))
                 .status()
                 .map_err(|e| e.to_string())?;
         }
@@ -300,9 +300,9 @@ fn run(args: Vec<String>) -> Result<(), String> {
 }
 
 fn seed_demo(dir: &Path) -> Result<(), String> {
-    use lattice_core::import::Incoming;
-    use lattice_core::model::{Author, PaperType};
-    use lattice_core::store::{Duplicate, Store};
+    use trellis_core::import::Incoming;
+    use trellis_core::model::{Author, PaperType};
+    use trellis_core::store::{Duplicate, Store};
 
     let mut store = Store::open(dir).map_err(|e| e.to_string())?;
     if !store.lib.papers.is_empty() {
@@ -346,8 +346,8 @@ fn seed_demo(dir: &Path) -> Result<(), String> {
     );
     let rows: &[(
         Row,
-        Option<lattice_core::model::CollectionId>,
-        &[lattice_core::model::TagId],
+        Option<trellis_core::model::CollectionId>,
+        &[trellis_core::model::TagId],
     )] = &[
         (
             (
@@ -606,7 +606,7 @@ fn seed_demo(dir: &Path) -> Result<(), String> {
     let pdf_dir = dir.join("demo-pdfs");
     std::fs::create_dir_all(&pdf_dir).map_err(|e| e.to_string())?;
     let demo_pdf = pdf_dir.join("rivest-1978.pdf");
-    lattice_pdf::write_test_pdf(&demo_pdf)?;
+    trellis_pdf::write_test_pdf(&demo_pdf)?;
     let mut abstract_for = std::collections::HashMap::new();
     abstract_for.insert("Attention Is All You Need", "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks in an encoder-decoder configuration. The best performing models also connect the encoder and decoder through an attention mechanism. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely.");
     for ((title, authors, year, journal, doi, rating), coll, tags) in rows {
@@ -642,9 +642,9 @@ fn seed_demo(dir: &Path) -> Result<(), String> {
             )
             .map_err(|e| e.to_string())?;
         if title.starts_with("A method for obtaining") {
-            let anns = lattice_pdf::annotations(&demo_pdf)?;
+            let anns = trellis_pdf::annotations(&demo_pdf)?;
             store
-                .set_annotations(out.id(), &anns, lattice_pdf::mtime(&demo_pdf))
+                .set_annotations(out.id(), &anns, trellis_pdf::mtime(&demo_pdf))
                 .map_err(|e| e.to_string())?;
         }
     }
@@ -662,7 +662,7 @@ fn main() -> ExitCode {
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("lattice: {e}");
+            eprintln!("trellis: {e}");
             ExitCode::FAILURE
         }
     }

@@ -22,7 +22,7 @@ struct Ivars {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "LatticeQuickLookSource"]
+    #[name = "TrellisQuickLookSource"]
     #[ivars = Ivars]
     struct Source;
 

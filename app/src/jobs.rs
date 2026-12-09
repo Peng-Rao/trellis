@@ -8,10 +8,10 @@ use std::path::PathBuf;
 
 use futures::future::join_all;
 use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
-use lattice_core::import::{self, Incoming, Source};
-use lattice_core::metadata;
-use lattice_core::model::{Annotation, CollectionId, PaperId, TagId};
-use lattice_core::store::{AddOutcome, Duplicate};
+use trellis_core::import::{self, Incoming, Source};
+use trellis_core::metadata;
+use trellis_core::model::{Annotation, CollectionId, PaperId, TagId};
+use trellis_core::store::{AddOutcome, Duplicate};
 
 use crate::util::{notify, notify_error};
 use crate::workspace::{Progress, Workspace};
@@ -30,7 +30,7 @@ struct Processed {
 }
 
 fn process_pdf(path: PathBuf) -> Processed {
-    let probe = lattice_pdf::probe(&path, 2).unwrap_or_default();
+    let probe = trellis_pdf::probe(&path, 2).unwrap_or_default();
     let mut paper = import::baseline_paper(&path, &probe);
     let lookup = import::lookup_from_probe(&probe);
     if !lookup.is_empty()
@@ -39,20 +39,20 @@ fn process_pdf(path: PathBuf) -> Processed {
         record.apply(&mut paper, true);
     }
     paper.pdf_path = Some(path.clone());
-    let annotations = lattice_pdf::annotations(&path).unwrap_or_default();
+    let annotations = trellis_pdf::annotations(&path).unwrap_or_default();
     Processed {
         incoming: Incoming {
             paper,
             tags: Vec::new(),
         },
         annotations,
-        mtime: lattice_pdf::mtime(&path),
+        mtime: trellis_pdf::mtime(&path),
     }
 }
 
 fn extract(path: PathBuf) -> Result<(Vec<Annotation>, Option<i64>), String> {
-    let anns = lattice_pdf::annotations(&path)?;
-    Ok((anns, lattice_pdf::mtime(&path)))
+    let anns = trellis_pdf::annotations(&path)?;
+    Ok((anns, trellis_pdf::mtime(&path)))
 }
 
 impl Workspace {
@@ -240,7 +240,7 @@ impl Workspace {
             .and_then(|p| {
                 p.pdf_path
                     .as_deref()
-                    .map(|path| (lattice_pdf::mtime(path), p.pdf_mtime))
+                    .map(|path| (trellis_pdf::mtime(path), p.pdf_mtime))
             })
             .is_some_and(|(disk, seen)| disk.is_some() && disk != seen);
         if stale {
@@ -274,9 +274,9 @@ impl Workspace {
         let Some(mut p) = paper else { return };
         let moved = if general.organize_on_import && general.organize_dir.is_some() {
             let lib = &self.library.read(cx).store.lib;
-            lattice_core::files::organize(&p, lib, &general)
+            trellis_core::files::organize(&p, lib, &general)
         } else if general.rename_on_import {
-            lattice_core::files::rename(&p, &general.rename_template)
+            trellis_core::files::rename(&p, &general.rename_template)
         } else {
             return;
         };
@@ -470,11 +470,11 @@ pub fn add_identifier(
 ) {
     let text = text.trim().to_string();
     let lookup = metadata::Lookup {
-        doi: lattice_core::identifiers::find_doi(&text)
+        doi: trellis_core::identifiers::find_doi(&text)
             .or_else(|| text.starts_with("10.").then(|| text.clone())),
-        arxiv: lattice_core::identifiers::find_arxiv(&format!("arXiv:{text}"))
+        arxiv: trellis_core::identifiers::find_arxiv(&format!("arXiv:{text}"))
             .filter(|_| !text.starts_with("10.")),
-        isbn: lattice_core::identifiers::valid_isbn(&text)
+        isbn: trellis_core::identifiers::valid_isbn(&text)
             .then(|| text.chars().filter(|c| c.is_ascii_alphanumeric()).collect()),
         title: None,
         author: None,
@@ -500,7 +500,7 @@ pub fn add_identifier(
             .ok();
             return;
         };
-        let mut paper = lattice_core::model::Paper::new(record.title.clone());
+        let mut paper = trellis_core::model::Paper::new(record.title.clone());
         record.apply(&mut paper, true);
         let inc = Incoming {
             paper,

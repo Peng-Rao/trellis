@@ -16,9 +16,9 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
 use gpui_component::table::{DataTable, TableEvent, TableState};
 use gpui_component::{Sizable, Size, h_resizable, resizable_panel};
-use lattice_core::export;
-use lattice_core::library::{Filter, Sort, SortKey};
-use lattice_core::model::{CollectionId, PaperId, TagId};
+use trellis_core::export;
+use trellis_core::library::{Filter, Sort, SortKey};
+use trellis_core::model::{CollectionId, PaperId, TagId};
 
 use crate::actions::*;
 use crate::inspector::Inspector;
@@ -259,7 +259,7 @@ impl Workspace {
                 .paper(id)
                 .and_then(|p| p.pdf_path.clone())
             {
-                lattice_pdf::quicklook::update_if_visible(&path);
+                trellis_pdf::quicklook::update_if_visible(&path);
             }
             self.refresh_annotations_if_stale(id, cx);
         }
@@ -368,7 +368,7 @@ impl Workspace {
     // Paper operations. Each takes explicit ids, so menus can act on a row
     // that is not selected.
 
-    fn papers(&self, ids: &[PaperId], cx: &App) -> Vec<lattice_core::model::Paper> {
+    fn papers(&self, ids: &[PaperId], cx: &App) -> Vec<trellis_core::model::Paper> {
         let lib = &self.library.read(cx).store.lib;
         ids.iter()
             .filter_map(|id| lib.paper(*id).cloned())
@@ -419,7 +419,7 @@ impl Workspace {
         };
         match p.pdf_path.as_ref().filter(|path| path.is_file()) {
             Some(path) => {
-                lattice_pdf::quicklook::toggle(path);
+                trellis_pdf::quicklook::toggle(path);
                 self.refresh_annotations(p.id, cx);
             }
             None => notify_error(window, cx, "This paper has no PDF, or its PDF has moved."),
@@ -771,7 +771,7 @@ impl Workspace {
         let mut updated = Vec::new();
         let mut errors = Vec::new();
         for mut p in self.papers(ids, cx) {
-            match lattice_core::files::rename(&p, &template) {
+            match trellis_core::files::rename(&p, &template) {
                 Ok(path) => {
                     p.pdf_path = Some(path);
                     updated.push(p);
@@ -812,7 +812,7 @@ impl Workspace {
         let mut errors = Vec::new();
         for mut p in self.papers(ids, cx) {
             let lib = &self.library.read(cx).store.lib;
-            match lattice_core::files::organize(&p, lib, &general) {
+            match trellis_core::files::organize(&p, lib, &general) {
                 Ok(path) => {
                     p.pdf_path = Some(path);
                     updated.push(p);

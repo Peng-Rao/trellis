@@ -1,8 +1,8 @@
-//! Lattice's palette, on top of gpui-component's theme.
+//! Trellis's palette, on top of gpui-component's theme.
 
 use gpui::{App, Global, Hsla, Rgba, Window, WindowAppearance, rgb, rgba};
 use gpui_component::{Theme, ThemeMode};
-use lattice_core::settings::Appearance;
+use trellis_core::settings::Appearance;
 
 pub const SERIF: &str = ".New York";
 pub const MONO: &str = ".SF NS Mono";
@@ -134,7 +134,7 @@ fn is_dark(appearance: Appearance, system: WindowAppearance) -> bool {
     }
 }
 
-/// Applies the appearance to both Lattice's palette and the component theme.
+/// Applies the appearance to both Trellis's palette and the component theme.
 pub fn apply(appearance: Appearance, window: Option<&mut Window>, cx: &mut App) {
     let dark = is_dark(appearance, cx.window_appearance());
     let p = if dark {

@@ -24,8 +24,8 @@ use gpui::{
 };
 use gpui_component::text::TextView;
 use gpui_component::{Root, WindowExt};
-use lattice_core::settings::data_dir;
-use lattice_core::store::Store;
+use trellis_core::settings::data_dir;
+use trellis_core::store::Store;
 use uuid::Uuid;
 
 use crate::actions::*;
@@ -41,7 +41,7 @@ impl Global for MainWindow {}
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("LATTICE_LOG")
+            tracing_subscriber::EnvFilter::try_from_env("TRELLIS_LOG")
                 .unwrap_or_else(|_| "warn".into()),
         )
         .with_writer(std::io::stderr)
@@ -56,7 +56,7 @@ fn main() {
         Ok(s) => s,
         Err(e) => {
             eprintln!(
-                "Lattice could not open its library at {}: {e}",
+                "Trellis could not open its library at {}: {e}",
                 dir.display()
             );
             std::process::exit(1);
@@ -116,7 +116,7 @@ fn drain_urls(cx: &mut App) {
     };
     let mut files = Vec::new();
     for url in urls {
-        if let Some(rest) = url.strip_prefix("lattice://paper/") {
+        if let Some(rest) = url.strip_prefix("trellis://paper/") {
             if let Ok(id) = Uuid::parse_str(rest.trim_end_matches('/')) {
                 ws.update(cx, |ws, cx| ws.select_paper(id, cx));
                 handle
@@ -158,7 +158,7 @@ fn percent_decode(s: &str) -> String {
 fn open_main_window(library: Entity<Library>, cx: &mut App) {
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: Some("Lattice".into()),
+            title: Some("Trellis".into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(20.), px(20.))),
         }),
@@ -186,7 +186,7 @@ fn open_main_window(library: Entity<Library>, cx: &mut App) {
     let handle = match handle {
         Ok(h) => h,
         Err(e) => {
-            eprintln!("Lattice could not open its window: {e}");
+            eprintln!("Trellis could not open its window: {e}");
             std::process::exit(1);
         }
     };
@@ -238,7 +238,7 @@ fn show_about(cx: &mut App) {
                             div()
                                 .text_size(px(18.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Lattice"),
+                                .child("Trellis"),
                         )
                         .child(
                             div()
@@ -260,7 +260,7 @@ fn show_about(cx: &mut App) {
 fn open_help(cx: &mut App) {
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: Some("Lattice Help".into()),
+            title: Some("Trellis Help".into()),
             appears_transparent: false,
             traffic_light_position: None,
         }),

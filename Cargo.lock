@@ -3414,73 +3414,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lattice-app"
-version = "0.1.0"
-dependencies = [
- "blocking",
- "chrono",
- "futures",
- "gpui-component",
- "gpui-kit",
- "lattice-core",
- "lattice-pdf",
- "serde",
- "serde_json",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "walkdir",
-]
-
-[[package]]
-name = "lattice-cli"
-version = "0.1.0"
-dependencies = [
- "lattice-core",
- "lattice-pdf",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "lattice-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "deunicode",
- "dirs 6.0.0",
- "quick-xml",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "strsim",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
- "tracing",
- "ureq",
- "uuid",
- "walkdir",
- "zip",
-]
-
-[[package]]
-name = "lattice-pdf"
-version = "0.1.0"
-dependencies = [
- "lattice-core",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation 0.3.2",
- "objc2-pdf-kit",
- "objc2-quick-look-ui",
- "tempfile",
- "tracing",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6805,6 +6738,73 @@ dependencies = [
  "thread_local",
  "tracing",
  "tracing-core",
+]
+
+[[package]]
+name = "trellis-app"
+version = "0.1.0"
+dependencies = [
+ "blocking",
+ "chrono",
+ "futures",
+ "gpui-component",
+ "gpui-kit",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "trellis-core",
+ "trellis-pdf",
+ "uuid",
+ "walkdir",
+]
+
+[[package]]
+name = "trellis-cli"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "trellis-core",
+ "trellis-pdf",
+ "uuid",
+]
+
+[[package]]
+name = "trellis-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "deunicode",
+ "dirs 6.0.0",
+ "quick-xml",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "strsim",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "tracing",
+ "ureq",
+ "uuid",
+ "walkdir",
+ "zip",
+]
+
+[[package]]
+name = "trellis-pdf"
+version = "0.1.0"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-pdf-kit",
+ "objc2-quick-look-ui",
+ "tempfile",
+ "tracing",
+ "trellis-core",
 ]
 
 [[package]]

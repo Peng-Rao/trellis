@@ -1,4 +1,4 @@
-//! `Lattice --pick`: a small search window for Shortcuts and scripts. The
+//! `Trellis --pick`: a small search window for Shortcuts and scripts. The
 //! chosen paper, rendered with the user's template, goes to stdout.
 
 use gpui::prelude::FluentBuilder;
@@ -9,9 +9,9 @@ use gpui::{
 };
 use gpui_component::Root;
 use gpui_component::input::{Input, InputEvent, InputState};
-use lattice_core::library::{Filter, Sort};
-use lattice_core::model::PaperId;
-use lattice_core::store::Store;
+use trellis_core::library::{Filter, Sort};
+use trellis_core::model::PaperId;
+use trellis_core::store::Store;
 
 use crate::theme::palette;
 
@@ -51,7 +51,7 @@ impl Picker {
             Filter::All,
             "",
             Sort {
-                key: lattice_core::library::SortKey::DateAdded,
+                key: trellis_core::library::SortKey::DateAdded,
                 ascending: false,
             },
         );
@@ -75,13 +75,13 @@ impl Picker {
             return;
         };
         let anns = self.store.annotations(id);
-        match lattice_core::export::render(
+        match trellis_core::export::render(
             p,
             &self.store.lib,
             &anns,
             &self.store.settings,
             self.annotations,
-            lattice_core::export::Images::Omit,
+            trellis_core::export::Images::Omit,
         ) {
             Ok(r) => {
                 print!("{}", r.markdown);

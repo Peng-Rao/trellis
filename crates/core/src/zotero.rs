@@ -69,7 +69,7 @@ fn read(dir: &Path) -> Result<(Vec<ZItem>, HashMap<i64, ZCollection>)> {
 }
 
 fn tempfile_path() -> PathBuf {
-    std::env::temp_dir().join(format!("lattice-zotero-{}.sqlite", uuid::Uuid::new_v4()))
+    std::env::temp_dir().join(format!("trellis-zotero-{}.sqlite", uuid::Uuid::new_v4()))
 }
 
 fn read_conn(conn: &Connection, dir: &Path) -> Result<(Vec<ZItem>, HashMap<i64, ZCollection>)> {
@@ -271,7 +271,7 @@ fn read_conn(conn: &Connection, dir: &Path) -> Result<(Vec<ZItem>, HashMap<i64, 
     Ok((out, collections))
 }
 
-/// Imports a Zotero library. Collection trees deeper than Lattice allows are
+/// Imports a Zotero library. Collection trees deeper than Trellis allows are
 /// flattened into the deepest allowed level.
 pub fn import(store: &mut Store, dir: &Path) -> Result<Summary> {
     let (items, zcollections) = read(dir)?;

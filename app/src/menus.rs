@@ -2,7 +2,7 @@
 
 use gpui::{App, Entity, Window};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
-use lattice_core::model::{CollectionId, PaperId, TagId};
+use trellis_core::model::{CollectionId, PaperId, TagId};
 
 use crate::library::Library;
 use crate::workspace::Workspace;
@@ -29,9 +29,9 @@ fn checked_item(
 }
 
 /// Collections in tree order with their depth, for menus.
-pub fn collection_rows(lib: &lattice_core::library::Library) -> Vec<(CollectionId, String, usize)> {
+pub fn collection_rows(lib: &trellis_core::library::Library) -> Vec<(CollectionId, String, usize)> {
     fn walk(
-        lib: &lattice_core::library::Library,
+        lib: &trellis_core::library::Library,
         parent: Option<CollectionId>,
         depth: usize,
         out: &mut Vec<(CollectionId, String, usize)>,
@@ -269,7 +269,7 @@ pub fn collection_menu(
     let lib = &library.read(cx).store.lib;
     let include = lib.collection(id).is_some_and(|c| c.include_children);
     let has_parent = lib.collection(id).is_some_and(|c| c.parent.is_some());
-    let can_nest = lib.collection_depth(id) < lattice_core::model::MAX_COLLECTION_DEPTH;
+    let can_nest = lib.collection_depth(id) < trellis_core::model::MAX_COLLECTION_DEPTH;
     let mut menu = menu
         .item(
             item("New Subcollection…", &ws, move |ws, window, cx| {
@@ -292,7 +292,7 @@ pub fn collection_menu(
         }));
     }
     menu.item(item("Export BibTeX…", &ws, move |ws, window, cx| {
-        let ids = ws.papers_in(lattice_core::library::Filter::Collection(id), cx);
+        let ids = ws.papers_in(trellis_core::library::Filter::Collection(id), cx);
         ws.export_bibtex(ids, window, cx)
     }))
     .separator()

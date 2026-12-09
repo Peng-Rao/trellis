@@ -29,7 +29,7 @@ fn zip_err(e: impl std::fmt::Display) -> Error {
 
 /// Writes `library.sqlite`, `settings.toml` and `manifest.json` into a zip.
 pub fn create(store: &Store, dest: &Path) -> Result<Manifest> {
-    let tmp = std::env::temp_dir().join(format!("lattice-backup-{}.sqlite", uuid::Uuid::new_v4()));
+    let tmp = std::env::temp_dir().join(format!("trellis-backup-{}.sqlite", uuid::Uuid::new_v4()));
     store.db().snapshot_to(&tmp)?;
     let manifest = Manifest {
         format: FORMAT,
@@ -72,7 +72,7 @@ pub fn restore(store: &mut Store, src: &Path) -> Result<Manifest> {
     let mut zip = zip::ZipArchive::new(file).map_err(zip_err)?;
     let manifest: Manifest = {
         let mut f = zip.by_name("manifest.json").map_err(|_| {
-            Error::Invalid("This file is not a Lattice backup (no manifest).".into())
+            Error::Invalid("This file is not a Trellis backup (no manifest).".into())
         })?;
         let mut s = String::new();
         f.read_to_string(&mut s).map_err(zip_err)?;
@@ -80,10 +80,10 @@ pub fn restore(store: &mut Store, src: &Path) -> Result<Manifest> {
     };
     if manifest.format > FORMAT || manifest.schema_version > SCHEMA_VERSION {
         return Err(Error::Invalid(
-            "This backup was made by a newer version of Lattice.".into(),
+            "This backup was made by a newer version of Trellis.".into(),
         ));
     }
-    let tmp = std::env::temp_dir().join(format!("lattice-restore-{}.sqlite", uuid::Uuid::new_v4()));
+    let tmp = std::env::temp_dir().join(format!("trellis-restore-{}.sqlite", uuid::Uuid::new_v4()));
     {
         let mut f = zip.by_name("library.sqlite").map_err(zip_err)?;
         let mut out = std::fs::File::create(&tmp).map_err(zip_err)?;

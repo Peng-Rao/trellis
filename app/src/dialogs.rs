@@ -10,9 +10,9 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
-use lattice_core::import::Incoming;
-use lattice_core::model::{Author, Paper};
-use lattice_core::store::Duplicate;
+use trellis_core::import::Incoming;
+use trellis_core::model::{Author, Paper};
+use trellis_core::store::Duplicate;
 
 use crate::theme::palette;
 use crate::util::{icon, notify, prompt_text};
@@ -131,10 +131,10 @@ pub fn share_menu(
     };
     let entry = |label: &'static str,
                  ws: &Entity<Workspace>,
-                 targets: &Vec<lattice_core::model::PaperId>,
+                 targets: &Vec<trellis_core::model::PaperId>,
                  f: fn(
         &mut Workspace,
-        Vec<lattice_core::model::PaperId>,
+        Vec<trellis_core::model::PaperId>,
         &mut Window,
         &mut Context<Workspace>,
     )| {
@@ -273,7 +273,7 @@ pub fn manual_add(_: &mut Workspace, window: &mut Window, cx: &mut Context<Works
                             paper.year = read(&f2.year, cx).parse().ok();
                             paper.journal = read(&f2.source, cx);
                             paper.doi =
-                                lattice_core::identifiers::normalize_doi(&read(&f2.doi, cx));
+                                trellis_core::identifiers::normalize_doi(&read(&f2.doi, cx));
                             window.close_dialog(cx);
                             ws.update(cx, |ws, cx| {
                                 let (colls, tags) = ws.inherited();
@@ -287,7 +287,7 @@ pub fn manual_add(_: &mut Workspace, window: &mut Window, cx: &mut Context<Works
                                     ws.select_paper(outcome.id(), cx);
                                     if matches!(
                                         outcome,
-                                        lattice_core::store::AddOutcome::Skipped(_)
+                                        trellis_core::store::AddOutcome::Skipped(_)
                                     ) {
                                         notify(window, cx, "Already in your library");
                                     }

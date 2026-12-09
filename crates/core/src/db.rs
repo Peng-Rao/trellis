@@ -1,4 +1,4 @@
-//! The library's SQLite store. Everything Lattice knows about a paper lives
+//! The library's SQLite store. Everything Trellis knows about a paper lives
 //! here; PDFs are only linked by path.
 
 use std::path::{Path, PathBuf};
@@ -158,7 +158,7 @@ impl Database {
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version > SCHEMA_VERSION {
             return Err(Error::Invalid(format!(
-                "this library was written by a newer Lattice (schema {version})"
+                "this library was written by a newer Trellis (schema {version})"
             )));
         }
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;

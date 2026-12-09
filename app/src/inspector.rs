@@ -13,7 +13,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::rating::Rating;
-use lattice_core::model::{Annotation, Author, Paper, PaperId, PaperType};
+use trellis_core::model::{Annotation, Author, Paper, PaperId, PaperType};
 
 use crate::library::Library;
 use crate::theme::{MONO, SERIF, palette};
@@ -213,7 +213,7 @@ impl Inspector {
                 }
             }
             Field::Journal => p.journal = v,
-            Field::Doi => p.doi = lattice_core::identifiers::normalize_doi(&v),
+            Field::Doi => p.doi = trellis_core::identifiers::normalize_doi(&v),
             Field::Volume => p.volume = v,
             Field::Issue => p.issue = v,
             Field::Pages => p.pages = v,
@@ -296,12 +296,12 @@ impl Inspector {
         let lib = self.library.read(cx).store.lib.clone();
         let id = p.id;
         let ws = self.workspace.clone();
-        let collections: Vec<(lattice_core::model::CollectionId, String)> = lib
+        let collections: Vec<(trellis_core::model::CollectionId, String)> = lib
             .collections_of(id)
             .iter()
             .map(|c| (c.id, lib.collection_path(c.id)))
             .collect();
-        let tags: Vec<(lattice_core::model::TagId, String, Option<String>)> = lib
+        let tags: Vec<(trellis_core::model::TagId, String, Option<String>)> = lib
             .tags_of(id)
             .iter()
             .map(|t| (t.id, t.name.clone(), t.color.clone()))

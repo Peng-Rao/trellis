@@ -12,8 +12,8 @@ use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaSta
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::{Root, Sizable};
-use lattice_core::settings::{Appearance, ExportFormat, OrganizeMode, OrganizeScheme, Settings};
-use lattice_core::template;
+use trellis_core::settings::{Appearance, ExportFormat, OrganizeMode, OrganizeScheme, Settings};
+use trellis_core::template;
 
 use crate::library::Library;
 use crate::theme::{MONO, palette};
@@ -34,7 +34,7 @@ pub fn open(cx: &mut App) {
     }
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: Some("Lattice Settings".into()),
+            title: Some("Trellis Settings".into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(14.), px(14.))),
         }),
@@ -323,7 +323,7 @@ impl SettingsView {
             let lib = &self.library.read(cx).store.lib;
             lib.papers
                 .first()
-                .map(|paper| lattice_core::files::rename_filename(&g.rename_template, paper))
+                .map(|paper| trellis_core::files::rename_filename(&g.rename_template, paper))
         };
         div()
             .flex()
@@ -537,13 +537,13 @@ impl SettingsView {
             let store = &self.library.read(cx).store;
             store.lib.papers.first().map(|paper| {
                 let anns = store.annotations(paper.id);
-                lattice_core::export::render(
+                trellis_core::export::render(
                     paper,
                     &store.lib,
                     &anns,
                     &store.settings,
                     true,
-                    lattice_core::export::Images::Omit,
+                    trellis_core::export::Images::Omit,
                 )
                 .map(|r| r.markdown)
                 .unwrap_or_else(|e| e.0)
@@ -564,7 +564,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(self.heading("Template", "Customize the export template used across Lattice.", cx))
+            .child(self.heading("Template", "Customize the export template used across Trellis.", cx))
             .child(
                 self.group("Template Body", cx)
                     .child(
@@ -656,7 +656,7 @@ impl SettingsView {
             let lib = &self.library.read(cx).store.lib;
             lib.papers
                 .first()
-                .map(|paper| lattice_core::citekey::expand(&c.citekey_pattern, paper))
+                .map(|paper| trellis_core::citekey::expand(&c.citekey_pattern, paper))
         };
         let fields = c.bibtex_fields.clone();
         let library = self.library.clone();
@@ -664,7 +664,7 @@ impl SettingsView {
             move |id: &'static str,
                   label: &'static str,
                   value: bool,
-                  set: fn(&mut lattice_core::bibtex::ExportFields, bool)| {
+                  set: fn(&mut trellis_core::bibtex::ExportFields, bool)| {
                 let library = library.clone();
                 Checkbox::new(id)
                     .label(label)
@@ -683,7 +683,7 @@ impl SettingsView {
                 .small()
                 .label("Presets")
                 .dropdown_menu(move |mut menu, _, _| {
-                    for pattern in lattice_core::citekey::PATTERNS {
+                    for pattern in trellis_core::citekey::PATTERNS {
                         let citekey = citekey.clone();
                         menu = menu.item(PopupMenuItem::new(pattern).on_click(
                             move |_, window, cx| {
@@ -700,9 +700,9 @@ impl SettingsView {
         };
         let cli = std::env::current_exe()
             .ok()
-            .and_then(|p| p.parent().map(|d| d.join("lattice")))
+            .and_then(|p| p.parent().map(|d| d.join("trellis")))
             .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "lattice".into());
+            .unwrap_or_else(|| "trellis".into());
         div()
             .flex()
             .flex_col()
@@ -803,11 +803,11 @@ impl SettingsView {
                         div()
                             .text_size(px(12.))
                             .text_color(p.text_secondary)
-                            .child("Shortcuts and scripts can render papers with your template through the command-line tool, and open papers with lattice:// links."),
+                            .child("Shortcuts and scripts can render papers with your template through the command-line tool, and open papers with trellis:// links."),
                     )
                     .child(div().font_family(MONO).text_size(px(11.)).child(format!("{cli} pick --annotations")))
                     .child(div().font_family(MONO).text_size(px(11.)).child(format!("{cli} render --citekey vaswani:2017")))
-                    .child(div().font_family(MONO).text_size(px(11.)).child("open lattice://paper/<id>")),
+                    .child(div().font_family(MONO).text_size(px(11.)).child("open trellis://paper/<id>")),
             )
             .into_any_element()
     }
@@ -869,7 +869,7 @@ impl SettingsView {
 
     fn create_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = format!(
-            "Lattice Backup {}.zip",
+            "Trellis Backup {}.zip",
             chrono::Local::now().format("%Y-%m-%d")
         );
         let home = std::env::var_os("HOME")
@@ -879,7 +879,7 @@ impl SettingsView {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = rx.await else { return };
             this.update_in(cx, |this, window, cx| {
-                let result = lattice_core::backup::create(&this.library.read(cx).store, &path);
+                let result = trellis_core::backup::create(&this.library.read(cx).store, &path);
                 match result {
                     Ok(m) => notify(window, cx, format!("Backed up {} papers", m.papers)),
                     Err(e) => notify_error(window, cx, e.to_string()),
@@ -915,7 +915,7 @@ impl SettingsView {
                     None,
                     move |_, window, cx| {
                         let result = library.update(cx, |l, cx| {
-                            let r = lattice_core::backup::restore(&mut l.store, &path);
+                            let r = trellis_core::backup::restore(&mut l.store, &path);
                             cx.notify();
                             r
                         });
@@ -947,7 +947,7 @@ impl SettingsView {
             let Some(dir) = paths.into_iter().next() else { return };
             this.update_in(cx, |this, window, cx| {
                 let result = this.library.update(cx, |l, cx| {
-                    let r = lattice_core::zotero::import(&mut l.store, &dir);
+                    let r = trellis_core::zotero::import(&mut l.store, &dir);
                     cx.notify();
                     r
                 });
@@ -1002,7 +1002,7 @@ impl Render for SettingsView {
                             .text_size(px(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.text_secondary)
-                            .child("Lattice Settings"),
+                            .child("Trellis Settings"),
                     )
                     .child(
                         div()

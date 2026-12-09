@@ -1,7 +1,7 @@
 use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
 
 gpui::actions!(
-    lattice,
+    trellis,
     [
         About,
         OpenSettings,
@@ -84,19 +84,19 @@ pub fn menus() -> Vec<Menu> {
     };
     vec![
         menu(
-            "Lattice",
+            "Trellis",
             vec![
-                MenuItem::action("About Lattice", About),
+                MenuItem::action("About Trellis", About),
                 MenuItem::separator(),
                 MenuItem::action("Settings…", OpenSettings),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
-                MenuItem::action("Hide Lattice", Hide),
+                MenuItem::action("Hide Trellis", Hide),
                 MenuItem::action("Hide Others", HideOthers),
                 MenuItem::action("Show All", ShowAll),
                 MenuItem::separator(),
-                MenuItem::action("Quit Lattice", Quit),
+                MenuItem::action("Quit Trellis", Quit),
             ],
         ),
         menu(
@@ -162,7 +162,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Zoom", Zoom),
             ],
         ),
-        menu("Help", vec![MenuItem::action("Lattice Help", ShowHelp)]),
+        menu("Help", vec![MenuItem::action("Trellis Help", ShowHelp)]),
     ]
 }
 

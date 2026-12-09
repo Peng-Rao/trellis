@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds dist/Lattice.app: the GPUI app, the `lattice` CLI beside it, and an
-# Info.plist registering the lattice:// scheme and PDF/BibTeX/RIS documents.
+# Builds dist/Trellis.app: the GPUI app, the `trellis` CLI beside it, and an
+# Info.plist registering the trellis:// scheme and PDF/BibTeX/RIS documents.
 #   script/bundle.sh            release build
 #   script/bundle.sh --debug    debug build (faster)
 set -euo pipefail
@@ -10,14 +10,14 @@ profile=release
 flag=--release
 if [[ "${1:-}" == "--debug" ]]; then profile=debug; flag=; fi
 
-cargo build $flag -p lattice-app -p lattice-cli
+cargo build $flag -p trellis-app -p trellis-cli
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-app=dist/Lattice.app
+app=dist/Trellis.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "target/$profile/LatticeApp" "$app/Contents/MacOS/LatticeApp"
-cp "target/$profile/lattice" "$app/Contents/MacOS/lattice"
+cp "target/$profile/TrellisApp" "$app/Contents/MacOS/TrellisApp"
+cp "target/$profile/trellis" "$app/Contents/MacOS/trellis"
 [[ -f assets/AppIcon.icns ]] && cp assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 
 sed "s/@VERSION@/$version/g" assets/Info.plist > "$app/Contents/Info.plist"

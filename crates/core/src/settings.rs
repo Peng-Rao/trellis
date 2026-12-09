@@ -8,15 +8,15 @@ use crate::bibtex::ExportFields;
 use crate::citekey::DEFAULT_PATTERN;
 use crate::template::{DEFAULT_ANNOTATION_TEMPLATE, DEFAULT_METADATA_TEMPLATE};
 
-/// `~/Library/Application Support/Lattice`, or `$LATTICE_DATA_DIR` so the dev
+/// `~/Library/Application Support/Trellis`, or `$TRELLIS_DATA_DIR` so the dev
 /// build and tests never touch a real library.
 pub fn data_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("LATTICE_DATA_DIR") {
+    if let Some(dir) = std::env::var_os("TRELLIS_DATA_DIR") {
         return PathBuf::from(dir);
     }
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("Lattice")
+        .join("Trellis")
 }
 
 pub fn database_path(dir: &Path) -> PathBuf {

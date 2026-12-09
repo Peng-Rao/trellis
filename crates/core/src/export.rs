@@ -13,8 +13,8 @@ use crate::settings::{ExportFormat, Settings};
 use crate::template::{Template, TemplateError};
 use crate::text_clean::sanitize_filename;
 
-pub fn lattice_url(id: PaperId) -> String {
-    format!("lattice://paper/{id}")
+pub fn trellis_url(id: PaperId) -> String {
+    format!("trellis://paper/{id}")
 }
 
 pub fn pdf_url(path: &Path) -> String {
@@ -66,7 +66,9 @@ pub fn metadata_vars(p: &Paper, lib: &Library) -> HashMap<String, String> {
     put("notes", p.note.clone());
     put("collections", collections.join(", "));
     put("tags", tags.join(", "));
-    put("latticeurl", lattice_url(p.id));
+    put("trellisurl", trellis_url(p.id));
+    // The name templates written for Lattice use.
+    put("latticeurl", trellis_url(p.id));
     put(
         "pdfurl",
         p.pdf_path.as_deref().map(pdf_url).unwrap_or_default(),
@@ -218,7 +220,7 @@ pub fn export_note(
     std::fs::write(path.join("text.md"), &rendered.markdown)?;
     std::fs::write(
         path.join("info.json"),
-        r#"{"version":2,"type":"net.daringfireball.markdown","transient":false,"creatorIdentifier":"app.lattice.rs"}"#,
+        r#"{"version":2,"type":"net.daringfireball.markdown","transient":false,"creatorIdentifier":"dev.trellis.Trellis"}"#,
     )?;
     for (name, png) in &rendered.assets {
         std::fs::write(path.join("assets").join(name), png)?;

@@ -1,4 +1,4 @@
-//! Everything Lattice does that is not drawing: the library store, import
+//! Everything Trellis does that is not drawing: the library store, import
 //! parsers, metadata lookup, templates and export.
 
 pub mod backup;

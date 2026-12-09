@@ -9,8 +9,8 @@ pub mod quicklook;
 
 use std::path::Path;
 
-use lattice_core::import::PdfProbe;
-use lattice_core::model::Annotation;
+use trellis_core::import::PdfProbe;
+use trellis_core::model::Annotation;
 
 /// Reads the document's title and author and the text of its first `pages`.
 pub fn probe(path: &Path, pages: usize) -> Result<PdfProbe, String> {
@@ -65,7 +65,7 @@ pub fn write_test_pdf(path: &Path) -> Result<(), String> {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
-    use lattice_core::model::AnnotationKind;
+    use trellis_core::model::AnnotationKind;
 
     #[test]
     fn extracts_annotations_and_region_images() {

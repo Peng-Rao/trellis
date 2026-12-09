@@ -2,9 +2,6 @@ use std::ffi::c_void;
 use std::path::Path;
 use std::ptr::NonNull;
 
-use lattice_core::import::PdfProbe;
-use lattice_core::model::{Annotation, AnnotationKind};
-use lattice_core::text_clean::clean_annotation_text;
 use objc2::AnyThread;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
@@ -13,6 +10,9 @@ use objc2_core_foundation::{CFRetained, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGBitmapContextCreateImage, CGColorSpace, CGContext};
 use objc2_foundation::{NSDictionary, NSString, NSURL};
 use objc2_pdf_kit::{PDFAnnotation, PDFDisplayBox, PDFDocument, PDFPage};
+use trellis_core::import::PdfProbe;
+use trellis_core::model::{Annotation, AnnotationKind};
+use trellis_core::text_clean::clean_annotation_text;
 
 fn open(path: &Path) -> Result<Retained<PDFDocument>, String> {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
