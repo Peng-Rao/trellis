@@ -52,10 +52,9 @@ path = "src/lib.rs"
 version = "0.3.12"
 package = "gpui-pre"
 
-[dependencies.pdfium-render]
-version = "=0.9.7"
-default-features = false
-features = ["pdfium_8179", "thread_safe"]
+# Trellis patch: PDFium is loaded and locked by Trellis's shared crate.
+[dependencies.trellis-pdfium]
+path = "../../crates/pdfium"
 
 [dependencies.image]
 version = "0.25"

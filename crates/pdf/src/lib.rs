@@ -1,9 +1,13 @@
-//! PDF reading through Apple's PDFKit: document info and first-page text for
-//! metadata detection, annotation extraction, and rendering of annotated
-//! regions. Also Quick Look previews.
+//! PDF reading: document info and first-page text for metadata detection,
+//! annotation extraction, and rendering of annotated regions. macOS reads PDFs
+//! through Apple's PDFKit and previews them with Quick Look; Linux and Windows
+//! read them through PDFium, which Trellis ships beside the app.
 
 #[cfg(target_os = "macos")]
 mod macos;
+// Built everywhere so its tests also run on macOS.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod pdfium;
 #[cfg(target_os = "macos")]
 pub mod quicklook;
 
@@ -12,17 +16,14 @@ use std::path::Path;
 use trellis_core::import::PdfProbe;
 use trellis_core::model::Annotation;
 
+#[cfg(target_os = "macos")]
+use macos as backend;
+#[cfg(not(target_os = "macos"))]
+use pdfium as backend;
+
 /// Reads the document's title and author and the text of its first `pages`.
 pub fn probe(path: &Path, pages: usize) -> Result<PdfProbe, String> {
-    #[cfg(target_os = "macos")]
-    {
-        macos::probe(path, pages)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (path, pages);
-        Err("PDF reading needs macOS".into())
-    }
+    backend::probe(path, pages)
 }
 
 /// Every supported annotation in the document, in reading order. Square and
@@ -36,15 +37,7 @@ pub fn annotations_with_progress(
     path: &Path,
     progress: impl FnMut(usize, usize),
 ) -> Result<Vec<Annotation>, String> {
-    #[cfg(target_os = "macos")]
-    {
-        macos::annotations(path, progress)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (path, progress);
-        Err("PDF reading needs macOS".into())
-    }
+    backend::annotations(path, progress)
 }
 
 /// The file's modification time, which decides whether annotations are stale.
@@ -57,40 +50,71 @@ pub fn mtime(path: &Path) -> Option<i64> {
     Some(secs as i64)
 }
 
-/// Writes a small annotated PDF, for tests here and in the app.
+/// Writes a one-page PDF with a title line, a DOI, a blue box, and three
+/// annotations: a highlight with a note, a square, and a sticky note. Used by
+/// the tests here and by `trellis seed-demo`.
 #[doc(hidden)]
 pub fn write_test_pdf(path: &Path) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        macos::write_test_pdf(path)
+    let content = "BT /F1 12 Tf 72 700 Td (A method for obtaining digital signatures and public-key cryptosystems) Tj ET\n\
+                   BT /F1 10 Tf 72 680 Td (doi:10.1145/359340.359342) Tj ET\n\
+                   0.2 0.4 0.8 rg 72 400 200 150 re f\n";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R /Annots [7 0 R 8 0 R 9 0 R] >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{content}endstream", content.len()),
+        "<< /Title (A method for obtaining digital signatures) /Author (R. L. Rivest) >>".to_string(),
+        "<< /Type /Annot /Subtype /Highlight /Rect [70 696 540 712] /QuadPoints [70 712 540 712 70 696 540 696] /C [1 1 0] /Contents (Key idea) /P 3 0 R >>".to_string(),
+        "<< /Type /Annot /Subtype /Square /Rect [62 390 282 560] /C [0 1 0] /P 3 0 R >>".to_string(),
+        "<< /Type /Annot /Subtype /Text /Rect [300 300 320 320] /C [1 0 0] /Contents (Remember this) /P 3 0 R >>".to_string(),
+    ];
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.push_str(&format!("{} 0 obj\n{o}\nendobj\n", i + 1));
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = path;
-        Err("needs macOS".into())
+    let xref = pdf.len();
+    pdf.push_str(&format!(
+        "xref\n0 {}\n0000000000 65535 f \n",
+        objects.len() + 1
+    ));
+    for off in offsets {
+        pdf.push_str(&format!("{off:010} 00000 n \n"));
     }
+    pdf.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R /Info 6 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1
+    ));
+    std::fs::write(path, pdf).map_err(|e| e.to_string())
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
-    use trellis_core::model::AnnotationKind;
+    use std::path::Path;
 
-    #[test]
-    fn extracts_annotations_and_region_images() {
+    use trellis_core::import::PdfProbe;
+    use trellis_core::model::{Annotation, AnnotationKind};
+
+    type Probe = fn(&Path, usize) -> Result<PdfProbe, String>;
+    type Read = fn(&Path, &mut dyn FnMut(usize, usize)) -> Result<Vec<Annotation>, String>;
+
+    fn check(probe: Probe, read: Read) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.pdf");
         super::write_test_pdf(&path).unwrap();
-        let probe = super::probe(&path, 2).unwrap();
+        let info = probe(&path, 2).unwrap();
         assert!(
-            probe.text.contains("doi:10.1145/359340.359342"),
+            info.text.contains("doi:10.1145/359340.359342"),
             "{}",
-            probe.text
+            info.text
         );
-        assert_eq!(probe.title, "A method for obtaining digital signatures");
+        assert_eq!(info.title, "A method for obtaining digital signatures");
+        assert_eq!(info.author, "R. L. Rivest");
 
         let mut pages = Vec::new();
-        let anns = super::annotations_with_progress(&path, |done, total| pages.push((done, total)))
-            .unwrap();
+        let anns = read(&path, &mut |done, total| pages.push((done, total))).unwrap();
         assert_eq!(pages, [(0, 1), (1, 1)]);
         let kinds: Vec<_> = anns.iter().map(|a| a.kind).collect();
         assert_eq!(
@@ -111,5 +135,19 @@ mod tests {
         let png = anns[1].image_png.as_ref().expect("square renders an image");
         assert_eq!(&png[1..4], b"PNG");
         assert_eq!(anns[2].text, "Remember this");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pdfkit_reads_info_annotations_and_region_images() {
+        check(super::macos::probe, |p, f| super::macos::annotations(p, f));
+    }
+
+    /// Needs PDFium: run `script/fetch-pdfium.sh` first.
+    #[test]
+    fn pdfium_reads_info_annotations_and_region_images() {
+        check(super::pdfium::probe, |p, f| {
+            super::pdfium::annotations(p, f)
+        });
     }
 }

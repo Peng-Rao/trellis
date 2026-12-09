@@ -1,0 +1,11 @@
+[package]
+name = "trellis-pdfium"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Loads Google's PDFium once per process and serializes calls into it."
+
+[dependencies]
+# PDFium 8179 is what script/fetch-pdfium.sh downloads; keep the two in step.
+pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdfium_8179", "thread_safe"] }

@@ -137,31 +137,56 @@ fn papers_for<'a>(ctx: &'a Ctx, refs: &[String]) -> Result<Vec<&'a Paper>, Strin
     refs.iter().map(|r| resolve(&ctx.lib, r)).collect()
 }
 
-fn copy_to_clipboard(text: &str) -> Result<(), String> {
-    use std::io::Write;
-    let mut child = Command::new("pbcopy")
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("pbcopy: {e}"))?;
-    child
-        .stdin
-        .take()
-        .ok_or("pbcopy: no stdin")?
-        .write_all(text.as_bytes())
-        .map_err(|e| e.to_string())?;
-    child.wait().map_err(|e| e.to_string())?;
-    Ok(())
+/// The system's clipboard commands, tried in order: `pbcopy` on macOS, `clip`
+/// on Windows, and on Linux `wl-copy` (Wayland) or `xclip` (X11).
+fn clipboard_commands() -> &'static [&'static [&'static str]] {
+    if cfg!(target_os = "macos") {
+        &[&["pbcopy"]]
+    } else if cfg!(windows) {
+        &[&["clip"]]
+    } else {
+        &[&["wl-copy"], &["xclip", "-selection", "clipboard"]]
+    }
 }
 
-/// The app binary beside this one (inside Trellis.app), or `$TRELLIS_APP`.
+fn copy_to_clipboard(text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut last = String::from("no clipboard command");
+    for argv in clipboard_commands() {
+        let mut child = match Command::new(argv[0])
+            .args(&argv[1..])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(e) => {
+                last = format!("{}: {e}", argv[0]);
+                continue;
+            }
+        };
+        child
+            .stdin
+            .take()
+            .ok_or("clipboard: no stdin")?
+            .write_all(text.as_bytes())
+            .map_err(|e| e.to_string())?;
+        child.wait().map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    Err(last)
+}
+
+/// The app binary beside this one (inside Trellis.app on macOS), or
+/// `$TRELLIS_APP`.
 fn app_binary() -> PathBuf {
     if let Some(p) = std::env::var_os("TRELLIS_APP") {
         return PathBuf::from(p);
     }
+    let name = format!("TrellisApp{}", std::env::consts::EXE_SUFFIX);
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|d| d.join("TrellisApp")))
-        .unwrap_or_else(|| PathBuf::from("TrellisApp"))
+        .and_then(|exe| exe.parent().map(|d| d.join(&name)))
+        .unwrap_or_else(|| PathBuf::from(name))
 }
 
 fn run(args: Vec<String>) -> Result<(), String> {
@@ -275,10 +300,15 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 .next()
                 .ok_or("open needs a REF")?;
             let p = resolve(&ctx.lib, &r)?;
-            Command::new("open")
-                .arg(export::trellis_url(p.id))
-                .status()
-                .map_err(|e| e.to_string())?;
+            let url = export::trellis_url(p.id);
+            // macOS routes trellis:// links to the app; elsewhere the app is
+            // started with the link.
+            let mut cmd = if cfg!(target_os = "macos") {
+                Command::new("open")
+            } else {
+                Command::new(app_binary())
+            };
+            cmd.arg(url).spawn().map_err(|e| e.to_string())?;
         }
         "pick" => {
             let mut cmd = Command::new(app_binary());

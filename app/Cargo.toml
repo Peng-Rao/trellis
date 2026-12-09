@@ -21,3 +21,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 futures = "0.3"
 gpui-pdf = { version = "=0.8.3", features = ["search"] }
+
+# Moving files to the trash on Linux and Windows (macOS asks Finder).
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+trash = "5.4"
