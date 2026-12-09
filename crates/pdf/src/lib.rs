@@ -42,7 +42,10 @@ pub fn annotations(path: &Path) -> Result<Vec<Annotation>, String> {
 /// The file's modification time, which decides whether annotations are stale.
 pub fn mtime(path: &Path) -> Option<i64> {
     let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    let secs = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let secs = modified
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
     Some(secs as i64)
 }
 
@@ -70,13 +73,28 @@ mod tests {
         let path = dir.path().join("test.pdf");
         super::write_test_pdf(&path).unwrap();
         let probe = super::probe(&path, 2).unwrap();
-        assert!(probe.text.contains("doi:10.1145/359340.359342"), "{}", probe.text);
+        assert!(
+            probe.text.contains("doi:10.1145/359340.359342"),
+            "{}",
+            probe.text
+        );
         assert_eq!(probe.title, "A method for obtaining digital signatures");
 
         let anns = super::annotations(&path).unwrap();
         let kinds: Vec<_> = anns.iter().map(|a| a.kind).collect();
-        assert_eq!(kinds, vec![AnnotationKind::Highlight, AnnotationKind::Square, AnnotationKind::Text]);
-        assert!(anns[0].text.contains("public-key"), "highlight text: {:?}", anns[0].text);
+        assert_eq!(
+            kinds,
+            vec![
+                AnnotationKind::Highlight,
+                AnnotationKind::Square,
+                AnnotationKind::Text
+            ]
+        );
+        assert!(
+            anns[0].text.contains("public-key"),
+            "highlight text: {:?}",
+            anns[0].text
+        );
         assert_eq!(anns[0].comment, "Key idea");
         assert_eq!(anns[0].color, "#FFFF00");
         let png = anns[1].image_png.as_ref().expect("square renders an image");

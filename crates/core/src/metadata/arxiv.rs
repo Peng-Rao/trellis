@@ -14,7 +14,11 @@ pub fn parse(xml: &str) -> Option<Record> {
     let mut reader = Reader::from_str(xml);
     let mut path: Vec<String> = Vec::new();
     let mut text = String::new();
-    let mut r = Record { source: "arxiv", paper_type: Some(PaperType::Preprint), ..Default::default() };
+    let mut r = Record {
+        source: "arxiv",
+        paper_type: Some(PaperType::Preprint),
+        ..Default::default()
+    };
     let mut in_entry = false;
     loop {
         match reader.read_event() {
@@ -24,7 +28,9 @@ pub fn parse(xml: &str) -> Option<Record> {
                 path.push(name);
                 text.clear();
             }
-            Ok(Event::Text(t)) => text.push_str(&t.decode().map(|c| c.into_owned()).unwrap_or_default()),
+            Ok(Event::Text(t)) => {
+                text.push_str(&t.decode().map(|c| c.into_owned()).unwrap_or_default())
+            }
             Ok(Event::GeneralRef(e)) => {
                 let name = String::from_utf8_lossy(&e).into_owned();
                 let decoded = crate::text_clean::decode_entities(&format!("&{name};"));

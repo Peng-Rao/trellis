@@ -4,7 +4,10 @@ use super::{Record, enc, get_json, s, year_of};
 use crate::model::{Author, PaperType};
 
 pub fn by_doi(agent: &ureq::Agent, doi: &str) -> Option<Record> {
-    let v = get_json(agent, &format!("https://api.crossref.org/works/{}", enc(doi)))?;
+    let v = get_json(
+        agent,
+        &format!("https://api.crossref.org/works/{}", enc(doi)),
+    )?;
     parse(&v["message"])
 }
 
@@ -64,7 +67,11 @@ pub fn parse(m: &Value) -> Option<Record> {
         .find_map(|k| m[*k]["date-parts"][0][0].as_i64())
         .map(|y| y as i32)
         .or_else(|| year_of(&s(&m["issued"])));
-    let isbn = m["ISBN"].as_array().and_then(|a| a.first()).map(s).unwrap_or_default();
+    let isbn = m["ISBN"]
+        .as_array()
+        .and_then(|a| a.first())
+        .map(s)
+        .unwrap_or_default();
     Some(Record {
         source: "crossref",
         title,

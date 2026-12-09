@@ -35,9 +35,7 @@ pub fn parse(source: &str) -> Vec<Record> {
     for line in source.lines() {
         let line = line.trim_start_matches('\u{feff}').trim_end();
         // "TY  - JOUR": a two-character tag, two spaces, a dash.
-        let tagged = line.len() >= 5
-            && line.is_char_boundary(2)
-            && line[2..].starts_with("  -");
+        let tagged = line.len() >= 5 && line.is_char_boundary(2) && line[2..].starts_with("  -");
         if !tagged {
             // Continuation of the previous field's value.
             if let Some(rec) = current.as_mut()
@@ -120,11 +118,20 @@ pub fn to_paper(r: &Record) -> (Paper, Vec<String>) {
         .map(Author::parse)
         .collect();
     if p.authors.is_empty() {
-        p.authors = ["A2", "ED"].iter().flat_map(|t| r.all(t)).map(Author::parse).collect();
+        p.authors = ["A2", "ED"]
+            .iter()
+            .flat_map(|t| r.all(t))
+            .map(Author::parse)
+            .collect();
     }
-    p.year = r
-        .first(&["PY", "Y1", "DA"])
-        .and_then(|y| y.chars().filter(|c| c.is_ascii_digit()).take(4).collect::<String>().parse().ok());
+    p.year = r.first(&["PY", "Y1", "DA"]).and_then(|y| {
+        y.chars()
+            .filter(|c| c.is_ascii_digit())
+            .take(4)
+            .collect::<String>()
+            .parse()
+            .ok()
+    });
     p.journal = r
         .first(&["JO", "JF", "T2", "BT", "JA", "J2", "T3"])
         .unwrap_or("")
@@ -140,7 +147,10 @@ pub fn to_paper(r: &Record) -> (Paper, Vec<String>) {
         (Some(s), None) => s.to_string(),
         _ => String::new(),
     };
-    p.doi = r.get("DO").map(crate::identifiers::normalize_doi).unwrap_or_default();
+    p.doi = r
+        .get("DO")
+        .map(crate::identifiers::normalize_doi)
+        .unwrap_or_default();
     p.abstract_text = r.first(&["AB", "N2"]).unwrap_or("").to_string();
     p.isbn = r.get("SN").unwrap_or("").to_string();
     p.url = r.get("UR").unwrap_or("").to_string();
@@ -152,7 +162,11 @@ pub fn to_paper(r: &Record) -> (Paper, Vec<String>) {
         .map(|l| l.trim().trim_start_matches("file://"))
         .find(|l| l.to_ascii_lowercase().ends_with(".pdf") && l.starts_with('/'))
         .map(PathBuf::from);
-    let keywords = r.all("KW").map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect();
+    let keywords = r
+        .all("KW")
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+        .collect();
     (p, keywords)
 }
 
@@ -178,7 +192,14 @@ pub fn write_record(p: &Paper, keywords: &[String]) -> String {
     if p.paper_type != PaperType::Book {
         push(venue_tag, &p.journal);
     }
-    push("PB", if p.publisher.is_empty() && p.paper_type == PaperType::Book { &p.journal } else { &p.publisher });
+    push(
+        "PB",
+        if p.publisher.is_empty() && p.paper_type == PaperType::Book {
+            &p.journal
+        } else {
+            &p.publisher
+        },
+    );
     push("VL", &p.volume);
     push("IS", &p.issue);
     if let Some((s, e)) = p.pages.split_once(['-', '–']) {

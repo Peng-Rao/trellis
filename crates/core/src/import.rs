@@ -27,10 +27,18 @@ pub fn expand(paths: &[PathBuf]) -> Vec<Source> {
                 .filter_map(Result::ok)
                 .filter(|e| e.file_type().is_file())
                 .map(|e| e.into_path())
-                .filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
+                .filter(|p| {
+                    !p.file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+                })
                 .collect();
             files.sort();
-            out.extend(files.into_iter().filter_map(classify).filter(|s| matches!(s, Source::Pdf(_))));
+            out.extend(
+                files
+                    .into_iter()
+                    .filter_map(classify)
+                    .filter(|s| matches!(s, Source::Pdf(_))),
+            );
         } else if let Some(s) = classify(path.clone()) {
             out.push(s);
         }

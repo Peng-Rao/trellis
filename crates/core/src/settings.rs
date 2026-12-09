@@ -228,7 +228,11 @@ mod tests {
         s.general.organize_scheme = OrganizeScheme::Collection;
         s.save(dir.path()).unwrap();
         assert_eq!(Settings::load(dir.path()), s);
-        std::fs::write(settings_path(dir.path()), "[general]\nappearance = \"dark\"\n").unwrap();
+        std::fs::write(
+            settings_path(dir.path()),
+            "[general]\nappearance = \"dark\"\n",
+        )
+        .unwrap();
         let loaded = Settings::load(dir.path());
         assert_eq!(loaded.general.appearance, Appearance::Dark);
         assert_eq!(loaded.templates, Templates::default());

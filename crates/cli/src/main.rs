@@ -1,1 +1,669 @@
-fn main() {}
+//! `lattice`: read the library from scripts and Shortcuts.
+//!
+//! Everything here reads the database without locking the app out; the only
+//! command that writes is `seed-demo`, for development.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use lattice_core::db::Database;
+use lattice_core::export::{self, Images};
+use lattice_core::library::{Filter, Library, Sort, SortKey};
+use lattice_core::model::Paper;
+use lattice_core::settings::{Settings, data_dir, database_path};
+
+const USAGE: &str = "\
+lattice — command-line access to your Lattice library
+
+USAGE:
+    lattice search [QUERY] [--limit N] [--json]
+    lattice show REF [--json]
+    lattice render REF [--annotations]     Render with your metadata template
+    lattice copy REF [--annotations]       Render and copy to the clipboard
+    lattice bibtex [REF...]                BibTeX for REFs, or the whole library
+    lattice ris [REF...]                   RIS for REFs, or the whole library
+    lattice export --dir DIR [REF...]      Write .md / .textbundle notes
+    lattice open REF                       Show the paper in Lattice
+    lattice pick [--annotations]           Choose a paper in a window; prints it
+    lattice seed-demo                      Fill an empty library with sample papers
+
+REF is a paper id (UUID) or a citekey.
+Set LATTICE_DATA_DIR to use a library other than the default.";
+
+struct Ctx {
+    db: Database,
+    lib: Library,
+    settings: Settings,
+}
+
+fn open() -> Result<Ctx, String> {
+    let dir = data_dir();
+    let path = database_path(&dir);
+    if !path.exists() {
+        return Err(format!("no Lattice library at {}", dir.display()));
+    }
+    let db = Database::open_read_only(&path).map_err(|e| e.to_string())?;
+    let lib = Library::load(&db).map_err(|e| e.to_string())?;
+    Ok(Ctx {
+        db,
+        lib,
+        settings: Settings::load(&dir),
+    })
+}
+
+fn resolve<'a>(lib: &'a Library, reference: &str) -> Result<&'a Paper, String> {
+    if let Ok(id) = uuid::Uuid::parse_str(reference.trim())
+        && let Some(p) = lib.paper(id)
+    {
+        return Ok(p);
+    }
+    lib.find_by_citekey(reference)
+        .ok_or_else(|| format!("no paper with id or citekey “{reference}”"))
+}
+
+fn flag(args: &[String], name: &str) -> bool {
+    args.iter().any(|a| a == name)
+}
+
+fn value(args: &[String], name: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1).cloned())
+}
+
+/// Positional arguments: everything that is not a flag or a flag's value.
+fn positional(args: &[String], valued: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut skip = false;
+    for a in args {
+        if skip {
+            skip = false;
+            continue;
+        }
+        if valued.contains(&a.as_str()) {
+            skip = true;
+            continue;
+        }
+        if !a.starts_with("--") {
+            out.push(a.clone());
+        }
+    }
+    out
+}
+
+fn json_of(p: &Paper, lib: &Library) -> serde_json::Value {
+    serde_json::json!({
+        "id": p.id,
+        "title": p.title,
+        "authors": p.authors.iter().map(|a| a.display()).collect::<Vec<_>>(),
+        "year": p.year,
+        "journal": p.journal,
+        "doi": p.doi,
+        "volume": p.volume,
+        "issue": p.issue,
+        "pages": p.pages,
+        "abstract": p.abstract_text,
+        "citekey": p.citekey,
+        "type": p.paper_type.key(),
+        "rating": p.rating,
+        "note": p.note,
+        "pdfPath": p.pdf_path,
+        "collections": lib.collections_of(p.id).iter().map(|c| lib.collection_path(c.id)).collect::<Vec<_>>(),
+        "tags": lib.tags_of(p.id).iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
+        "latticeUrl": export::lattice_url(p.id),
+    })
+}
+
+fn render(ctx: &Ctx, p: &Paper, annotations: bool) -> Result<String, String> {
+    let anns = if annotations {
+        ctx.db.annotations(p.id).map_err(|e| e.to_string())?
+    } else {
+        Vec::new()
+    };
+    export::render(p, &ctx.lib, &anns, &ctx.settings, annotations, Images::Omit)
+        .map(|r| r.markdown)
+        .map_err(|e| format!("template error: {e}"))
+}
+
+fn papers_for<'a>(ctx: &'a Ctx, refs: &[String]) -> Result<Vec<&'a Paper>, String> {
+    if refs.is_empty() {
+        return Ok(ctx
+            .lib
+            .view(Filter::All, "", Sort::default())
+            .into_iter()
+            .filter_map(|id| ctx.lib.paper(id))
+            .collect());
+    }
+    refs.iter().map(|r| resolve(&ctx.lib, r)).collect()
+}
+
+fn copy_to_clipboard(text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut child = Command::new("pbcopy")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("pbcopy: {e}"))?;
+    child
+        .stdin
+        .take()
+        .ok_or("pbcopy: no stdin")?
+        .write_all(text.as_bytes())
+        .map_err(|e| e.to_string())?;
+    child.wait().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// The app binary beside this one (inside Lattice.app), or `$LATTICE_APP`.
+fn app_binary() -> PathBuf {
+    if let Some(p) = std::env::var_os("LATTICE_APP") {
+        return PathBuf::from(p);
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|d| d.join("LatticeApp")))
+        .unwrap_or_else(|| PathBuf::from("LatticeApp"))
+}
+
+fn run(args: Vec<String>) -> Result<(), String> {
+    let Some(cmd) = args.first().cloned() else {
+        println!("{USAGE}");
+        return Ok(());
+    };
+    let rest = &args[1..];
+    match cmd.as_str() {
+        "-h" | "--help" | "help" => println!("{USAGE}"),
+        "--version" | "version" => println!("{}", env!("CARGO_PKG_VERSION")),
+        "search" => {
+            let ctx = open()?;
+            let query = positional(rest, &["--limit"]).join(" ");
+            let limit: usize = value(rest, "--limit")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(20);
+            let sort = if query.is_empty() {
+                Sort {
+                    key: SortKey::DateAdded,
+                    ascending: false,
+                }
+            } else {
+                Sort::default()
+            };
+            let ids = ctx.lib.view(Filter::All, &query, sort);
+            let papers: Vec<&Paper> = ids
+                .iter()
+                .take(limit)
+                .filter_map(|id| ctx.lib.paper(*id))
+                .collect();
+            if flag(rest, "--json") {
+                let v: Vec<_> = papers.iter().map(|p| json_of(p, &ctx.lib)).collect();
+                println!("{}", serde_json::to_string_pretty(&v).unwrap());
+            } else {
+                for p in papers {
+                    println!(
+                        "{}\t{}\t{}\t{}",
+                        p.citekey,
+                        p.year.map(|y| y.to_string()).unwrap_or_default(),
+                        p.authors_short(),
+                        p.title
+                    );
+                }
+            }
+        }
+        "show" => {
+            let ctx = open()?;
+            let r = positional(rest, &[])
+                .into_iter()
+                .next()
+                .ok_or("show needs a REF")?;
+            let p = resolve(&ctx.lib, &r)?;
+            if flag(rest, "--json") {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json_of(p, &ctx.lib)).unwrap()
+                );
+            } else {
+                println!("{}\n{}", p.title, p.authors_full());
+                if let Some(y) = p.year {
+                    println!("{} ({y})", p.journal);
+                }
+                println!("citekey: {}\ndoi: {}\nid: {}", p.citekey, p.doi, p.id);
+                if let Some(path) = &p.pdf_path {
+                    println!("pdf: {}", path.display());
+                }
+            }
+        }
+        "render" | "copy" => {
+            let ctx = open()?;
+            let r = value(rest, "--citekey")
+                .or_else(|| value(rest, "--id"))
+                .or_else(|| positional(rest, &["--citekey", "--id"]).into_iter().next())
+                .ok_or("render needs a REF")?;
+            let p = resolve(&ctx.lib, &r)?;
+            let text = render(&ctx, p, flag(rest, "--annotations"))?;
+            if cmd == "copy" {
+                copy_to_clipboard(&text)?;
+                eprintln!("Copied “{}”", p.title);
+            } else {
+                print!("{text}");
+            }
+        }
+        "bibtex" => {
+            let ctx = open()?;
+            let papers = papers_for(&ctx, &positional(rest, &[]))?;
+            print!("{}", export::bibtex(&papers, &ctx.lib, &ctx.settings));
+        }
+        "ris" => {
+            let ctx = open()?;
+            let papers = papers_for(&ctx, &positional(rest, &[]))?;
+            print!("{}", export::ris(&papers, &ctx.lib));
+        }
+        "export" => {
+            let ctx = open()?;
+            let dir = PathBuf::from(value(rest, "--dir").ok_or("export needs --dir DIR")?);
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let papers = papers_for(&ctx, &positional(rest, &["--dir"]))?;
+            for p in papers {
+                let anns = ctx.db.annotations(p.id).map_err(|e| e.to_string())?;
+                let path = export::export_note(&dir, p, &ctx.lib, &anns, &ctx.settings)
+                    .map_err(|e| e.to_string())?;
+                println!("{}", path.display());
+            }
+        }
+        "open" => {
+            let ctx = open()?;
+            let r = positional(rest, &[])
+                .into_iter()
+                .next()
+                .ok_or("open needs a REF")?;
+            let p = resolve(&ctx.lib, &r)?;
+            Command::new("open")
+                .arg(export::lattice_url(p.id))
+                .status()
+                .map_err(|e| e.to_string())?;
+        }
+        "pick" => {
+            let mut cmd = Command::new(app_binary());
+            cmd.arg("--pick");
+            if flag(rest, "--annotations") {
+                cmd.arg("--annotations");
+            }
+            let status = cmd
+                .status()
+                .map_err(|e| format!("cannot start the picker: {e}"))?;
+            if !status.success() {
+                return Err("no paper chosen".into());
+            }
+        }
+        "seed-demo" => seed_demo(&data_dir())?,
+        other => return Err(format!("unknown command “{other}”\n\n{USAGE}")),
+    }
+    Ok(())
+}
+
+fn seed_demo(dir: &Path) -> Result<(), String> {
+    use lattice_core::import::Incoming;
+    use lattice_core::model::{Author, PaperType};
+    use lattice_core::store::{Duplicate, Store};
+
+    let mut store = Store::open(dir).map_err(|e| e.to_string())?;
+    if !store.lib.papers.is_empty() {
+        return Err("the library is not empty; seed-demo only fills an empty one".into());
+    }
+    let math = store
+        .create_collection("Mathematics", None)
+        .map_err(|e| e.to_string())?;
+    let physics = store
+        .create_collection("Physics", None)
+        .map_err(|e| e.to_string())?;
+    let cs = store
+        .create_collection("Computer Science", None)
+        .map_err(|e| e.to_string())?;
+    let ml = store
+        .create_collection("Machine Learning", Some(cs))
+        .map_err(|e| e.to_string())?;
+    let finance = store
+        .create_collection("Finance", None)
+        .map_err(|e| e.to_string())?;
+    let others = store
+        .create_collection("Others", None)
+        .map_err(|e| e.to_string())?;
+    let p1 = store
+        .create_tag("Project1", Some("#FF3B30".into()))
+        .map_err(|e| e.to_string())?;
+    let p2 = store
+        .create_tag("Project2", Some("#34C759".into()))
+        .map_err(|e| e.to_string())?;
+    let p3 = store
+        .create_tag("Project3", Some("#007AFF".into()))
+        .map_err(|e| e.to_string())?;
+
+    type Row = (
+        &'static str,
+        &'static [(&'static str, &'static str)],
+        i32,
+        &'static str,
+        &'static str,
+        u8,
+    );
+    let rows: &[(
+        Row,
+        Option<lattice_core::model::CollectionId>,
+        &[lattice_core::model::TagId],
+    )] = &[
+        (
+            (
+                "A Mathematical Theory of Communication",
+                &[("Shannon", "C. E.")],
+                1948,
+                "Bell System Technical Journal",
+                "10.1002/j.1538-7305.1948.tb01338.x",
+                5,
+            ),
+            Some(cs),
+            &[p1],
+        ),
+        (
+            (
+                "A method for obtaining digital signatures and public-key cryptosystems",
+                &[("Rivest", "R. L."), ("Shamir", "A."), ("Adleman", "L.")],
+                1978,
+                "Communications of the ACM",
+                "10.1145/359340.359342",
+                5,
+            ),
+            Some(cs),
+            &[p1],
+        ),
+        (
+            (
+                "A note on two problems in connexion with graphs",
+                &[("Dijkstra", "E. W.")],
+                1959,
+                "Numerische Mathematik",
+                "10.1007/BF01386390",
+                5,
+            ),
+            Some(math),
+            &[],
+        ),
+        (
+            (
+                "A relational model of data for large shared data banks",
+                &[("Codd", "E. F.")],
+                1970,
+                "Communications of the ACM",
+                "10.1145/362384.362685",
+                5,
+            ),
+            Some(cs),
+            &[p2],
+        ),
+        (
+            (
+                "Attention Is All You Need",
+                &[
+                    ("Vaswani", "Ashish"),
+                    ("Shazeer", "Noam"),
+                    ("Parmar", "Niki"),
+                    ("Uszkoreit", "Jakob"),
+                    ("Jones", "Llion"),
+                    ("Gomez", "Aidan N."),
+                    ("Kaiser", "Lukasz"),
+                    ("Polosukhin", "Illia"),
+                ],
+                2017,
+                "arXiv",
+                "10.48550/arXiv.1706.03762",
+                5,
+            ),
+            Some(ml),
+            &[p1, p3],
+        ),
+        (
+            (
+                "Broken Symmetries and the Masses of Gauge Bosons",
+                &[("Higgs", "Peter W.")],
+                1964,
+                "Physical Review Letters",
+                "10.1103/PhysRevLett.13.508",
+                0,
+            ),
+            Some(physics),
+            &[],
+        ),
+        (
+            (
+                "Capital Asset Prices: A Theory of Market Equilibrium under Conditions of Risk",
+                &[("Sharpe", "William F.")],
+                1964,
+                "The Journal of Finance",
+                "10.1111/j.1540-6261.1964.tb02865.x",
+                0,
+            ),
+            Some(finance),
+            &[p2],
+        ),
+        (
+            (
+                "Diffusion maps",
+                &[("Coifman", "Ronald R."), ("Lafon", "Stéphane")],
+                2006,
+                "Applied and Computational Harmonic Analysis",
+                "10.1016/j.acha.2006.04.006",
+                0,
+            ),
+            Some(math),
+            &[],
+        ),
+        (
+            (
+                "Efficient Capital Markets: A Review of Theory and Empirical Work",
+                &[("Fama", "Eugene F.")],
+                1970,
+                "The Journal of Finance",
+                "10.2307/2325486",
+                5,
+            ),
+            Some(finance),
+            &[p2],
+        ),
+        (
+            (
+                "Modular Elliptic Curves and Fermat's Last Theorem",
+                &[("Wiles", "Andrew")],
+                1995,
+                "The Annals of Mathematics",
+                "10.2307/2118559",
+                0,
+            ),
+            Some(math),
+            &[],
+        ),
+        (
+            (
+                "Non-Cooperative Games",
+                &[("Nash", "John")],
+                1951,
+                "The Annals of Mathematics",
+                "10.2307/1969529",
+                0,
+            ),
+            Some(math),
+            &[p3],
+        ),
+        (
+            (
+                "On Computable Numbers, with an Application to the Entscheidungsproblem",
+                &[("Turing", "A. M.")],
+                1937,
+                "Proceedings of the London Mathematical Society",
+                "10.1112/plms/s2-42.1.230",
+                0,
+            ),
+            Some(cs),
+            &[],
+        ),
+        (
+            (
+                "Portfolio Selection",
+                &[("Markowitz", "Harry")],
+                1952,
+                "The Journal of Finance",
+                "10.2307/2975974",
+                0,
+            ),
+            Some(finance),
+            &[],
+        ),
+        (
+            (
+                "Prospect Theory: An Analysis of Decision under Risk",
+                &[("Kahneman", "Daniel"), ("Tversky", "Amos")],
+                1979,
+                "Econometrica",
+                "10.2307/1914185",
+                0,
+            ),
+            Some(finance),
+            &[],
+        ),
+        (
+            (
+                "The anatomy of a large-scale hypertextual Web search engine",
+                &[("Brin", "Sergey"), ("Page", "Lawrence")],
+                1998,
+                "Computer Networks and ISDN Systems",
+                "10.1016/S0169-7552(98)00110-X",
+                0,
+            ),
+            Some(cs),
+            &[],
+        ),
+        (
+            (
+                "The Pricing of Options and Corporate Liabilities",
+                &[("Black", "Fischer"), ("Scholes", "Myron")],
+                1973,
+                "Journal of Political Economy",
+                "10.1086/260062",
+                0,
+            ),
+            Some(finance),
+            &[],
+        ),
+        (
+            (
+                "The quantum theory of the electron",
+                &[("Dirac", "Paul Adrien Maurice")],
+                1928,
+                "Proceedings of the Royal Society of London A",
+                "10.1098/rspa.1928.0023",
+                0,
+            ),
+            Some(physics),
+            &[],
+        ),
+        (
+            (
+                "Theory of Superconductivity",
+                &[
+                    ("Bardeen", "J."),
+                    ("Cooper", "L. N."),
+                    ("Schrieffer", "J. R."),
+                ],
+                1957,
+                "Physical Review",
+                "10.1103/PhysRev.108.1175",
+                0,
+            ),
+            Some(physics),
+            &[],
+        ),
+        (
+            (
+                "Über formal unentscheidbare Sätze der Principia Mathematica und verwandter Systeme I",
+                &[("Gödel", "Kurt")],
+                1931,
+                "Monatshefte für Mathematik und Physik",
+                "10.1007/BF01700692",
+                0,
+            ),
+            Some(math),
+            &[],
+        ),
+        (
+            (
+                "Non-Euclidean notes on everything",
+                &[("Example", "Ada")],
+                2024,
+                "",
+                "",
+                0,
+            ),
+            None,
+            &[],
+        ),
+    ];
+    let pdf_dir = dir.join("demo-pdfs");
+    std::fs::create_dir_all(&pdf_dir).map_err(|e| e.to_string())?;
+    let demo_pdf = pdf_dir.join("rivest-1978.pdf");
+    lattice_pdf::write_test_pdf(&demo_pdf)?;
+    let mut abstract_for = std::collections::HashMap::new();
+    abstract_for.insert("Attention Is All You Need", "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks in an encoder-decoder configuration. The best performing models also connect the encoder and decoder through an attention mechanism. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely.");
+    for ((title, authors, year, journal, doi, rating), coll, tags) in rows {
+        let mut p = Paper::new(*title);
+        p.authors = authors.iter().map(|(f, g)| Author::new(*f, *g)).collect();
+        p.year = Some(*year);
+        p.journal = journal.to_string();
+        p.doi = doi.to_string();
+        p.rating = *rating;
+        if journal.is_empty() {
+            p.paper_type = PaperType::Manuscript;
+        }
+        if *journal == "arXiv" {
+            p.arxiv_id = "1706.03762".into();
+            p.paper_type = PaperType::Preprint;
+        }
+        if let Some(a) = abstract_for.get(title) {
+            p.abstract_text = a.to_string();
+        }
+        if title.starts_with("A method for obtaining") {
+            p.pdf_path = Some(demo_pdf.clone());
+        }
+        let colls: Vec<_> = coll.iter().copied().collect();
+        let out = store
+            .add(
+                Incoming {
+                    paper: p,
+                    tags: Vec::new(),
+                },
+                &colls,
+                tags,
+                Duplicate::Skip,
+            )
+            .map_err(|e| e.to_string())?;
+        if title.starts_with("A method for obtaining") {
+            let anns = lattice_pdf::annotations(&demo_pdf)?;
+            store
+                .set_annotations(out.id(), &anns, lattice_pdf::mtime(&demo_pdf))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    let _ = others;
+    println!(
+        "Seeded {} papers into {}",
+        store.lib.papers.len(),
+        dir.display()
+    );
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("lattice: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

@@ -14,6 +14,7 @@ publish = false
 # gpui_platform's `font-kit`, without which the macOS backend renders no text.
 [workspace.dependencies]
 gpui-kit = "=0.9.1"
+gpui-component = "=0.9.1"
 lattice-core = { path = "crates/core" }
 lattice-pdf = { path = "crates/pdf" }
 rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled"] }

@@ -236,7 +236,9 @@ impl Database {
                 p.citekey,
                 p.rating,
                 p.note,
-                p.pdf_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                p.pdf_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned()),
                 p.pdf_mtime,
                 p.date_added,
                 p.date_modified,
@@ -270,7 +272,9 @@ impl Database {
                 p.citekey,
                 p.rating,
                 p.note,
-                p.pdf_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                p.pdf_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned()),
                 p.pdf_mtime,
                 chrono::Utc::now().timestamp(),
             ],
@@ -338,8 +342,10 @@ impl Database {
     }
 
     pub fn delete_collection(&self, id: CollectionId) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM collections WHERE id = ?1", params![id.to_string()])?;
+        self.conn.execute(
+            "DELETE FROM collections WHERE id = ?1",
+            params![id.to_string()],
+        )?;
         Ok(())
     }
 
@@ -385,7 +391,10 @@ impl Database {
     // Membership
 
     pub fn paper_collections(&self) -> Result<Vec<(PaperId, CollectionId)>> {
-        pairs(&self.conn, "SELECT paper_id, collection_id FROM paper_collections")
+        pairs(
+            &self.conn,
+            "SELECT paper_id, collection_id FROM paper_collections",
+        )
     }
 
     pub fn paper_tags(&self) -> Result<Vec<(PaperId, TagId)>> {
@@ -402,10 +411,14 @@ impl Database {
         Ok(())
     }
 
-    pub fn remove_from_collection(&self, papers: &[PaperId], collection: CollectionId) -> Result<()> {
-        let mut stmt = self.conn.prepare(
-            "DELETE FROM paper_collections WHERE paper_id = ?1 AND collection_id = ?2",
-        )?;
+    pub fn remove_from_collection(
+        &self,
+        papers: &[PaperId],
+        collection: CollectionId,
+    ) -> Result<()> {
+        let mut stmt = self
+            .conn
+            .prepare("DELETE FROM paper_collections WHERE paper_id = ?1 AND collection_id = ?2")?;
         for p in papers {
             stmt.execute(params![p.to_string(), collection.to_string()])?;
         }
@@ -499,8 +512,9 @@ fn pairs(conn: &Connection, sql: &str) -> Result<Vec<(Uuid, Uuid)>> {
 
 fn uuid_col(r: &Row, i: usize) -> rusqlite::Result<Uuid> {
     let s: String = r.get(i)?;
-    Uuid::parse_str(&s)
-        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e)))
+    Uuid::parse_str(&s).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
+    })
 }
 
 fn paper_from_row(r: &Row) -> rusqlite::Result<Result<Paper>> {

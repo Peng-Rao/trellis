@@ -118,18 +118,34 @@ pub fn render(
     let mut assets = Vec::new();
     let mut parts = Vec::new();
     if include_annotations {
-        let stem = sanitize_filename(if p.citekey.is_empty() { "annotation" } else { &p.citekey }, 60)
-            .replace([' ', ':'], "-");
+        let stem = sanitize_filename(
+            if p.citekey.is_empty() {
+                "annotation"
+            } else {
+                &p.citekey
+            },
+            60,
+        )
+        .replace([' ', ':'], "-");
         for (i, a) in annotations.iter().enumerate() {
             let image = match (&a.image_png, images) {
                 (Some(png), Images::Assets) => {
                     let name = format!("{stem}-p{}-{}.png", a.page_index + 1, i + 1);
                     assets.push((name.clone(), png.clone()));
-                    format!("![{} p.{}](assets/{name})", a.kind.label(), a.page_display())
+                    format!(
+                        "![{} p.{}](assets/{name})",
+                        a.kind.label(),
+                        a.page_display()
+                    )
                 }
                 _ => String::new(),
             };
-            parts.push(ann_t.render(&annotation_vars(a, image)).trim_end().to_string());
+            parts.push(
+                ann_t
+                    .render(&annotation_vars(a, image))
+                    .trim_end()
+                    .to_string(),
+            );
         }
     }
     vars.insert("annotations".into(), parts.join("\n\n"));
@@ -220,7 +236,12 @@ pub fn bibtex(papers: &[&Paper], lib: &Library, settings: &Settings) -> String {
         .iter()
         .zip(keys)
         .map(|(p, key)| {
-            bibtex::write_entry(p, &key, &keywords(lib, p.id), &settings.citation.bibtex_fields)
+            bibtex::write_entry(
+                p,
+                &key,
+                &keywords(lib, p.id),
+                &settings.citation.bibtex_fields,
+            )
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -279,7 +300,10 @@ mod tests {
         let r = render(&p, &lib, &anns, &Settings::default(), true, Images::Assets).unwrap();
         assert!(r.markdown.starts_with("# Attention Is All You Need\n"));
         assert!(r.markdown.contains("> Journal: arXiv (2017)"));
-        assert!(r.markdown.contains("> **Highlight** – Page 1\n> best models\n> *key*"));
+        assert!(
+            r.markdown
+                .contains("> **Highlight** – Page 1\n> best models\n> *key*")
+        );
         assert!(r.markdown.contains("(assets/vaswani-2017-p4-2.png)"));
         assert_eq!(r.assets.len(), 1);
         assert!(!r.markdown.contains("{{"));

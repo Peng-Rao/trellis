@@ -71,9 +71,18 @@ pub fn parse(source: &str) -> Vec<Entry> {
 
 fn default_strings() -> HashMap<String, String> {
     [
-        ("jan", "January"), ("feb", "February"), ("mar", "March"), ("apr", "April"),
-        ("may", "May"), ("jun", "June"), ("jul", "July"), ("aug", "August"),
-        ("sep", "September"), ("oct", "October"), ("nov", "November"), ("dec", "December"),
+        ("jan", "January"),
+        ("feb", "February"),
+        ("mar", "March"),
+        ("apr", "April"),
+        ("may", "May"),
+        ("jun", "June"),
+        ("jul", "July"),
+        ("aug", "August"),
+        ("sep", "September"),
+        ("oct", "October"),
+        ("nov", "November"),
+        ("dec", "December"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -269,11 +278,14 @@ fn accent(cmd: char, base: char) -> Option<char> {
         ('k', "aeAE", "ąęĄĘ"),
         ('r', "aAuU", "åÅůŮ"),
     ];
-    table.iter().find(|(c, ..)| *c == cmd).and_then(|(_, from, to)| {
-        from.chars()
-            .position(|c| c == base)
-            .and_then(|i| to.chars().nth(i))
-    })
+    table
+        .iter()
+        .find(|(c, ..)| *c == cmd)
+        .and_then(|(_, from, to)| {
+            from.chars()
+                .position(|c| c == base)
+                .and_then(|i| to.chars().nth(i))
+        })
 }
 
 /// Turns common LaTeX markup into plain Unicode text.
@@ -286,7 +298,12 @@ pub fn decode_latex(text: &str) -> String {
         match c {
             '\\' if i + 1 < chars.len() => {
                 let cmd = chars[i + 1];
-                if "\"'`^~=.".contains(cmd) || (cmd.is_ascii_alphabetic() && "cvHukr".contains(cmd) && i + 2 < chars.len() && !chars[i + 2].is_ascii_alphabetic()) {
+                if "\"'`^~=.".contains(cmd)
+                    || (cmd.is_ascii_alphabetic()
+                        && "cvHukr".contains(cmd)
+                        && i + 2 < chars.len()
+                        && !chars[i + 2].is_ascii_alphabetic())
+                {
                     // \"o, \"{o}, \c{c}, \v s
                     let mut j = i + 2;
                     while j < chars.len() && chars[j] == ' ' && cmd.is_ascii_alphabetic() {
@@ -294,13 +311,21 @@ pub fn decode_latex(text: &str) -> String {
                     }
                     let (base, next) = if chars.get(j) == Some(&'{') {
                         let base = chars.get(j + 1).copied();
-                        let skip = if chars.get(j + 2) == Some(&'}') { j + 3 } else { j + 2 };
+                        let skip = if chars.get(j + 2) == Some(&'}') {
+                            j + 3
+                        } else {
+                            j + 2
+                        };
                         (base, skip)
                     } else {
                         (chars.get(j).copied(), j + 1)
                     };
                     let base = match base {
-                        Some('\\') if chars.get(j + 1) == Some(&'i') || chars.get(j + 2) == Some(&'i') => Some('i'),
+                        Some('\\')
+                            if chars.get(j + 1) == Some(&'i') || chars.get(j + 2) == Some(&'i') =>
+                        {
+                            Some('i')
+                        }
                         b => b,
                     };
                     if let Some(b) = base
@@ -345,10 +370,10 @@ pub fn decode_latex(text: &str) -> String {
                     "TeX" => Some("TeX"),
                     _ => None,
                 };
-                match replacement {
-                    Some(r) => out.push_str(r),
-                    // \emph{x}, \textit{x}: drop the command, keep the argument.
-                    None => {}
+                // \emph{x}, \textit{x}: no replacement drops the command and
+                // keeps the argument.
+                if let Some(r) = replacement {
+                    out.push_str(r);
                 }
                 i = j;
                 if chars.get(i) == Some(&' ') && replacement.is_some() {
@@ -435,7 +460,14 @@ pub fn to_paper(entry: &Entry) -> (Paper, Vec<String>) {
     p.year = entry
         .get("year")
         .or_else(|| entry.get("date"))
-        .and_then(|y| y.chars().filter(|c| c.is_ascii_digit()).take(4).collect::<String>().parse().ok());
+        .and_then(|y| {
+            y.chars()
+                .filter(|c| c.is_ascii_digit())
+                .take(4)
+                .collect::<String>()
+                .parse()
+                .ok()
+        });
     p.paper_type = paper_type_of(&entry.entry_type);
     p.journal = entry
         .get("journal")
@@ -444,18 +476,35 @@ pub fn to_paper(entry: &Entry) -> (Paper, Vec<String>) {
         .or_else(|| entry.get("school"))
         .or_else(|| entry.get("institution"))
         .or_else(|| entry.get("howpublished"))
-        .or_else(|| if p.paper_type == PaperType::Book { entry.get("publisher") } else { None })
+        .or_else(|| {
+            if p.paper_type == PaperType::Book {
+                entry.get("publisher")
+            } else {
+                None
+            }
+        })
         .unwrap_or("")
         .to_string();
     p.publisher = entry.get("publisher").unwrap_or("").to_string();
     p.volume = entry.get("volume").unwrap_or("").to_string();
-    p.issue = entry.get("number").or_else(|| entry.get("issue")).unwrap_or("").to_string();
+    p.issue = entry
+        .get("number")
+        .or_else(|| entry.get("issue"))
+        .unwrap_or("")
+        .to_string();
     p.pages = entry.get("pages").unwrap_or("").replace('–', "-");
-    p.doi = entry.get("doi").map(crate::identifiers::normalize_doi).unwrap_or_default();
+    p.doi = entry
+        .get("doi")
+        .map(crate::identifiers::normalize_doi)
+        .unwrap_or_default();
     p.abstract_text = entry.get("abstract").unwrap_or("").to_string();
     p.isbn = entry.get("isbn").unwrap_or("").to_string();
     p.url = entry.get("url").unwrap_or("").to_string();
-    p.note = entry.get("note").or_else(|| entry.get("annote")).unwrap_or("").to_string();
+    p.note = entry
+        .get("note")
+        .or_else(|| entry.get("annote"))
+        .unwrap_or("")
+        .to_string();
     if entry
         .get("archiveprefix")
         .or_else(|| entry.get("eprinttype"))
@@ -537,8 +586,12 @@ fn bibtex_type(t: PaperType) -> &'static str {
     match t {
         PaperType::Thesis => "phdthesis",
         PaperType::Report => "techreport",
-        PaperType::Preprint | PaperType::Manuscript => "unpublished",
-        PaperType::Dataset | PaperType::Software | PaperType::Online | PaperType::Patent => "misc",
+        PaperType::Manuscript => "unpublished",
+        PaperType::Preprint
+        | PaperType::Dataset
+        | PaperType::Software
+        | PaperType::Online
+        | PaperType::Patent => "misc",
         t => t.key(),
     }
 }
@@ -559,7 +612,13 @@ pub fn write_entry(p: &Paper, key: &str, keywords: &[String], fields: &ExportFie
         PaperType::Thesis => "school",
         PaperType::Report => "institution",
         PaperType::Book => "",
-        PaperType::Online | PaperType::Misc | PaperType::Dataset | PaperType::Software => "howpublished",
+        PaperType::Online
+        | PaperType::Misc
+        | PaperType::Dataset
+        | PaperType::Software
+        | PaperType::Preprint
+        | PaperType::Patent => "howpublished",
+        PaperType::Manuscript => "note",
         _ => "journal",
     };
     if !venue_field.is_empty() && !p.journal.is_empty() {
@@ -579,7 +638,15 @@ pub fn write_entry(p: &Paper, key: &str, keywords: &[String], fields: &ExportFie
         }
     }
     if !p.pages.is_empty() {
-        f.push(("pages", escape(&p.pages.replace(['–', '—'], "-").replace('-', "--").replace("----", "--"))));
+        f.push((
+            "pages",
+            escape(
+                &p.pages
+                    .replace(['–', '—'], "-")
+                    .replace('-', "--")
+                    .replace("----", "--"),
+            ),
+        ));
     }
     if fields.doi && !p.doi.is_empty() {
         f.push(("doi", p.doi.clone()));
@@ -612,17 +679,18 @@ pub fn write_entry(p: &Paper, key: &str, keywords: &[String], fields: &ExportFie
     let body: Vec<String> = f
         .into_iter()
         .map(|(k, v)| {
-            let v = if v.starts_with('{') && v.ends_with('}') {
-                v
-            } else if v.chars().all(|c| c.is_ascii_digit()) {
-                v
-            } else {
-                format!("{{{v}}}")
-            };
+            let bare =
+                (v.starts_with('{') && v.ends_with('}')) || v.chars().all(|c| c.is_ascii_digit());
+            let v = if bare { v } else { format!("{{{v}}}") };
             format!("  {k:<width$} = {v}")
         })
         .collect();
-    format!("@{}{{{},\n{}\n}}\n", bibtex_type(p.paper_type), key, body.join(",\n"))
+    format!(
+        "@{}{{{},\n{}\n}}\n",
+        bibtex_type(p.paper_type),
+        key,
+        body.join(",\n")
+    )
 }
 
 /// Gives each paper a key, keeping existing ones and suffixing duplicates.
@@ -675,7 +743,10 @@ mod tests {
         assert_eq!(p.title, "Attention Is All You Need");
         assert_eq!(p.authors.len(), 3);
         assert_eq!(p.authors[0], Author::new("Vaswani", "Ashish"));
-        assert_eq!(p.journal, "Advances in Neural Information Processing Systems 30");
+        assert_eq!(
+            p.journal,
+            "Advances in Neural Information Processing Systems 30"
+        );
         assert_eq!(p.year, Some(2017));
         assert_eq!(p.paper_type, PaperType::InProceedings);
         assert_eq!(kw, vec!["attention", "transformers"]);
@@ -683,7 +754,10 @@ mod tests {
         assert_eq!(g.title, "Über formal unentscheidbare Sätze");
         assert_eq!(g.authors[0], Author::new("Gödel", "Kurt"));
         assert_eq!(g.journal, "Monatshefte für Mathematik und Physik");
-        assert_eq!(g.pdf_path.as_deref(), Some(std::path::Path::new("/Users/me/papers/godel.pdf")));
+        assert_eq!(
+            g.pdf_path.as_deref(),
+            Some(std::path::Path::new("/Users/me/papers/godel.pdf"))
+        );
     }
 
     #[test]

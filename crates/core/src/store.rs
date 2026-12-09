@@ -115,8 +115,7 @@ impl Store {
     fn assign_citekey(&self, p: &mut Paper) {
         if p.citekey.trim().is_empty() && self.settings.citation.auto_citekey {
             let taken: HashSet<String> = self.lib.citekeys();
-            p.citekey =
-                crate::citekey::unique(&self.settings.citation.citekey_pattern, p, &taken);
+            p.citekey = crate::citekey::unique(&self.settings.citation.citekey_pattern, p, &taken);
         }
     }
 
@@ -167,12 +166,22 @@ impl Store {
     /// rating, note, collections, tags and date added.
     fn replace_with(&mut self, existing: PaperId, incoming: Paper) -> Result<()> {
         let Some(mut old) = self.db.paper(existing)? else {
-            return Err(Error::Invalid("the paper to replace no longer exists".into()));
+            return Err(Error::Invalid(
+                "the paper to replace no longer exists".into(),
+            ));
         };
         let keep_pdf = incoming.pdf_path.is_none();
         let rating = old.rating;
-        let note = if incoming.note.is_empty() { old.note.clone() } else { incoming.note.clone() };
-        let pdf = if keep_pdf { old.pdf_path.clone() } else { incoming.pdf_path.clone() };
+        let note = if incoming.note.is_empty() {
+            old.note.clone()
+        } else {
+            incoming.note.clone()
+        };
+        let pdf = if keep_pdf {
+            old.pdf_path.clone()
+        } else {
+            incoming.pdf_path.clone()
+        };
         let citekey = old.citekey.clone();
         let added = old.date_added;
         old = Paper {
@@ -181,7 +190,11 @@ impl Store {
             note,
             pdf_path: pdf,
             pdf_mtime: if keep_pdf { old.pdf_mtime } else { None },
-            citekey: if incoming.citekey.is_empty() { citekey } else { incoming.citekey.clone() },
+            citekey: if incoming.citekey.is_empty() {
+                citekey
+            } else {
+                incoming.citekey.clone()
+            },
             date_added: added,
             ..incoming
         };
@@ -250,7 +263,12 @@ impl Store {
         self.db.annotations(id).unwrap_or_default()
     }
 
-    pub fn set_annotations(&mut self, id: PaperId, annotations: &[Annotation], mtime: Option<i64>) -> Result<()> {
+    pub fn set_annotations(
+        &mut self,
+        id: PaperId,
+        annotations: &[Annotation],
+        mtime: Option<i64>,
+    ) -> Result<()> {
         self.db.replace_annotations(id, annotations)?;
         if let Some(mut p) = self.lib.paper(id).cloned() {
             p.pdf_mtime = mtime;
@@ -266,7 +284,11 @@ impl Store {
 
     // Collections
 
-    pub fn create_collection(&mut self, name: &str, parent: Option<CollectionId>) -> Result<CollectionId> {
+    pub fn create_collection(
+        &mut self,
+        name: &str,
+        parent: Option<CollectionId>,
+    ) -> Result<CollectionId> {
         if let Some(parent) = parent
             && self.lib.collection_depth(parent) >= MAX_COLLECTION_DEPTH
         {
@@ -315,10 +337,17 @@ impl Store {
     /// Moves a collection under `parent` at position `index` among its new
     /// siblings. Refused when it would exceed the depth limit or nest a
     /// collection inside itself.
-    pub fn move_collection(&mut self, id: CollectionId, parent: Option<CollectionId>, index: usize) -> Result<()> {
+    pub fn move_collection(
+        &mut self,
+        id: CollectionId,
+        parent: Option<CollectionId>,
+        index: usize,
+    ) -> Result<()> {
         if let Some(parent) = parent {
             if self.lib.descendants(id).contains(&parent) {
-                return Err(Error::Invalid("A collection cannot go inside itself.".into()));
+                return Err(Error::Invalid(
+                    "A collection cannot go inside itself.".into(),
+                ));
             }
             let subtree_height = subtree_height(&self.lib, id);
             if self.lib.collection_depth(parent) + subtree_height > MAX_COLLECTION_DEPTH {
@@ -369,7 +398,8 @@ impl Store {
     pub fn create_tag(&mut self, name: &str, color: Option<String>) -> Result<TagId> {
         let existing = self.db.tags()?;
         let sort_order = existing.iter().map(|t| t.sort_order + 1).max().unwrap_or(0);
-        let color = color.or_else(|| Some(TAG_COLORS[existing.len() % TAG_COLORS.len()].to_string()));
+        let color =
+            color.or_else(|| Some(TAG_COLORS[existing.len() % TAG_COLORS.len()].to_string()));
         let t = Tag {
             id: Uuid::new_v4(),
             name: name.trim().to_string(),
@@ -403,7 +433,13 @@ impl Store {
     }
 
     pub fn move_tag(&mut self, id: TagId, index: usize) -> Result<()> {
-        let mut tags: Vec<Tag> = self.lib.tags.iter().filter(|t| t.id != id).cloned().collect();
+        let mut tags: Vec<Tag> = self
+            .lib
+            .tags
+            .iter()
+            .filter(|t| t.id != id)
+            .cloned()
+            .collect();
         let Some(moving) = self.lib.tag(id).cloned() else {
             return Ok(());
         };
@@ -472,14 +508,31 @@ mod tests {
         let mut p = Paper::new(title);
         p.authors = vec![Author::new("Shannon", "Claude")];
         p.year = Some(1948);
-        Incoming { paper: p, tags: vec!["theory".into()] }
+        Incoming {
+            paper: p,
+            tags: vec!["theory".into()],
+        }
     }
 
     #[test]
     fn add_assigns_unique_citekeys_and_tags() {
         let mut s = Store::in_memory().unwrap();
-        let a = s.add(incoming("A Mathematical Theory of Communication"), &[], &[], Duplicate::Skip).unwrap();
-        let b = s.add(incoming("Another Shannon Paper Entirely"), &[], &[], Duplicate::Skip).unwrap();
+        let a = s
+            .add(
+                incoming("A Mathematical Theory of Communication"),
+                &[],
+                &[],
+                Duplicate::Skip,
+            )
+            .unwrap();
+        let b = s
+            .add(
+                incoming("Another Shannon Paper Entirely"),
+                &[],
+                &[],
+                Duplicate::Skip,
+            )
+            .unwrap();
         assert_eq!(s.lib.paper(a.id()).unwrap().citekey, "shannon:1948");
         assert_eq!(s.lib.paper(b.id()).unwrap().citekey, "shannon:1948a");
         assert_eq!(s.lib.tags.len(), 1);
@@ -489,16 +542,34 @@ mod tests {
     #[test]
     fn duplicates_skip_or_replace_keeping_curation() {
         let mut s = Store::in_memory().unwrap();
-        let a = s.add(incoming("A Mathematical Theory of Communication"), &[], &[], Duplicate::Skip).unwrap().id();
+        let a = s
+            .add(
+                incoming("A Mathematical Theory of Communication"),
+                &[],
+                &[],
+                Duplicate::Skip,
+            )
+            .unwrap()
+            .id();
         s.set_rating(&[a], 5).unwrap();
-        let again = s.add(incoming("A mathematical theory of communication"), &[], &[], Duplicate::Skip).unwrap();
+        let again = s
+            .add(
+                incoming("A mathematical theory of communication"),
+                &[],
+                &[],
+                Duplicate::Skip,
+            )
+            .unwrap();
         assert_eq!(again, AddOutcome::Skipped(a));
         let mut inc = incoming("A Mathematical Theory of Communication");
         inc.paper.journal = "Bell System Technical Journal".into();
         let replaced = s.add(inc, &[], &[], Duplicate::Replace).unwrap();
         assert_eq!(replaced, AddOutcome::Replaced(a));
         let p = s.lib.paper(a).unwrap();
-        assert_eq!((p.rating, p.journal.as_str()), (5, "Bell System Technical Journal"));
+        assert_eq!(
+            (p.rating, p.journal.as_str()),
+            (5, "Bell System Technical Journal")
+        );
         assert_eq!(s.lib.papers.len(), 1);
     }
 

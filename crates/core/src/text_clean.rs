@@ -57,11 +57,7 @@ pub fn clean_annotation_text(text: &str) -> String {
             continue;
         }
         let prev_hyphen = out.ends_with('-')
-            && out
-                .chars()
-                .rev()
-                .nth(1)
-                .is_some_and(|c| c.is_alphabetic())
+            && out.chars().rev().nth(1).is_some_and(|c| c.is_alphabetic())
             && line.chars().next().is_some_and(|c| c.is_lowercase());
         if prev_hyphen {
             out.pop();
@@ -100,7 +96,9 @@ pub fn decode_entities(text: &str) -> String {
             "mdash" => Some('—'),
             "hellip" => Some('…'),
             _ if entity.starts_with("#x") || entity.starts_with("#X") => {
-                u32::from_str_radix(&entity[2..], 16).ok().and_then(char::from_u32)
+                u32::from_str_radix(&entity[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
             }
             _ if entity.starts_with('#') => entity[1..].parse().ok().and_then(char::from_u32),
             _ => None,
@@ -168,13 +166,19 @@ mod tests {
     fn strips_jats_abstract() {
         let s = "<jats:p>The dominant sequence &amp; transduction</jats:p>";
         assert_eq!(strip_markup(s), "The dominant sequence & transduction");
-        assert_eq!(clean_title("Attention <i>Is</i> All You Need."), "Attention Is All You Need");
+        assert_eq!(
+            clean_title("Attention <i>Is</i> All You Need."),
+            "Attention Is All You Need"
+        );
     }
 
     #[test]
     fn dehyphenates_annotation_text() {
         let s = "the Transformer gener-\nalizes well to\nother tasks";
-        assert_eq!(clean_annotation_text(s), "the Transformer generalizes well to other tasks");
+        assert_eq!(
+            clean_annotation_text(s),
+            "the Transformer generalizes well to other tasks"
+        );
         assert_eq!(clean_annotation_text("state-\nOf"), "state- Of");
     }
 

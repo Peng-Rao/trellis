@@ -1,0 +1,184 @@
+use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
+
+gpui::actions!(
+    lattice,
+    [
+        About,
+        OpenSettings,
+        Quit,
+        Hide,
+        HideOthers,
+        ShowAll,
+        Minimize,
+        Zoom,
+        ImportFiles,
+        AddByDoi,
+        ManualAdd,
+        ExportNotes,
+        ExportBibtex,
+        ExportRis,
+        CopyMarkdown,
+        CopyBibtex,
+        CopyRis,
+        CopyCitekey,
+        OpenPdf,
+        QuickLook,
+        RevealPdf,
+        ReplacePdf,
+        RefreshMetadata,
+        RenamePdf,
+        OrganizePdf,
+        DeletePapers,
+        SelectAllPapers,
+        FocusSearch,
+        ToggleSidebar,
+        ToggleInspector,
+        NewCollection,
+        NewTag,
+        ShowHelp,
+        Undo,
+        Redo,
+        Cut,
+        Copy,
+        Paste,
+        SelectAll,
+    ]
+);
+
+/// Key bindings (macOS only, so `cmd-`). Paper actions are scoped to the
+/// table so typing in a field never deletes or opens a paper.
+pub fn bindings() -> Vec<KeyBinding> {
+    vec![
+        KeyBinding::new("cmd-,", OpenSettings, None),
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("cmd-alt-h", HideOthers, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("cmd-o", ImportFiles, None),
+        KeyBinding::new("cmd-shift-d", AddByDoi, None),
+        KeyBinding::new("cmd-n", ManualAdd, None),
+        KeyBinding::new("cmd-e", ExportNotes, None),
+        KeyBinding::new("cmd-shift-b", ExportBibtex, None),
+        KeyBinding::new("cmd-shift-c", CopyMarkdown, None),
+        KeyBinding::new("cmd-alt-c", CopyBibtex, None),
+        KeyBinding::new("cmd-f", FocusSearch, None),
+        KeyBinding::new("cmd-alt-s", ToggleSidebar, None),
+        KeyBinding::new("cmd-alt-i", ToggleInspector, None),
+        KeyBinding::new("cmd-shift-n", NewCollection, None),
+        KeyBinding::new("cmd-r", RefreshMetadata, None),
+        KeyBinding::new("cmd-shift-r", RevealPdf, None),
+        KeyBinding::new("enter", OpenPdf, Some("PaperTable")),
+        KeyBinding::new("space", QuickLook, Some("PaperTable")),
+        KeyBinding::new("backspace", DeletePapers, Some("PaperTable")),
+        KeyBinding::new("delete", DeletePapers, Some("PaperTable")),
+        KeyBinding::new("cmd-backspace", DeletePapers, Some("PaperTable")),
+        KeyBinding::new("cmd-a", SelectAllPapers, Some("PaperTable")),
+    ]
+}
+
+pub fn menus() -> Vec<Menu> {
+    let menu = |name: &str, items: Vec<MenuItem>| Menu {
+        name: name.to_string().into(),
+        items,
+        disabled: false,
+    };
+    vec![
+        menu(
+            "Lattice",
+            vec![
+                MenuItem::action("About Lattice", About),
+                MenuItem::separator(),
+                MenuItem::action("Settings…", OpenSettings),
+                MenuItem::separator(),
+                MenuItem::os_submenu("Services", SystemMenuType::Services),
+                MenuItem::separator(),
+                MenuItem::action("Hide Lattice", Hide),
+                MenuItem::action("Hide Others", HideOthers),
+                MenuItem::action("Show All", ShowAll),
+                MenuItem::separator(),
+                MenuItem::action("Quit Lattice", Quit),
+            ],
+        ),
+        menu(
+            "File",
+            vec![
+                MenuItem::action("Import Files…", ImportFiles),
+                MenuItem::action("Add via DOI…", AddByDoi),
+                MenuItem::action("Manual Add…", ManualAdd),
+                MenuItem::separator(),
+                MenuItem::action("New Collection…", NewCollection),
+                MenuItem::action("New Tag…", NewTag),
+                MenuItem::separator(),
+                MenuItem::action("Export Notes…", ExportNotes),
+                MenuItem::action("Export BibTeX…", ExportBibtex),
+                MenuItem::action("Export RIS…", ExportRis),
+            ],
+        ),
+        menu(
+            "Edit",
+            vec![
+                MenuItem::os_action("Undo", Undo, OsAction::Undo),
+                MenuItem::os_action("Redo", Redo, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action("Cut", Cut, OsAction::Cut),
+                MenuItem::os_action("Copy", Copy, OsAction::Copy),
+                MenuItem::os_action("Paste", Paste, OsAction::Paste),
+                MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+                MenuItem::separator(),
+                MenuItem::action("Find", FocusSearch),
+            ],
+        ),
+        menu(
+            "View",
+            vec![
+                MenuItem::action("Toggle Sidebar", ToggleSidebar),
+                MenuItem::action("Toggle Inspector", ToggleInspector),
+            ],
+        ),
+        menu(
+            "Paper",
+            vec![
+                MenuItem::action("Open PDF", OpenPdf),
+                MenuItem::action("Quick Look", QuickLook),
+                MenuItem::action("Reveal in Finder", RevealPdf),
+                MenuItem::action("Replace PDF…", ReplacePdf),
+                MenuItem::separator(),
+                MenuItem::action("Refresh Metadata", RefreshMetadata),
+                MenuItem::action("Rename PDF", RenamePdf),
+                MenuItem::action("Organize PDF", OrganizePdf),
+                MenuItem::separator(),
+                MenuItem::action("Copy as Markdown", CopyMarkdown),
+                MenuItem::action("Copy BibTeX", CopyBibtex),
+                MenuItem::action("Copy RIS", CopyRis),
+                MenuItem::action("Copy Citekey", CopyCitekey),
+                MenuItem::separator(),
+                MenuItem::action("Delete", DeletePapers),
+            ],
+        ),
+        menu(
+            "Window",
+            vec![
+                MenuItem::action("Minimize", Minimize),
+                MenuItem::action("Zoom", Zoom),
+            ],
+        ),
+        menu("Help", vec![MenuItem::action("Lattice Help", ShowHelp)]),
+    ]
+}
+
+pub fn install_app_actions(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &Minimize, cx| {
+        if let Some(w) = cx.active_window() {
+            w.update(cx, |_, window, _| window.minimize_window()).ok();
+        }
+    });
+    cx.on_action(|_: &Zoom, cx| {
+        if let Some(w) = cx.active_window() {
+            w.update(cx, |_, window, _| window.zoom_window()).ok();
+        }
+    });
+}

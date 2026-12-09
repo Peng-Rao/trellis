@@ -135,9 +135,15 @@ pub fn annotations(path: &Path) -> Result<Vec<Annotation>, String> {
             let Some(page) = (unsafe { doc.pageAtIndex(index) }) else {
                 continue;
             };
-            let label = unsafe { page.label() }.map(|s| s.to_string()).unwrap_or_default();
+            let label = unsafe { page.label() }
+                .map(|s| s.to_string())
+                .unwrap_or_default();
             // Physical page numbers that merely restate the index add nothing.
-            let label = if label == (index + 1).to_string() { String::new() } else { label };
+            let label = if label == (index + 1).to_string() {
+                String::new()
+            } else {
+                label
+            };
             let mut on_page = Vec::new();
             for ann in unsafe { page.annotations() }.iter() {
                 let Some(subtype) = (unsafe { ann.r#type() }) else {
@@ -157,7 +163,11 @@ pub fn annotations(path: &Path) -> Result<Vec<Annotation>, String> {
                     _ => {
                         let text = markup_text(&page, &ann);
                         // Some apps copy the highlighted text into the note.
-                        let comment = if contents == text { String::new() } else { contents };
+                        let comment = if contents == text {
+                            String::new()
+                        } else {
+                            contents
+                        };
                         (text, comment)
                     }
                 };
@@ -170,7 +180,12 @@ pub fn annotations(path: &Path) -> Result<Vec<Annotation>, String> {
                     kind,
                     page_index: index as u32,
                     page_label: label.clone(),
-                    rect: [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height],
+                    rect: [
+                        bounds.origin.x,
+                        bounds.origin.y,
+                        bounds.size.width,
+                        bounds.size.height,
+                    ],
                     text,
                     comment,
                     color,
@@ -181,7 +196,9 @@ pub fn annotations(path: &Path) -> Result<Vec<Annotation>, String> {
             on_page.sort_by(|a, b| {
                 let top_a = a.rect[1] + a.rect[3];
                 let top_b = b.rect[1] + b.rect[3];
-                top_b.total_cmp(&top_a).then(a.rect[0].total_cmp(&b.rect[0]))
+                top_b
+                    .total_cmp(&top_a)
+                    .then(a.rect[0].total_cmp(&b.rect[0]))
             });
             out.extend(on_page);
         }
@@ -215,18 +232,38 @@ fn render_region(page: &PDFPage, rect: CGRect) -> Option<Vec<u8>> {
     let height = (rect.size.height * scale).ceil() as usize;
     let space = CGColorSpace::new_device_rgb()?;
     let ctx = unsafe {
-        CGBitmapContextCreate(std::ptr::null_mut(), width, height, 8, 0, Some(&space), PREMULTIPLIED_LAST)
+        CGBitmapContextCreate(
+            std::ptr::null_mut(),
+            width,
+            height,
+            8,
+            0,
+            Some(&space),
+            PREMULTIPLIED_LAST,
+        )
     }?;
     let ctx: CFRetained<CGContext> = unsafe { CFRetained::from_raw(ctx) };
     let media = unsafe { page.boundsForBox(PDFDisplayBox::MediaBox) };
     CGContext::set_rgb_fill_color(Some(&ctx), 1.0, 1.0, 1.0, 1.0);
-    CGContext::fill_rect(Some(&ctx), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width as f64, height as f64)));
+    CGContext::fill_rect(
+        Some(&ctx),
+        CGRect::new(
+            CGPoint::new(0.0, 0.0),
+            CGSize::new(width as f64, height as f64),
+        ),
+    );
     CGContext::scale_ctm(Some(&ctx), scale, scale);
-    CGContext::translate_ctm(Some(&ctx), -(rect.origin.x - media.origin.x), -(rect.origin.y - media.origin.y));
+    CGContext::translate_ctm(
+        Some(&ctx),
+        -(rect.origin.x - media.origin.x),
+        -(rect.origin.y - media.origin.y),
+    );
     unsafe { page.drawWithBox_toContext(PDFDisplayBox::MediaBox, &ctx) };
     let image = CGBitmapContextCreateImage(Some(&ctx))?;
     let rep = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &image);
-    let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
+    let data = unsafe {
+        rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+    }?;
     Some(data.to_vec())
 }
 
@@ -251,7 +288,10 @@ pub fn write_test_pdf(path: &Path) -> Result<(), String> {
         pdf.push_str(&format!("{} 0 obj\n{o}\nendobj\n", i + 1));
     }
     let xref = pdf.len();
-    pdf.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+    pdf.push_str(&format!(
+        "xref\n0 {}\n0000000000 65535 f \n",
+        objects.len() + 1
+    ));
     for off in offsets {
         pdf.push_str(&format!("{off:010} 00000 n \n"));
     }

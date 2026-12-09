@@ -18,7 +18,11 @@ pub fn parse(v: &Value) -> Option<Record> {
         return None;
     }
     let journal = s(&v["journal"]["name"]);
-    let journal = if journal.is_empty() { s(&v["venue"]) } else { journal };
+    let journal = if journal.is_empty() {
+        s(&v["venue"])
+    } else {
+        journal
+    };
     Some(Record {
         source: "semanticscholar",
         title,

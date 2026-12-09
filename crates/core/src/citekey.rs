@@ -52,7 +52,10 @@ pub fn expand(pattern: &str, paper: &Paper) -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "anon".to_string());
     let year = paper.year.map(|y| y.to_string()).unwrap_or_default();
-    let shortyear = year.get(year.len().saturating_sub(2)..).unwrap_or("").to_string();
+    let shortyear = year
+        .get(year.len().saturating_sub(2)..)
+        .unwrap_or("")
+        .to_string();
     let title = first_title_word(&paper.title);
     let out = pattern
         .replace("{auth}", &auth.to_lowercase())

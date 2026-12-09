@@ -38,9 +38,11 @@ pub fn rename_filename(template: &str, p: &Paper) -> String {
 pub fn subfolder(scheme: OrganizeScheme, p: &Paper, lib: &Library) -> PathBuf {
     match scheme {
         OrganizeScheme::Flat => PathBuf::new(),
-        OrganizeScheme::Year => {
-            PathBuf::from(p.year.map(|y| y.to_string()).unwrap_or_else(|| "Unknown Year".into()))
-        }
+        OrganizeScheme::Year => PathBuf::from(
+            p.year
+                .map(|y| y.to_string())
+                .unwrap_or_else(|| "Unknown Year".into()),
+        ),
         OrganizeScheme::Collection => match lib.collections_of(p.id).first() {
             Some(c) => lib
                 .collection_path(c.id)
@@ -53,7 +55,11 @@ pub fn subfolder(scheme: OrganizeScheme, p: &Paper, lib: &Library) -> PathBuf {
             let initial = p
                 .authors
                 .first()
-                .and_then(|a| deunicode::deunicode(&a.family).chars().find(|c| c.is_ascii_alphabetic()))
+                .and_then(|a| {
+                    deunicode::deunicode(&a.family)
+                        .chars()
+                        .find(|c| c.is_ascii_alphabetic())
+                })
                 .map(|c| c.to_ascii_uppercase().to_string())
                 .unwrap_or_else(|| "#".into());
             PathBuf::from(initial)
@@ -117,7 +123,10 @@ pub fn organize(p: &Paper, lib: &Library, g: &General) -> io::Result<PathBuf> {
     let name = if g.rename_on_import {
         rename_filename(&g.rename_template, p)
     } else {
-        src.file_name().and_then(|n| n.to_str()).unwrap_or("paper.pdf").to_string()
+        src.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("paper.pdf")
+            .to_string()
     };
     let dest = root.join(subfolder(g.organize_scheme, p, lib)).join(name);
     place(src, &dest, g.organize_mode)
@@ -152,7 +161,10 @@ mod tests {
         p.authors = vec![Author::new("Vaswani", "Ashish")];
         p.year = Some(2017);
         p.pdf_path = Some(src.clone());
-        assert_eq!(rename_filename("{auth}_{year}_{title}", &p), "Vaswani_2017_Attention Is All You Need- A.pdf");
+        assert_eq!(
+            rename_filename("{auth}_{year}_{title}", &p),
+            "Vaswani_2017_Attention Is All You Need- A.pdf"
+        );
 
         let lib = Library::load(&Database::open_in_memory().unwrap()).unwrap();
         let g = General {
@@ -166,6 +178,9 @@ mod tests {
         assert!(src.exists());
         let again = organize(&p, &lib, &g).unwrap();
         assert_eq!(again, dir.path().join("papers/2017/download 2.pdf"));
-        assert_eq!(subfolder(OrganizeScheme::AuthorInitial, &p, &lib), PathBuf::from("V"));
+        assert_eq!(
+            subfolder(OrganizeScheme::AuthorInitial, &p, &lib),
+            PathBuf::from("V")
+        );
     }
 }

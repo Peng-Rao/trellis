@@ -3419,6 +3419,8 @@ version = "0.1.0"
 dependencies = [
  "blocking",
  "chrono",
+ "futures",
+ "gpui-component",
  "gpui-kit",
  "lattice-core",
  "lattice-pdf",
@@ -3437,6 +3439,7 @@ dependencies = [
  "lattice-core",
  "lattice-pdf",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

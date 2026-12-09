@@ -17,9 +17,11 @@ pub const DEFAULT_METADATA_TEMPLATE: &str = r#"# {{title}}
 {{#tags}}
 > Tags: {{tags}}
 {{/tags}}
+{{#abstract}}
 
 ## Abstract
 {{abstract}}
+{{/abstract}}
 {{#notes}}
 
 ## Notes
@@ -45,9 +47,24 @@ pub const DEFAULT_ANNOTATION_TEMPLATE: &str = r#"> **{{type}}** – Page {{page}
 "#;
 
 pub const METADATA_VARIABLES: &[&str] = &[
-    "title", "authors", "year", "journal", "doi", "abstract", "volume", "issue", "pages",
-    "bibtexKey", "rating", "paperType", "notes", "collections", "tags", "annotations",
-    "latticeurl", "pdfurl",
+    "title",
+    "authors",
+    "year",
+    "journal",
+    "doi",
+    "abstract",
+    "volume",
+    "issue",
+    "pages",
+    "bibtexKey",
+    "rating",
+    "paperType",
+    "notes",
+    "collections",
+    "tags",
+    "annotations",
+    "latticeurl",
+    "pdfurl",
 ];
 
 pub const ANNOTATION_VARIABLES: &[&str] = &["type", "page", "text", "comment", "color", "image"];
@@ -131,7 +148,11 @@ impl Template {
                 || source[tag.end..line_end].contains("{{");
             if before_blank && after_blank && !others {
                 tag.start = line_start;
-                tag.end = if line_end < source.len() { line_end + 1 } else { line_end };
+                tag.end = if line_end < source.len() {
+                    line_end + 1
+                } else {
+                    line_end
+                };
             }
         }
 
@@ -147,7 +168,11 @@ impl Template {
             }
             cursor = tag.end.max(cursor);
             match tag.kind {
-                TagKind::Var => stack.last_mut().unwrap().2.push(Node::Var(tag.name.clone())),
+                TagKind::Var => stack
+                    .last_mut()
+                    .unwrap()
+                    .2
+                    .push(Node::Var(tag.name.clone())),
                 TagKind::Open => stack.push((tag.name.clone(), false, Vec::new())),
                 TagKind::Inverted => stack.push((tag.name.clone(), true, Vec::new())),
                 TagKind::Close => {
@@ -233,7 +258,10 @@ mod tests {
     #[test]
     fn substitution_and_conditionals() {
         let t = "{{#journal}}{{journal}}{{/journal}}{{#year}} ({{year}}){{/year}}";
-        assert_eq!(render(t, &vars(&[("journal", "arXiv"), ("year", "2017")])).unwrap(), "arXiv (2017)");
+        assert_eq!(
+            render(t, &vars(&[("journal", "arXiv"), ("year", "2017")])).unwrap(),
+            "arXiv (2017)"
+        );
         assert_eq!(render(t, &vars(&[("year", "2017")])).unwrap(), " (2017)");
         assert_eq!(render("{{^doi}}none{{/doi}}", &vars(&[])).unwrap(), "none");
     }

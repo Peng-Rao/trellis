@@ -129,13 +129,29 @@ mod tests {
         let lib_dir = dir.path().join("lib");
         let mut store = Store::open(&lib_dir).unwrap();
         store
-            .add(Incoming { paper: Paper::new("Kept Paper Title"), tags: vec![] }, &[], &[], Duplicate::Skip)
+            .add(
+                Incoming {
+                    paper: Paper::new("Kept Paper Title"),
+                    tags: vec![],
+                },
+                &[],
+                &[],
+                Duplicate::Skip,
+            )
             .unwrap();
         let zip = dir.path().join("backup.zip");
         let m = create(&store, &zip).unwrap();
         assert_eq!(m.papers, 1);
         let extra = store
-            .add(Incoming { paper: Paper::new("Added After Backup"), tags: vec![] }, &[], &[], Duplicate::Skip)
+            .add(
+                Incoming {
+                    paper: Paper::new("Added After Backup"),
+                    tags: vec![],
+                },
+                &[],
+                &[],
+                Duplicate::Skip,
+            )
             .unwrap();
         assert_eq!(store.lib.papers.len(), 2);
         restore(&mut store, &zip).unwrap();

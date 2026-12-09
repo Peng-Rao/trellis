@@ -251,15 +251,15 @@ impl Library {
                 .filter(|cs| cs.iter().any(|c| set.contains(c)))
                 .count();
         }
-        self.papers.iter().filter(|p| self.matches(p, filter)).count()
+        self.papers
+            .iter()
+            .filter(|p| self.matches(p, filter))
+            .count()
     }
 
     /// Ids of the papers shown for a sidebar selection and search query, sorted.
     pub fn view(&self, filter: Filter, query: &str, sort: Sort) -> Vec<PaperId> {
-        let terms: Vec<String> = fold(query)
-            .split_whitespace()
-            .map(str::to_string)
-            .collect();
+        let terms: Vec<String> = fold(query).split_whitespace().map(str::to_string).collect();
         let subtree = match filter {
             Filter::Collection(id) if self.collection(id).is_some_and(|c| c.include_children) => {
                 Some(self.descendants(id))
@@ -314,8 +314,16 @@ fn sort_papers(papers: &mut [&Paper], sort: Sort) {
         let ord = match sort.key {
             SortKey::Title => title_key(a).cmp(&title_key(b)),
             SortKey::Authors => {
-                let fa = a.authors.first().map(|x| fold(&x.family)).unwrap_or_default();
-                let fb = b.authors.first().map(|x| fold(&x.family)).unwrap_or_default();
+                let fa = a
+                    .authors
+                    .first()
+                    .map(|x| fold(&x.family))
+                    .unwrap_or_default();
+                let fb = b
+                    .authors
+                    .first()
+                    .map(|x| fold(&x.family))
+                    .unwrap_or_default();
                 fa.cmp(&fb)
             }
             SortKey::Year => a.year.cmp(&b.year),
@@ -387,12 +395,20 @@ mod tests {
     #[test]
     fn subcollection_toggle_hides_child_papers() {
         let (db, root, _) = lib();
-        let mut c = db.collections().unwrap().into_iter().find(|c| c.id == root).unwrap();
+        let mut c = db
+            .collections()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == root)
+            .unwrap();
         c.include_children = false;
         db.update_collection(&c).unwrap();
         let lib = Library::load(&db).unwrap();
         assert_eq!(lib.count(Filter::Collection(root)), 0);
-        assert!(lib.view(Filter::Collection(root), "", Sort::default()).is_empty());
+        assert!(
+            lib.view(Filter::Collection(root), "", Sort::default())
+                .is_empty()
+        );
     }
 
     #[test]
@@ -400,7 +416,10 @@ mod tests {
         let (db, ..) = lib();
         let lib = Library::load(&db).unwrap();
         assert_eq!(lib.view(Filter::All, "godel", Sort::default()).len(), 1);
-        assert_eq!(lib.view(Filter::All, "wiles 1995", Sort::default()).len(), 1);
+        assert_eq!(
+            lib.view(Filter::All, "wiles 1995", Sort::default()).len(),
+            1
+        );
         let by_year = lib.view(
             Filter::All,
             "",

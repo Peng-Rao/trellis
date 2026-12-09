@@ -4,7 +4,10 @@ use super::{Record, enc, get_json, s};
 use crate::model::{Author, PaperType};
 
 pub fn by_doi(agent: &ureq::Agent, doi: &str) -> Option<Record> {
-    let v = get_json(agent, &format!("https://api.datacite.org/dois/{}", enc(doi)))?;
+    let v = get_json(
+        agent,
+        &format!("https://api.datacite.org/dois/{}", enc(doi)),
+    )?;
     parse(&v["data"]["attributes"])
 }
 
@@ -47,7 +50,10 @@ pub fn parse(a: &Value) -> Option<Record> {
         source: "datacite",
         title,
         authors,
-        year: a["publicationYear"].as_i64().map(|y| y as i32).or_else(|| s(&a["publicationYear"]).parse().ok()),
+        year: a["publicationYear"]
+            .as_i64()
+            .map(|y| y as i32)
+            .or_else(|| s(&a["publicationYear"]).parse().ok()),
         journal: publisher.clone(),
         doi: s(&a["doi"]),
         abstract_text,

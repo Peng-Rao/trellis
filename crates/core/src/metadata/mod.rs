@@ -149,7 +149,9 @@ pub(crate) fn enc(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -166,7 +168,11 @@ pub(crate) fn s(v: &Value) -> String {
 }
 
 pub(crate) fn year_of(text: &str) -> Option<i32> {
-    let digits: String = text.chars().skip_while(|c| !c.is_ascii_digit()).take(4).collect();
+    let digits: String = text
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take(4)
+        .collect();
     digits.parse().ok().filter(|y| (1000..=2100).contains(y))
 }
 
@@ -206,7 +212,10 @@ pub fn resolve(lookup: &Lookup) -> Option<Record> {
         None
     };
 
-    let hint_title = lookup.title.as_deref().filter(|t| t.split_whitespace().count() >= 3);
+    let hint_title = lookup
+        .title
+        .as_deref()
+        .filter(|t| t.split_whitespace().count() >= 3);
     match (by_identifier, hint_title) {
         (Some(r), Some(t)) if title_similarity(&r.title, t) < IDENTIFIER_TITLE_GUARD => {
             tracing::debug!("identifier record rejected: title does not match the PDF");
@@ -234,9 +243,17 @@ fn resolve_doi(agent: &ureq::Agent, doi: &str) -> Option<Record> {
         let cr = sc.spawn(|| crossref::by_doi(agent, doi));
         let oa = sc.spawn(|| openalex::by_doi(agent, doi));
         let s2 = sc.spawn(|| semantic_scholar::by_id(agent, &format!("DOI:{doi}")));
-        (cr.join().ok().flatten(), oa.join().ok().flatten(), s2.join().ok().flatten())
+        (
+            cr.join().ok().flatten(),
+            oa.join().ok().flatten(),
+            s2.join().ok().flatten(),
+        )
     });
-    let dc = if cr.is_none() { datacite::by_doi(agent, doi) } else { None };
+    let dc = if cr.is_none() {
+        datacite::by_doi(agent, doi)
+    } else {
+        None
+    };
     merge(vec![cr, dc, oa, s2])
 }
 
@@ -284,7 +301,10 @@ fn resolve_title(agent: &ureq::Agent, title: &str, author: Option<&str>) -> Opti
     let (cr, oa) = std::thread::scope(|sc| {
         let cr = sc.spawn(|| crossref::search(agent, title));
         let oa = sc.spawn(|| openalex::search(agent, title));
-        (cr.join().ok().unwrap_or_default(), oa.join().ok().unwrap_or_default())
+        (
+            cr.join().ok().unwrap_or_default(),
+            oa.join().ok().unwrap_or_default(),
+        )
     });
     let best = cr
         .into_iter()
@@ -325,15 +345,37 @@ mod tests {
 
     #[test]
     fn merge_fills_in_priority_order() {
-        let a = Record { source: "crossref", title: "T".into(), journal: "J".into(), ..Default::default() };
-        let b = Record { source: "openalex", title: "Other".into(), journal: "K".into(), abstract_text: "<p>Abs</p>".into(), ..Default::default() };
+        let a = Record {
+            source: "crossref",
+            title: "T".into(),
+            journal: "J".into(),
+            ..Default::default()
+        };
+        let b = Record {
+            source: "openalex",
+            title: "Other".into(),
+            journal: "K".into(),
+            abstract_text: "<p>Abs</p>".into(),
+            ..Default::default()
+        };
         let m = merge(vec![Some(a), None, Some(b)]).unwrap();
-        assert_eq!((m.title.as_str(), m.journal.as_str(), m.abstract_text.as_str()), ("T", "J", "Abs"));
+        assert_eq!(
+            (
+                m.title.as_str(),
+                m.journal.as_str(),
+                m.abstract_text.as_str()
+            ),
+            ("T", "J", "Abs")
+        );
     }
 
     #[test]
     fn apply_respects_overwrite() {
-        let r = Record { title: "New".into(), year: Some(2020), ..Default::default() };
+        let r = Record {
+            title: "New".into(),
+            year: Some(2020),
+            ..Default::default()
+        };
         let mut p = Paper::new("Old");
         r.apply(&mut p, false);
         assert_eq!((p.title.as_str(), p.year), ("Old", Some(2020)));
@@ -344,10 +386,18 @@ mod tests {
     #[test]
     #[ignore = "live network"]
     fn live_resolves_attention_paper() {
-        let r = resolve(&Lookup { arxiv: Some("1706.03762".into()), ..Default::default() }).unwrap();
+        let r = resolve(&Lookup {
+            arxiv: Some("1706.03762".into()),
+            ..Default::default()
+        })
+        .unwrap();
         assert_eq!(r.title, "Attention Is All You Need");
         assert!(!r.abstract_text.is_empty());
-        let r = resolve(&Lookup { doi: Some("10.1145/359340.359342".into()), ..Default::default() }).unwrap();
+        let r = resolve(&Lookup {
+            doi: Some("10.1145/359340.359342".into()),
+            ..Default::default()
+        })
+        .unwrap();
         assert!(r.title.to_lowercase().contains("digital signatures"));
     }
 }

@@ -1,0 +1,494 @@
+//! The center pane's paper list: a gpui-component data table whose delegate
+//! owns the multi-row selection.
+
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    App, AppContext, Context, Div, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, WeakEntity,
+    Window, div, px,
+};
+use gpui_component::menu::PopupMenu;
+use gpui_component::table::{Column, ColumnSort, TableDelegate, TableState};
+use gpui_component::{Icon, Sizable};
+use lattice_core::library::{Sort, SortKey};
+use lattice_core::model::{Paper, PaperId};
+
+use crate::theme::palette;
+use crate::util::icon;
+use crate::workspace::Workspace;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Col {
+    Title,
+    Authors,
+    Year,
+    Source,
+    Rating,
+    Note,
+    DateAdded,
+}
+
+impl Col {
+    pub const ALL: [Col; 7] = [
+        Col::Title,
+        Col::Authors,
+        Col::Year,
+        Col::Source,
+        Col::Rating,
+        Col::Note,
+        Col::DateAdded,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Col::Title => "title",
+            Col::Authors => "authors",
+            Col::Year => "year",
+            Col::Source => "source",
+            Col::Rating => "rating",
+            Col::Note => "note",
+            Col::DateAdded => "date_added",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Col> {
+        Col::ALL.into_iter().find(|c| c.key() == key)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Col::Title => "Title",
+            Col::Authors => "Authors",
+            Col::Year => "Year",
+            Col::Source => "Source",
+            Col::Rating => "Rating",
+            Col::Note => "Note",
+            Col::DateAdded => "Date Added",
+        }
+    }
+
+    fn default_width(self) -> f32 {
+        match self {
+            Col::Title => 300.,
+            Col::Authors => 150.,
+            Col::Year => 56.,
+            Col::Source => 130.,
+            Col::Rating => 90.,
+            Col::Note => 180.,
+            Col::DateAdded => 110.,
+        }
+    }
+
+    pub fn sort_key(self) -> SortKey {
+        match self {
+            Col::Title => SortKey::Title,
+            Col::Authors => SortKey::Authors,
+            Col::Year => SortKey::Year,
+            Col::Source => SortKey::Source,
+            Col::Rating => SortKey::Rating,
+            Col::Note => SortKey::Note,
+            Col::DateAdded => SortKey::DateAdded,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Row {
+    pub id: PaperId,
+    pub title: SharedString,
+    pub authors: SharedString,
+    pub year: SharedString,
+    pub source: SharedString,
+    pub rating: u8,
+    pub note: SharedString,
+    pub added: SharedString,
+    pub has_pdf: bool,
+}
+
+impl Row {
+    pub fn from_paper(p: &Paper) -> Self {
+        let added = chrono::DateTime::from_timestamp(p.date_added, 0)
+            .map(|d| {
+                d.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d")
+                    .to_string()
+            })
+            .unwrap_or_default();
+        Row {
+            id: p.id,
+            title: p.title.clone().into(),
+            authors: p.authors_short().into(),
+            year: p.year.map(|y| y.to_string()).unwrap_or_default().into(),
+            source: p.journal.clone().into(),
+            rating: p.rating,
+            note: p.note.lines().next().unwrap_or("").to_string().into(),
+            added: added.into(),
+            has_pdf: p.has_pdf(),
+        }
+    }
+}
+
+/// What a drag out of the table carries: the papers to file.
+#[derive(Clone)]
+pub struct DraggedPapers(pub Vec<PaperId>);
+
+pub struct DragPreview(usize);
+
+impl Render for DragPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx);
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(p.accent)
+            .text_color(p.on_selection)
+            .text_xs()
+            .child(if self.0 == 1 {
+                "1 paper".to_string()
+            } else {
+                format!("{} papers", self.0)
+            })
+    }
+}
+
+pub struct PaperTable {
+    pub rows: Vec<Row>,
+    pub columns: Vec<Col>,
+    pub widths: Vec<(Col, f32)>,
+    pub selected: Vec<PaperId>,
+    anchor: Option<usize>,
+    pub sort: Sort,
+    workspace: WeakEntity<Workspace>,
+}
+
+impl PaperTable {
+    pub fn new(workspace: WeakEntity<Workspace>) -> Self {
+        Self {
+            rows: Vec::new(),
+            columns: vec![
+                Col::Title,
+                Col::Authors,
+                Col::Year,
+                Col::Source,
+                Col::Rating,
+            ],
+            widths: Vec::new(),
+            selected: Vec::new(),
+            anchor: None,
+            sort: Sort::default(),
+            workspace,
+        }
+    }
+
+    pub fn width(&self, col: Col) -> f32 {
+        self.widths
+            .iter()
+            .find(|(c, _)| *c == col)
+            .map(|(_, w)| *w)
+            .unwrap_or(col.default_width())
+    }
+
+    pub fn row_index(&self, id: PaperId) -> Option<usize> {
+        self.rows.iter().position(|r| r.id == id)
+    }
+
+    fn is_selected(&self, ix: usize) -> bool {
+        self.rows
+            .get(ix)
+            .is_some_and(|r| self.selected.contains(&r.id))
+    }
+
+    /// The papers an action on row `ix` applies to: the whole selection when
+    /// the row is part of it, otherwise just that row.
+    pub fn targets(&self, ix: usize) -> Vec<PaperId> {
+        match self.rows.get(ix) {
+            Some(r) if self.selected.contains(&r.id) => self.selected.clone(),
+            Some(r) => vec![r.id],
+            None => Vec::new(),
+        }
+    }
+
+    pub fn set_single(&mut self, ix: usize) {
+        if let Some(r) = self.rows.get(ix) {
+            self.selected = vec![r.id];
+            self.anchor = Some(ix);
+        }
+    }
+
+    fn report_selection(&self, cx: &mut App) {
+        let ids = self.selected.clone();
+        if let Some(ws) = self.workspace.upgrade() {
+            ws.update(cx, |ws, cx| ws.selection_changed(ids, cx));
+        }
+    }
+
+    fn on_row_mouse_down(
+        &mut self,
+        ix: usize,
+        event: &MouseDownEvent,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        let m = event.modifiers;
+        if m.secondary(cx) {
+            if let Some(r) = self.rows.get(ix) {
+                if let Some(pos) = self.selected.iter().position(|id| *id == r.id) {
+                    self.selected.remove(pos);
+                } else {
+                    self.selected.push(r.id);
+                }
+                self.anchor = Some(ix);
+            }
+        } else if m.shift {
+            let anchor = self.anchor.unwrap_or(ix);
+            let (a, b) = if anchor <= ix {
+                (anchor, ix)
+            } else {
+                (ix, anchor)
+            };
+            self.selected = self.rows[a..=b.min(self.rows.len().saturating_sub(1))]
+                .iter()
+                .map(|r| r.id)
+                .collect();
+        } else {
+            return;
+        }
+        self.report_selection(cx);
+        cx.notify();
+    }
+
+    fn sort_rows(&mut self) {
+        let key = self.sort.key;
+        let asc = self.sort.ascending;
+        let fold = |s: &SharedString| s.to_lowercase();
+        self.rows.sort_by(|a, b| {
+            let ord = match key {
+                SortKey::Title => fold(&a.title).cmp(&fold(&b.title)),
+                SortKey::Authors => fold(&a.authors).cmp(&fold(&b.authors)),
+                SortKey::Year => a.year.parse::<i32>().ok().cmp(&b.year.parse::<i32>().ok()),
+                SortKey::Source => fold(&a.source).cmp(&fold(&b.source)),
+                SortKey::Rating => a.rating.cmp(&b.rating),
+                SortKey::Note => fold(&a.note).cmp(&fold(&b.note)),
+                SortKey::DateAdded => a.added.cmp(&b.added),
+            };
+            if asc { ord } else { ord.reverse() }
+        });
+    }
+}
+
+impl TableDelegate for PaperTable {
+    fn columns_count(&self, _: &App) -> usize {
+        self.columns.len()
+    }
+
+    fn rows_count(&self, _: &App) -> usize {
+        self.rows.len()
+    }
+
+    fn column(&self, col_ix: usize, _: &App) -> Column {
+        let col = self.columns[col_ix];
+        let mut c = Column::new(col.key(), col.name())
+            .width(px(self.width(col)))
+            .min_width(px(44.))
+            .p_0()
+            .sortable();
+        if col.sort_key() == self.sort.key {
+            c = if self.sort.ascending {
+                c.ascending()
+            } else {
+                c.descending()
+            };
+        }
+        if matches!(col, Col::Year) {
+            c = c.text_right();
+        }
+        c
+    }
+
+    fn perform_sort(
+        &mut self,
+        col_ix: usize,
+        sort: ColumnSort,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        let col = self.columns[col_ix];
+        self.sort = Sort {
+            key: col.sort_key(),
+            ascending: !matches!(sort, ColumnSort::Descending),
+        };
+        self.sort_rows();
+        let sort = self.sort;
+        let ws = self.workspace.clone();
+        cx.defer(move |cx| {
+            if let Some(ws) = ws.upgrade() {
+                ws.update(cx, |ws, cx| ws.sort_changed(sort, cx));
+            }
+        });
+    }
+
+    fn render_tr(
+        &mut self,
+        row_ix: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        let p = palette(cx);
+        let selected = self.is_selected(row_ix);
+        let targets = self.targets(row_ix);
+        div()
+            .id(("paper-row", row_ix))
+            .when(selected, |d| d.bg(p.selection).text_color(p.on_selection))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |table, ev: &MouseDownEvent, _, cx| {
+                    table.delegate_mut().on_row_mouse_down(row_ix, ev, cx);
+                }),
+            )
+            .on_drag(DraggedPapers(targets.clone()), |drag, _, _, cx| {
+                cx.stop_propagation();
+                let n = drag.0.len();
+                cx.new(|_| DragPreview(n))
+            })
+    }
+
+    fn context_menu(
+        &mut self,
+        row_ix: usize,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        let ids = self.targets(row_ix);
+        if !self.is_selected(row_ix) {
+            self.set_single(row_ix);
+            self.report_selection(cx);
+        }
+        match self.workspace.upgrade() {
+            Some(ws) => crate::menus::paper_menu(menu, ws, ids, window, cx),
+            None => menu,
+        }
+    }
+
+    fn render_td(
+        &mut self,
+        row_ix: usize,
+        col_ix: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        // Selected rows are painted here, cell by cell: the table keeps the row
+        // background for its own single selection.
+        let p = palette(cx);
+        let selected = self.is_selected(row_ix);
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .px(px(8.))
+            .overflow_hidden()
+            .when(selected, |d| d.bg(p.selection).text_color(p.on_selection))
+            .child(cell_content(self, row_ix, col_ix, cx))
+    }
+
+    fn render_empty(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let p = palette(cx);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_color(p.text_tertiary)
+            .child(icon("book-open").size(px(32.)).text_color(p.text_tertiary))
+            .child("No papers")
+            .child(
+                div()
+                    .text_xs()
+                    .child("Drop PDFs, folders, .bib or .ris files here, or use + to add."),
+            )
+    }
+}
+
+fn cell_content(table: &PaperTable, row_ix: usize, col_ix: usize, cx: &App) -> gpui::AnyElement {
+    let p = palette(cx);
+    let Some(row) = table.rows.get(row_ix) else {
+        return div().into_any_element();
+    };
+    let selected = table.is_selected(row_ix);
+    let secondary = if selected { p.on_selection } else { p.text };
+    let cell = |text: SharedString| {
+        div()
+            .w_full()
+            .overflow_hidden()
+            .text_ellipsis()
+            .whitespace_nowrap()
+            .child(text)
+    };
+    match table.columns[col_ix] {
+        Col::Title => div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .overflow_hidden()
+            .child(
+                icon(if row.has_pdf { "file-text" } else { "file" })
+                    .small()
+                    .text_color(if selected {
+                        p.on_selection
+                    } else if row.has_pdf {
+                        p.text_secondary
+                    } else {
+                        p.text_tertiary.opacity(0.6)
+                    }),
+            )
+            .child(cell(row.title.clone()))
+            .into_any_element(),
+        Col::Authors => cell(row.authors.clone())
+            .text_color(secondary)
+            .into_any_element(),
+        Col::Year => cell(row.year.clone())
+            .text_right()
+            .text_color(secondary)
+            .into_any_element(),
+        Col::Source => cell(row.source.clone())
+            .text_color(secondary)
+            .into_any_element(),
+        Col::Note => cell(row.note.clone())
+            .text_color(secondary)
+            .into_any_element(),
+        Col::DateAdded => cell(row.added.clone())
+            .text_color(secondary)
+            .into_any_element(),
+        Col::Rating => {
+            let rating = row.rating;
+            div()
+                .flex()
+                .gap(px(1.))
+                .children((1..=5u8).map(|i| {
+                    let on = i <= rating;
+                    Icon::empty()
+                        .path(if on {
+                            "icons/star-fill.svg"
+                        } else {
+                            "icons/star.svg"
+                        })
+                        .size(px(11.))
+                        .text_color(if on {
+                            if selected { p.on_selection } else { p.star }
+                        } else if selected {
+                            p.on_selection.opacity(0.5)
+                        } else {
+                            p.text_tertiary.opacity(0.6)
+                        })
+                }))
+                .into_any_element()
+        }
+    }
+}

@@ -21,10 +21,17 @@ static ISBN: LazyLock<Regex> =
 pub fn normalize_doi(doi: &str) -> String {
     let d = doi.trim();
     let lower = d.to_lowercase();
-    let stripped = ["https://doi.org/", "http://doi.org/", "https://dx.doi.org/", "http://dx.doi.org/", "doi.org/", "doi:"]
-        .iter()
-        .find_map(|p| lower.strip_prefix(p).map(|_| &d[p.len()..]))
-        .unwrap_or(d);
+    let stripped = [
+        "https://doi.org/",
+        "http://doi.org/",
+        "https://dx.doi.org/",
+        "http://dx.doi.org/",
+        "doi.org/",
+        "doi:",
+    ]
+    .iter()
+    .find_map(|p| lower.strip_prefix(p).map(|_| &d[p.len()..]))
+    .unwrap_or(d);
     stripped
         .trim()
         .trim_end_matches(['.', ',', ';', ')', ']'])
@@ -81,7 +88,9 @@ pub fn valid_isbn(isbn: &str) -> bool {
         13 => {
             let mut sum = 0;
             for (i, c) in chars.iter().enumerate() {
-                let Some(d) = c.to_digit(10) else { return false };
+                let Some(d) = c.to_digit(10) else {
+                    return false;
+                };
                 sum += if i % 2 == 0 { d } else { d * 3 };
             }
             sum % 10 == 0
@@ -98,21 +107,42 @@ mod tests {
     fn finds_doi_in_text() {
         let t = "Published (doi: 10.1145/359340.359342). Next";
         assert_eq!(find_doi(t).as_deref(), Some("10.1145/359340.359342"));
-        assert_eq!(normalize_doi("https://doi.org/10.1038/NATURE14539."), "10.1038/nature14539");
-        assert_eq!(find_doi("(see 10.1000/abc(1)23)").as_deref(), Some("10.1000/abc(1)23"));
+        assert_eq!(
+            normalize_doi("https://doi.org/10.1038/NATURE14539."),
+            "10.1038/nature14539"
+        );
+        assert_eq!(
+            find_doi("(see 10.1000/abc(1)23)").as_deref(),
+            Some("10.1000/abc(1)23")
+        );
     }
 
     #[test]
     fn finds_arxiv_ids() {
-        assert_eq!(find_arxiv("arXiv:1706.03762v7 [cs.CL] 6 Dec 2017").as_deref(), Some("1706.03762"));
-        assert_eq!(find_arxiv("https://arxiv.org/abs/2106.09685").as_deref(), Some("2106.09685"));
-        assert_eq!(find_arxiv("arXiv:hep-th/9711200v3").as_deref(), Some("hep-th/9711200"));
-        assert_eq!(arxiv_from_doi("10.48550/arXiv.1706.03762").as_deref(), Some("1706.03762"));
+        assert_eq!(
+            find_arxiv("arXiv:1706.03762v7 [cs.CL] 6 Dec 2017").as_deref(),
+            Some("1706.03762")
+        );
+        assert_eq!(
+            find_arxiv("https://arxiv.org/abs/2106.09685").as_deref(),
+            Some("2106.09685")
+        );
+        assert_eq!(
+            find_arxiv("arXiv:hep-th/9711200v3").as_deref(),
+            Some("hep-th/9711200")
+        );
+        assert_eq!(
+            arxiv_from_doi("10.48550/arXiv.1706.03762").as_deref(),
+            Some("1706.03762")
+        );
     }
 
     #[test]
     fn validates_isbn() {
-        assert_eq!(find_isbn("ISBN 978-0-262-03384-8").as_deref(), Some("9780262033848"));
+        assert_eq!(
+            find_isbn("ISBN 978-0-262-03384-8").as_deref(),
+            Some("9780262033848")
+        );
         assert!(valid_isbn("0306406152"));
         assert!(!valid_isbn("0306406153"));
     }

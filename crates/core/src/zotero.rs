@@ -53,10 +53,14 @@ fn paper_type(zotero: &str) -> Option<PaperType> {
 fn read(dir: &Path) -> Result<(Vec<ZItem>, HashMap<i64, ZCollection>)> {
     let src = dir.join("zotero.sqlite");
     if !src.is_file() {
-        return Err(Error::Invalid(format!("{} has no zotero.sqlite", dir.display())));
+        return Err(Error::Invalid(format!(
+            "{} has no zotero.sqlite",
+            dir.display()
+        )));
     }
     let tmp = tempfile_path();
-    std::fs::copy(&src, &tmp).map_err(|e| Error::Invalid(format!("cannot read zotero.sqlite: {e}")))?;
+    std::fs::copy(&src, &tmp)
+        .map_err(|e| Error::Invalid(format!("cannot read zotero.sqlite: {e}")))?;
     let conn = Connection::open_with_flags(&tmp, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let result = read_conn(&conn, dir);
     drop(conn);
@@ -76,7 +80,13 @@ fn read_conn(conn: &Connection, dir: &Path) -> Result<(Vec<ZItem>, HashMap<i64, 
              JOIN itemTypes t ON t.itemTypeID = i.itemTypeID \
              WHERE i.itemID NOT IN (SELECT itemID FROM deletedItems)",
         )?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?.unwrap_or_default())))?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            ))
+        })?;
         for r in rows {
             items.push(r?);
         }
@@ -89,7 +99,13 @@ fn read_conn(conn: &Connection, dir: &Path) -> Result<(Vec<ZItem>, HashMap<i64, 
              JOIN fields f ON f.fieldID = d.fieldID \
              JOIN itemDataValues v ON v.valueID = d.valueID",
         )?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, rusqlite::types::Value>(2)?)))?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, rusqlite::types::Value>(2)?,
+            ))
+        })?;
         for r in rows {
             let (id, name, value) = r?;
             let value = match value {
@@ -108,19 +124,27 @@ fn read_conn(conn: &Connection, dir: &Path) -> Result<(Vec<ZItem>, HashMap<i64, 
             "SELECT ic.itemID, c.firstName, c.lastName FROM itemCreators ic \
              JOIN creators c ON c.creatorID = ic.creatorID ORDER BY ic.itemID, ic.orderIndex",
         )?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)))?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })?;
         for r in rows {
             let (id, first, last) = r?;
-            creators
-                .entry(id)
-                .or_default()
-                .push(Author::new(last.unwrap_or_default(), first.unwrap_or_default()));
+            creators.entry(id).or_default().push(Author::new(
+                last.unwrap_or_default(),
+                first.unwrap_or_default(),
+            ));
         }
     }
 
     let mut tags: HashMap<i64, Vec<String>> = HashMap::new();
     {
-        let mut stmt = conn.prepare("SELECT it.itemID, t.name FROM itemTags it JOIN tags t ON t.tagID = it.tagID")?;
+        let mut stmt = conn.prepare(
+            "SELECT it.itemID, t.name FROM itemTags it JOIN tags t ON t.tagID = it.tagID",
+        )?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
         for r in rows {
             let (id, name) = r?;
@@ -140,8 +164,15 @@ fn read_conn(conn: &Connection, dir: &Path) -> Result<(Vec<ZItem>, HashMap<i64, 
 
     let mut collections = HashMap::new();
     {
-        let mut stmt = conn.prepare("SELECT collectionID, collectionName, parentCollectionID FROM collections")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?)))?;
+        let mut stmt = conn
+            .prepare("SELECT collectionID, collectionName, parentCollectionID FROM collections")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+            ))
+        })?;
         for r in rows {
             let (id, name, parent) = r?;
             collections.insert(id, ZCollection { name, parent });
@@ -157,7 +188,13 @@ fn read_conn(conn: &Connection, dir: &Path) -> Result<(Vec<ZItem>, HashMap<i64, 
              WHERE a.parentItemID IS NOT NULL AND a.contentType = 'application/pdf' \
              ORDER BY a.itemID",
         )?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
         for r in rows {
             let (parent, path, key) = r?;
             let Some(path) = path else { continue };
@@ -176,7 +213,9 @@ fn read_conn(conn: &Connection, dir: &Path) -> Result<(Vec<ZItem>, HashMap<i64, 
 
     let mut out = Vec::new();
     for (id, type_name, date_added) in items {
-        let Some(paper_type) = paper_type(&type_name) else { continue };
+        let Some(paper_type) = paper_type(&type_name) else {
+            continue;
+        };
         let f = fields.remove(&id).unwrap_or_default();
         let get = |k: &str| f.get(k).cloned().unwrap_or_default();
         let mut p = Paper::new(get("title"));
@@ -186,11 +225,19 @@ fn read_conn(conn: &Connection, dir: &Path) -> Result<(Vec<ZItem>, HashMap<i64, 
         p.paper_type = paper_type;
         p.authors = creators.remove(&id).unwrap_or_default();
         p.year = crate::metadata::year_of(&get("date"));
-        p.journal = ["publicationTitle", "proceedingsTitle", "bookTitle", "university", "institution", "websiteTitle", "repository"]
-            .iter()
-            .map(|k| get(k))
-            .find(|v| !v.is_empty())
-            .unwrap_or_default();
+        p.journal = [
+            "publicationTitle",
+            "proceedingsTitle",
+            "bookTitle",
+            "university",
+            "institution",
+            "websiteTitle",
+            "repository",
+        ]
+        .iter()
+        .map(|k| get(k))
+        .find(|v| !v.is_empty())
+        .unwrap_or_default();
         p.publisher = get("publisher");
         if p.journal.is_empty() && paper_type == PaperType::Book {
             p.journal = p.publisher.clone();
@@ -203,7 +250,9 @@ fn read_conn(conn: &Connection, dir: &Path) -> Result<(Vec<ZItem>, HashMap<i64, 
         p.isbn = get("ISBN");
         p.url = get("url");
         let extra = get("extra");
-        if let Some(id) = crate::identifiers::find_arxiv(&extra).or_else(|| crate::identifiers::find_arxiv(&p.url)) {
+        if let Some(id) = crate::identifiers::find_arxiv(&extra)
+            .or_else(|| crate::identifiers::find_arxiv(&p.url))
+        {
             p.arxiv_id = id;
         }
         if let Some(key) = extra.lines().find_map(|l| l.strip_prefix("Citation Key:")) {
@@ -250,14 +299,18 @@ pub fn import(store: &mut Store, dir: &Path) -> Result<Summary> {
                 // Too deep: papers go to the ancestor at the depth limit.
                 continue;
             }
-            let parent = zcollections[&zid].parent.and_then(|p| mapped.get(&p).copied());
+            let parent = zcollections[&zid]
+                .parent
+                .and_then(|p| mapped.get(&p).copied());
             let id = s.create_collection(&zcollections[&zid].name, parent)?;
             mapped.insert(zid, id);
             summary.collections += 1;
         }
         let target = |zid: i64| {
             let chain = depth_of(zid);
-            let at = chain[..chain.len().min(MAX_COLLECTION_DEPTH)].last().copied()?;
+            let at = chain[..chain.len().min(MAX_COLLECTION_DEPTH)]
+                .last()
+                .copied()?;
             mapped.get(&at).copied()
         };
         for item in items {
@@ -265,7 +318,15 @@ pub fn import(store: &mut Store, dir: &Path) -> Result<Summary> {
             if item.paper.pdf_path.is_some() {
                 summary.with_pdf += 1;
             }
-            let outcome = s.add(Incoming { paper: item.paper, tags: item.tags }, &colls, &[], Duplicate::Skip)?;
+            let outcome = s.add(
+                Incoming {
+                    paper: item.paper,
+                    tags: item.tags,
+                },
+                &colls,
+                &[],
+                Duplicate::Skip,
+            )?;
             match outcome {
                 crate::store::AddOutcome::Skipped(_) => summary.skipped += 1,
                 _ => summary.added += 1,
@@ -320,12 +381,23 @@ mod tests {
         fixture(dir.path());
         let mut store = Store::in_memory().unwrap();
         let summary = import(&mut store, dir.path()).unwrap();
-        assert_eq!(summary, Summary { added: 1, skipped: 0, collections: 3, with_pdf: 1 });
+        assert_eq!(
+            summary,
+            Summary {
+                added: 1,
+                skipped: 0,
+                collections: 3,
+                with_pdf: 1
+            }
+        );
         let p = &store.lib.papers[0];
         assert_eq!(p.title, "Portfolio Selection");
         assert_eq!(p.year, Some(1952));
         assert_eq!(p.authors[0], Author::new("Markowitz", "Harry"));
-        assert_eq!(p.pdf_path, Some(dir.path().join("storage/BBBB/markowitz.pdf")));
+        assert_eq!(
+            p.pdf_path,
+            Some(dir.path().join("storage/BBBB/markowitz.pdf"))
+        );
         // D sat four levels deep; its paper lands in C, the third level.
         let colls = store.lib.collections_of(p.id);
         assert_eq!(store.lib.collection_path(colls[0].id), "A/B/C");

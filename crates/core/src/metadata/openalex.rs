@@ -4,12 +4,18 @@ use super::{Record, enc, get_json, s};
 use crate::model::{Author, PaperType};
 
 pub fn by_doi(agent: &ureq::Agent, doi: &str) -> Option<Record> {
-    let v = get_json(agent, &format!("https://api.openalex.org/works/doi:{}", enc(doi)))?;
+    let v = get_json(
+        agent,
+        &format!("https://api.openalex.org/works/doi:{}", enc(doi)),
+    )?;
     parse(&v)
 }
 
 pub fn search(agent: &ureq::Agent, title: &str) -> Vec<Record> {
-    let url = format!("https://api.openalex.org/works?per-page=5&search={}", enc(title));
+    let url = format!(
+        "https://api.openalex.org/works?per-page=5&search={}",
+        enc(title)
+    );
     get_json(agent, &url)
         .and_then(|v| v["results"].as_array().cloned())
         .unwrap_or_default()
@@ -32,18 +38,30 @@ pub fn abstract_from_index(index: &Value) -> String {
         }
     }
     words.sort_by_key(|(p, _)| *p);
-    words.into_iter().map(|(_, w)| w).collect::<Vec<_>>().join(" ")
+    words
+        .into_iter()
+        .map(|(_, w)| w)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn parse(v: &Value) -> Option<Record> {
     let title = s(&v["title"]);
-    let title = if title.is_empty() { s(&v["display_name"]) } else { title };
+    let title = if title.is_empty() {
+        s(&v["display_name"])
+    } else {
+        title
+    };
     if title.is_empty() {
         return None;
     }
     let authors = v["authorships"]
         .as_array()
-        .map(|a| a.iter().map(|x| Author::parse(&s(&x["author"]["display_name"]))).collect())
+        .map(|a| {
+            a.iter()
+                .map(|x| Author::parse(&s(&x["author"]["display_name"])))
+                .collect()
+        })
         .unwrap_or_default();
     let biblio = &v["biblio"];
     let pages = match (biblio["first_page"].as_str(), biblio["last_page"].as_str()) {
@@ -81,7 +99,12 @@ pub fn parse(v: &Value) -> Option<Record> {
 mod tests {
     #[test]
     fn rebuilds_inverted_abstract() {
-        let v: serde_json::Value = serde_json::from_str(r#"{"The":[0],"dominant":[1],"models":[2,4],"many":[3]}"#).unwrap();
-        assert_eq!(super::abstract_from_index(&v), "The dominant models many models");
+        let v: serde_json::Value =
+            serde_json::from_str(r#"{"The":[0],"dominant":[1],"models":[2,4],"many":[3]}"#)
+                .unwrap();
+        assert_eq!(
+            super::abstract_from_index(&v),
+            "The dominant models many models"
+        );
     }
 }
