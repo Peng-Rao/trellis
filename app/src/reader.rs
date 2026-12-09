@@ -104,6 +104,7 @@ impl Workspace {
 
         let style = self.pdf_style.clone();
         let external = path.clone();
+        let ws = cx.weak_entity();
         let view = cx.new(|cx| {
             let mut view = PdfView::new(
                 path.clone(),
@@ -117,6 +118,7 @@ impl Workspace {
                     .spawn()
                     .ok();
             }));
+            crate::highlights::connect(&mut view, ws, id, cx);
             view
         });
         let track = self.track_reading(id, path.clone(), view.downgrade(), saved, cx);
@@ -128,6 +130,7 @@ impl Workspace {
             position: None,
             _track: track,
         });
+        self.sync_highlights(id, cx);
         self.activate_reader(Some(id), window, cx);
     }
 

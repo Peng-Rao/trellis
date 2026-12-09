@@ -362,6 +362,38 @@ impl Annotation {
     }
 }
 
+/// A highlight made in Trellis's PDF viewer, with an optional note. It lives in
+/// the library, never in the PDF; the viewer finds it again by its quote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Highlight {
+    pub id: i64,
+    pub paper_id: PaperId,
+    pub page_index: u32,
+    pub quote: String,
+    /// Which occurrence of `quote` on the page, counting from 0.
+    pub occurrence: u32,
+    /// `#RRGGBB`.
+    pub color: String,
+    pub note: String,
+    pub created: i64,
+}
+
+impl Highlight {
+    /// The highlight as the inspector and note export see annotations.
+    pub fn to_annotation(&self) -> Annotation {
+        Annotation {
+            kind: AnnotationKind::Highlight,
+            page_index: self.page_index,
+            page_label: String::new(),
+            rect: [0.0; 4],
+            text: self.quote.clone(),
+            comment: self.note.clone(),
+            color: self.color.clone(),
+            image_png: None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

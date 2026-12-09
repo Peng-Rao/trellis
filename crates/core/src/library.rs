@@ -57,6 +57,9 @@ pub struct Library {
     pub paper_collections: HashMap<PaperId, Vec<CollectionId>>,
     pub paper_tags: HashMap<PaperId, Vec<TagId>>,
     pub annotation_counts: HashMap<PaperId, usize>,
+    /// Bumped whenever a Trellis highlight is added, edited or deleted, so views
+    /// caching a paper's annotations know to re-read them.
+    pub highlights_revision: u64,
     pub reading_positions: HashMap<PaperId, ReadingPosition>,
     /// Precomputed lowercase haystack per paper, so typing in search stays cheap.
     search_text: HashMap<PaperId, String>,

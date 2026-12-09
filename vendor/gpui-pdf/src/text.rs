@@ -190,6 +190,10 @@ impl PageText {
                     let start = from + rel;
                     hit = Some(start);
                     from = start + 1;
+                    // Trellis patch: stay on a char boundary (non-ASCII text).
+                    while !self.letters.is_char_boundary(from) {
+                        from += 1;
+                    }
                 }
                 None => {
                     hit = None;
@@ -292,9 +296,22 @@ impl PageText {
             return 0;
         }
         let start = self.owner.iter().position(|&r| r == lo).unwrap_or(0);
-        self.letters
-            .get(..start)
-            .map_or(0, |s| s.matches(&key).count())
+        // Trellis patch: count overlapping matches, as `locate` finds them —
+        // `str::matches` skips overlaps, so in repetitive text a highlight was
+        // drawn over a different occurrence than the one selected.
+        let mut count = 0;
+        let mut from = 0;
+        while let Some(rel) = self.letters.get(from..).and_then(|s| s.find(&key)) {
+            if from + rel >= start {
+                break;
+            }
+            count += 1;
+            from += rel + 1;
+            while !self.letters.is_char_boundary(from) {
+                from += 1;
+            }
+        }
+        count
     }
 
     /// The text a drag from `from` to `to` covers, for copying: line breaks kept,

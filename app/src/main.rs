@@ -5,6 +5,7 @@ extern crate gpui_kit as gpui;
 
 mod actions;
 mod dialogs;
+mod highlights;
 mod inspector;
 mod jobs;
 mod library;

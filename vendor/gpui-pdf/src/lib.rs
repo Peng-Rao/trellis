@@ -573,6 +573,14 @@ pub struct PdfView {
     /// Called when a drag-selection finishes, so the host stores the note (markup).
     #[cfg(feature = "markup")]
     on_create: Option<CreateHighlightFn>,
+    /// Trellis patch: called when "Add Note" is chosen for a selection (markup).
+    #[cfg(feature = "markup")]
+    on_note: Option<CreateHighlightFn>,
+    /// Trellis patch: where the mouse was released over a finished text
+    /// selection, and the scroll offset then. The selection menu shows there
+    /// until the selection is cleared or the view scrolls.
+    #[cfg(feature = "markup")]
+    sel_menu: Option<(gpui::Point<gpui::Pixels>, gpui::Point<gpui::Pixels>)>,
     /// Host-supplied highlight colors `(label, fill)`; the picker shows these and the
     /// label is echoed back on create. Empty → a single default yellow.
     #[cfg(feature = "markup")]
@@ -703,6 +711,10 @@ impl PdfView {
             sel_drag: None,
             #[cfg(feature = "markup")]
             on_create: None,
+            #[cfg(feature = "markup")]
+            on_note: None,
+            #[cfg(feature = "markup")]
+            sel_menu: None,
             #[cfg(feature = "markup")]
             palette: Vec::new(),
             #[cfg(feature = "markup")]
@@ -957,6 +969,129 @@ impl PdfView {
     #[cfg(feature = "markup")]
     pub fn set_on_create_highlight(&mut self, handler: CreateHighlightFn) {
         self.on_create = Some(handler);
+    }
+
+    /// Trellis patch: set the handler for the selection menu's "Add Note". It gets
+    /// the selection like [`set_on_create_highlight`](Self::set_on_create_highlight),
+    /// with the first palette color. (`markup` feature.)
+    #[cfg(feature = "markup")]
+    pub fn set_on_create_note(&mut self, handler: CreateHighlightFn) {
+        self.on_note = Some(handler);
+    }
+
+    /// Trellis patch: the finished text selection as a quote, if there is one.
+    #[cfg(feature = "markup")]
+    fn current_selection(&self) -> Option<(usize, Selection)> {
+        let (pg, a, b) = self.text_sel?;
+        match self.page_text.get(&pg) {
+            Some(TextSlot::Ready(pt)) => pt.select(a, b).map(|sel| (pg, sel)),
+            _ => None,
+        }
+    }
+
+    /// Trellis patch: hand the finished selection to `handler` and drop it.
+    #[cfg(feature = "markup")]
+    fn annotate_selection(
+        &mut self,
+        handler: Option<CreateHighlightFn>,
+        color: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Some(cb), Some((pg, sel))) = (handler, self.current_selection()) {
+            cb(pg, sel.quote, sel.occurrence, color, window, cx);
+        }
+        self.text_sel = None;
+        self.sel_menu = None;
+        cx.notify();
+    }
+
+    /// Trellis patch: the menu shown over a finished text selection — highlight
+    /// colors, "Add Note" and "Copy".
+    #[cfg(feature = "markup")]
+    fn selection_menu(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (at, offset) = self.sel_menu?;
+        if self.scroll.offset() != offset || self.current_selection().is_none() {
+            return None;
+        }
+        let style = (self.style)();
+        let palette: Vec<(SharedString, Hsla)> = if self.palette.is_empty() {
+            vec![(SharedString::default(), hsla(0.14, 0.95, 0.55, 1.0))]
+        } else {
+            self.palette.clone()
+        };
+        let first = palette[0].0.clone();
+        let swatches = palette.into_iter().enumerate().map(|(i, (label, color))| {
+            div()
+                .id(SharedString::from(format!("pdf-sel-color-{i}")))
+                .size(px(18.0))
+                .rounded_full()
+                .bg(color)
+                .border_1()
+                .border_color(Hsla { a: 0.25, ..style.header_fg })
+                .cursor_pointer()
+                .hover(|d| d.border_color(style.header_fg))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let handler = this.on_create.clone();
+                    this.annotate_selection(handler, label.clone(), window, cx);
+                }))
+        });
+        let item = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(4.0))
+                .text_size(px(12.0))
+                .text_color(style.header_fg)
+                .cursor_pointer()
+                .hover(|d| d.bg(style.placeholder_bg))
+                .child(label)
+        };
+        let menu = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .p(px(6.0))
+            .rounded(px(8.0))
+            .bg(style.bg)
+            .border_1()
+            .border_color(style.border)
+            .shadow_lg()
+            // Keep the viewer's own mouse-down (which clears the selection) away.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(div().flex().gap(px(6.0)).px(px(2.0)).children(swatches))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(2.0))
+                    .child(item("pdf-sel-note", "Add Note").on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            let handler = this.on_note.clone();
+                            this.annotate_selection(handler, first.clone(), window, cx);
+                        },
+                    )))
+                    .child(item("pdf-sel-copy", "Copy").on_click(cx.listener(
+                        |this, _, _window, cx| {
+                            if let Some((_, sel)) = this.current_selection() {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(sel.quote));
+                            }
+                            this.text_sel = None;
+                            this.sel_menu = None;
+                            cx.notify();
+                        },
+                    ))),
+            );
+        Some(
+            deferred(
+                gpui::anchored()
+                    .position(gpui::point(at.x - px(20.0), at.y + px(10.0)))
+                    .snap_to_window_with_margin(px(8.0))
+                    .child(menu),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
     }
 
     /// Toggle "highlight mode": when on, dragging over text selects it and fires the
@@ -2264,6 +2399,7 @@ impl Render for PdfView {
                     #[cfg(feature = "markup")]
                     {
                         this.text_sel = None;
+                        this.sel_menu = None;
                         if let Some((pg, n)) = this.point_to_page(_ev.position) {
                             this.ensure_page_text(pg, cx);
                             this.sel_drag = Some((pg, n, n));
@@ -2419,7 +2555,7 @@ impl Render for PdfView {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _ev, window, cx| {
+                cx.listener(|this, ev: &gpui::MouseUpEvent, window, cx| {
                     let Some((pg, a, b)) = this.sel_drag.take() else {
                         return;
                     };
@@ -2433,6 +2569,7 @@ impl Render for PdfView {
                     // Outside highlight mode the drag just selects text to copy.
                     if !this.selecting {
                         this.text_sel = Some((pg, a, b));
+                        this.sel_menu = Some((ev.position, this.scroll.offset()));
                         cx.notify();
                         return;
                     }
@@ -2541,6 +2678,10 @@ impl Render for PdfView {
                     .into_any_element(),
             );
         }
+
+        // Trellis patch: the menu over a finished text selection.
+        #[cfg(feature = "markup")]
+        let root = root.children(self.selection_menu(cx));
 
         // The popover stack, deferred so it paints over the page area below the
         // header.

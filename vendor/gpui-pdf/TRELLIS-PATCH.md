@@ -20,6 +20,19 @@ zoom, search bar, outline panel, selection) is unchanged.
 - The `forms` feature (lopdf appearance fixes written for hayro) is left as is
   but unused by Trellis; its hayro-only rendering test was removed.
 
+## Selection menu
+
+Finishing a text selection shows a menu where the mouse was released: the
+host's highlight colors, "Add Note" (`PdfView::set_on_create_note`) and "Copy".
+It hides on the next click or when the view scrolls.
+
+## Fixes
+
+- `PageText::select` counted earlier occurrences of the quote without overlaps
+  while `locate` finds them with overlaps, so in repetitive text a highlight was
+  drawn over a different occurrence than the one selected.
+- `PageText::locate` could slice inside a multi-byte character and panic.
+
 ## Extra API
 
 - `PdfView::page_count()` and `PdfView::current_page()`, for reading progress.

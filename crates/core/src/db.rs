@@ -7,8 +7,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use uuid::Uuid;
 
 use crate::model::{
-    Annotation, AnnotationKind, Author, Collection, CollectionId, Paper, PaperId, PaperType,
-    ReadingPosition, Tag, TagId,
+    Annotation, AnnotationKind, Author, Collection, CollectionId, Highlight, Paper, PaperId,
+    PaperType, ReadingPosition, Tag, TagId,
 };
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -44,7 +44,7 @@ impl From<serde_json::Error> for Error {
     }
 }
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS papers (
@@ -121,6 +121,18 @@ CREATE TABLE IF NOT EXISTS annotations (
     image_png BLOB
 );
 CREATE INDEX IF NOT EXISTS annotations_paper ON annotations(paper_id, seq);
+
+CREATE TABLE IF NOT EXISTS highlights (
+    id INTEGER PRIMARY KEY,
+    paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    page_index INTEGER NOT NULL,
+    quote TEXT NOT NULL,
+    occurrence INTEGER NOT NULL DEFAULT 0,
+    color TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS highlights_paper ON highlights(paper_id, page_index);
 "#;
 
 const PAPER_COLUMNS: &str = "id, title, authors, year, journal, doi, volume, issue, pages, abstract, \
@@ -199,13 +211,16 @@ impl Database {
 
     // Papers
 
-    pub fn reading_positions(&self) -> Result<std::collections::HashMap<PaperId, ReadingPosition>> {
-        // The read-only CLI can open a v1 library before the desktop app upgrades it.
-        if self
+    /// The schema version on disk. The read-only CLI can open a library the
+    /// desktop app has not upgraded yet, so newer tables may be missing.
+    fn version(&self) -> Result<i64> {
+        Ok(self
             .conn
-            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
-            < 2
-        {
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?)
+    }
+
+    pub fn reading_positions(&self) -> Result<std::collections::HashMap<PaperId, ReadingPosition>> {
+        if self.version()? < 2 {
             return Ok(Default::default());
         }
         let mut stmt = self
@@ -510,10 +525,80 @@ impl Database {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The PDF's annotations followed, page by page, by the highlights made in
+    /// Trellis: what the inspector shows and notes export.
+    pub fn paper_annotations(&self, paper: PaperId) -> Result<Vec<Annotation>> {
+        let mut all = self.annotations(paper)?;
+        all.extend(self.highlights(paper)?.iter().map(Highlight::to_annotation));
+        all.sort_by_key(|a| a.page_index);
+        Ok(all)
+    }
+
+    pub fn highlights(&self, paper: PaperId) -> Result<Vec<Highlight>> {
+        if self.version()? < 3 {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT id, paper_id, page_index, quote, occurrence, color, note, created \
+             FROM highlights WHERE paper_id = ?1 ORDER BY page_index, id",
+        )?;
+        let rows = stmt.query_map(params![paper.to_string()], |r| {
+            Ok(Highlight {
+                id: r.get(0)?,
+                paper_id: uuid_col(r, 1)?,
+                page_index: r.get(2)?,
+                quote: r.get(3)?,
+                occurrence: r.get(4)?,
+                color: r.get(5)?,
+                note: r.get(6)?,
+                created: r.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Stores a new highlight and returns its id.
+    pub fn insert_highlight(&self, h: &Highlight) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO highlights (paper_id, page_index, quote, occurrence, color, note, created) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                h.paper_id.to_string(),
+                h.page_index,
+                h.quote,
+                h.occurrence,
+                h.color,
+                h.note,
+                h.created
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn update_highlight(&self, id: i64, color: &str, note: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE highlights SET color = ?2, note = ?3 WHERE id = ?1",
+            params![id, color, note],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_highlight(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM highlights WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Annotations per paper, counting the PDF's and Trellis's highlights.
     pub fn annotation_counts(&self) -> Result<Vec<(PaperId, usize)>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT paper_id, COUNT(*) FROM annotations GROUP BY paper_id")?;
+        let sql = if self.version()? < 3 {
+            "SELECT paper_id, COUNT(*) FROM annotations GROUP BY paper_id"
+        } else {
+            "SELECT paper_id, COUNT(*) FROM \
+             (SELECT paper_id FROM annotations UNION ALL SELECT paper_id FROM highlights) \
+             GROUP BY paper_id"
+        };
+        let mut stmt = self.conn.prepare(sql)?;
         let rows = stmt.query_map([], |r| Ok((uuid_col(r, 0)?, r.get::<_, i64>(1)? as usize)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -594,6 +679,54 @@ fn paper_from_row(r: &Row) -> rusqlite::Result<Result<Paper>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn highlights_join_annotations_and_go_with_their_paper() {
+        let db = Database::open_in_memory().unwrap();
+        let paper = Paper::new("Highlighted");
+        db.insert_paper(&paper).unwrap();
+        let pdf_note = Annotation {
+            kind: AnnotationKind::Text,
+            page_index: 2,
+            page_label: String::new(),
+            rect: [0.0; 4],
+            text: String::new(),
+            comment: "from the PDF".into(),
+            color: String::new(),
+            image_png: None,
+        };
+        db.replace_annotations(paper.id, std::slice::from_ref(&pdf_note))
+            .unwrap();
+        let mut h = Highlight {
+            id: 0,
+            paper_id: paper.id,
+            page_index: 0,
+            quote: "the quoted words".into(),
+            occurrence: 1,
+            color: "#ffd400".into(),
+            note: String::new(),
+            created: 1,
+        };
+        h.id = db.insert_highlight(&h).unwrap();
+        db.update_highlight(h.id, "#5fb236", "my note").unwrap();
+        h.color = "#5fb236".into();
+        h.note = "my note".into();
+        assert_eq!(db.highlights(paper.id).unwrap(), [h.clone()]);
+
+        // Highlights sort in by page, and re-reading the PDF keeps them.
+        let all = db.paper_annotations(paper.id).unwrap();
+        assert_eq!(all, [h.to_annotation(), pdf_note.clone()]);
+        db.replace_annotations(paper.id, std::slice::from_ref(&pdf_note))
+            .unwrap();
+        assert_eq!(db.paper_annotations(paper.id).unwrap().len(), 2);
+        assert_eq!(db.annotation_counts().unwrap(), [(paper.id, 2)]);
+
+        db.delete_highlight(h.id).unwrap();
+        assert!(db.highlights(paper.id).unwrap().is_empty());
+        h.id = db.insert_highlight(&h).unwrap();
+        db.delete_papers(&[paper.id]).unwrap();
+        assert!(db.highlights(paper.id).unwrap().is_empty());
+    }
 
     #[test]
     fn reading_position_survives_reopen_and_v1_libraries_start_unread() {

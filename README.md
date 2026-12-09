@@ -8,7 +8,7 @@
 
 **A lightweight reference manager for macOS, written in Rust on [GPUI](https://www.gpui.rs).**
 
-Trellis keeps your PDFs where they already are and fills in their metadata. Its built-in reader opens PDFs in tabs beside your library, remembers your page and shows your reading progress beside Rating. It reads annotations you made in any PDF reader and turns papers into notes through templates you write.
+Trellis keeps your PDFs where they already are and fills in their metadata. Its built-in reader opens PDFs in tabs beside your library, remembers your page, shows your reading progress beside Rating, and lets you highlight text and add notes, kept in your library rather than written into the PDF. It reads annotations you made in any PDF reader and turns papers into notes through templates you write.
 
 ![Trellis main window](docs/screenshot.jpg)
 

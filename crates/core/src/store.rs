@@ -14,8 +14,8 @@ use crate::db::{Database, Error, Result};
 use crate::import::{Incoming, find_duplicate};
 use crate::library::Library;
 use crate::model::{
-    Annotation, Collection, CollectionId, MAX_COLLECTION_DEPTH, Paper, PaperId, ReadingPosition,
-    Tag, TagId,
+    Annotation, Collection, CollectionId, Highlight, MAX_COLLECTION_DEPTH, Paper, PaperId,
+    ReadingPosition, Tag, TagId,
 };
 use crate::settings::{Settings, database_path};
 
@@ -82,7 +82,9 @@ impl Store {
 
     pub fn reload(&mut self) -> Result<()> {
         if !self.batching {
+            let revision = self.lib.highlights_revision;
             self.lib = Library::load(&self.db)?;
+            self.lib.highlights_revision = revision + 1;
         }
         Ok(())
     }
@@ -266,8 +268,36 @@ impl Store {
 
     // Annotations
 
+    /// The PDF's annotations and the highlights made in Trellis, by page.
     pub fn annotations(&self, id: PaperId) -> Vec<Annotation> {
-        self.db.annotations(id).unwrap_or_default()
+        self.db.paper_annotations(id).unwrap_or_default()
+    }
+
+    pub fn highlights(&self, id: PaperId) -> Vec<Highlight> {
+        self.db.highlights(id).unwrap_or_default()
+    }
+
+    /// Stores a highlight made in the viewer; returns it with its new id.
+    pub fn add_highlight(&mut self, mut h: Highlight) -> Result<Highlight> {
+        h.id = self.db.insert_highlight(&h)?;
+        *self.lib.annotation_counts.entry(h.paper_id).or_default() += 1;
+        self.lib.highlights_revision += 1;
+        Ok(h)
+    }
+
+    pub fn update_highlight(&mut self, h: &Highlight) -> Result<()> {
+        self.db.update_highlight(h.id, &h.color, &h.note)?;
+        self.lib.highlights_revision += 1;
+        Ok(())
+    }
+
+    pub fn delete_highlight(&mut self, h: &Highlight) -> Result<()> {
+        self.db.delete_highlight(h.id)?;
+        if let Some(n) = self.lib.annotation_counts.get_mut(&h.paper_id) {
+            *n = n.saturating_sub(1);
+        }
+        self.lib.highlights_revision += 1;
+        Ok(())
     }
 
     pub fn set_annotations(

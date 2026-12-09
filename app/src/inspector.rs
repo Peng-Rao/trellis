@@ -74,7 +74,7 @@ pub struct Inspector {
     notes_open: bool,
     fields: Vec<(Field, FieldState)>,
     annotations: Vec<(Annotation, Option<Arc<Image>>)>,
-    annotations_for: Option<(PaperId, Option<i64>, usize)>,
+    annotations_for: Option<(PaperId, Option<i64>, usize, u64)>,
     _subs: Vec<Subscription>,
 }
 
@@ -241,7 +241,8 @@ impl Inspector {
             .get(&p.id)
             .copied()
             .unwrap_or(0);
-        let key = (p.id, p.pdf_mtime, count);
+        let revision = self.library.read(cx).store.lib.highlights_revision;
+        let key = (p.id, p.pdf_mtime, count, revision);
         if self.annotations_for == Some(key) {
             return;
         }
