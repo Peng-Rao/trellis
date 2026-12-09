@@ -6,15 +6,19 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+lattice-core.workspace = true
 tracing.workspace = true
 
+# PDFKit reads text and annotations and renders annotated regions; Quick Look
+# previews files. Both are system frameworks, so Lattice bundles no PDF engine.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSData", "NSDictionary", "NSArray", "NSValue", "NSGeometry", "NSAttributedString"] }
-objc2-app-kit = { version = "0.3", features = ["NSImage", "NSColor", "NSColorSpace", "NSBitmapImageRep", "NSImageRep", "NSGraphicsContext", "NSGraphics", "NSResponder", "NSWindow", "NSApplication", "NSView", "NSPanel"] }
-objc2-pdf-kit = { version = "0.3", features = ["PDFDocument", "PDFPage", "PDFAnnotation", "PDFSelection", "PDFKitPlatform", "PDFAnnotationUtilities", "objc2-app-kit"] }
-objc2-quick-look-ui = { version = "0.3", features = ["QLPreviewPanel", "QLPreviewItem", "objc2-app-kit"] }
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-pdf-kit = "0.3"
+objc2-quick-look-ui = "0.3"
 objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
 
 [dev-dependencies]
 tempfile.workspace = true
