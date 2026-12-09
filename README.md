@@ -133,10 +133,12 @@ crates/core   trellis-core   Model, SQLite store, search/sort, BibTeX & RIS, met
 crates/pdf    trellis-pdf    PDFKit via objc2: text, annotations, region rendering; Quick Look
 crates/cli    trellis-cli    The `trellis` command-line tool
 app           trellis-app    The GPUI application (gpui-component widgets)
+vendor/gpui-pdf              The PDF viewer in the tabs: gpui-pdf, patched to render with PDFium
 ```
 
 - `gpui-kit` and `gpui-component` are pinned to exact versions, because GPUI is pre-1.0 and changes between minor releases.
 - Network and PDF work runs on the `blocking` thread pool and never on GPUI's executor.
+- The PDF viewer renders with Google's [PDFium](https://pdfium.googlesource.com/pdfium/), loaded at runtime from `Trellis.app/Contents/Frameworks`. `script/fetch-pdfium.sh` downloads the pinned Apple silicon build (with a checksum check) into `vendor/pdfium`; `script/bundle.sh` runs it, and development builds load the library from there.
 - Each change is written to SQLite, and the in-memory library is then rebuilt from the database.
 - The app executable is `TrellisApp` rather than `Trellis`. macOS file systems are case-insensitive, so `Trellis` and the `trellis` CLI can't sit in the same folder.
 

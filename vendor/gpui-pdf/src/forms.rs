@@ -764,48 +764,4 @@ mod tests {
         // Garbage in → None, never a panic.
         assert!(normalize_form_appearances(b"not a pdf").is_none());
     }
-
-    /// End-to-end through hayro: the checkbox region is blank before the fix
-    /// and carries ink after; same for the synthesized text field.
-    #[test]
-    fn hayro_renders_normalized_forms() {
-        let before = build_test_pdf();
-        let after = normalize_form_appearances(&before).unwrap();
-
-        // Page is 420pt; rendered at scale 1 the pixmap is 420×420 with y
-        // flipped (PDF origin bottom-left; pixmap top-left).
-        let ink_in = |bytes: &[u8], rect: (usize, usize, usize, usize)| -> usize {
-            let pdf =
-                hayro::hayro_syntax::Pdf::new(std::sync::Arc::new(bytes.to_vec())).expect("parse");
-            let pm = hayro::render_pdf(
-                &pdf,
-                1.0,
-                hayro::hayro_interpret::InterpreterSettings::default(),
-                &hayro::RenderSettings::default(),
-                Some(0..=0),
-            )
-            .expect("render")
-            .remove(0);
-            let (w, data) = (pm.width() as usize, pm.data_as_u8_slice().to_vec());
-            let (x0, y0, x1, y1) = rect;
-            let mut ink = 0;
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    let p = &data[(y * w + x) * 4..(y * w + x) * 4 + 4];
-                    // Premultiplied RGBA: any non-transparent, non-white pixel.
-                    if p[3] > 0 && (p[0] < 250 || p[1] < 250 || p[2] < 250) {
-                        ink += 1;
-                    }
-                }
-            }
-            ink
-        };
-
-        // Checkbox at (20,140)-(60,180) → pixmap rows 240..280. It already has
-        // an /AP, which hayro ≥0.8 draws un-normalized too; normalizing must keep it.
-        assert!(ink_in(&after, (20, 240, 60, 280)) > 50, "checkbox after");
-        // Merged text field at (20,60)-(220,100) → rows 320..360.
-        assert_eq!(ink_in(&before, (20, 320, 220, 360)), 0, "text before");
-        assert!(ink_in(&after, (20, 320, 220, 360)) > 50, "text after");
-    }
 }

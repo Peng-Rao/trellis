@@ -1,6 +1,6 @@
-//! **PDF viewing for [GPUI](https://www.gpui.rs/)** — a page-virtualized viewer
-//! built on the pure-Rust [`hayro`](https://crates.io/crates/hayro) rasterizer (no
-//! native libraries, no system-font dependency).
+//! **PDF viewing for [GPUI](https://www.gpui.rs/)** — a page-virtualized viewer.
+//! Trellis patch: documents are read and rendered by Google's PDFium (see
+//! `engine`), which must be available as a dynamic library at runtime.
 //!
 //! Two layers, use whichever fits:
 //!
@@ -43,12 +43,12 @@ use gpui::{
 // Only the forms layer maps field rects to window space.
 #[cfg(feature = "forms")]
 use gpui::{Bounds, Pixels};
-use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
-use image::{Frame, RgbaImage};
 
 #[cfg(feature = "markup")]
 use gpui::{MouseMoveEvent, deferred};
+
+mod engine;
+pub use engine::{Document, set_pdfium_search_paths};
 
 #[cfg(feature = "markup")]
 mod text;
@@ -65,12 +65,6 @@ mod forms;
 pub use forms::{FieldKind, FormField, form_fields, normalize_form_appearances, set_form_value};
 
 // ─────────────────────────────── Low-level primitives ───────────────────────────────
-
-/// A parsed PDF. Parse once (not per page) — re-parsing a large file for every page
-/// is slow and churns the allocator. [`hayro`]'s `Pdf` is `Send + Sync` (std
-/// feature) and caches pages internally, so it's shared via `Arc` across the
-/// background render tasks.
-pub type Document = Pdf;
 
 /// Why loading a PDF failed.
 #[derive(Debug)]
@@ -96,18 +90,7 @@ pub fn parse_with_password(
     bytes: Arc<Vec<u8>>,
     password: &str,
 ) -> Result<Arc<Document>, LoadError> {
-    // Form display correctness: give every form widget a directly-renderable
-    // appearance stream before hayro sees the bytes (see `forms`). A no-op
-    // (or an encrypted/unparseable file) keeps the original bytes.
-    #[cfg(feature = "forms")]
-    let bytes = normalize_form_appearances(&bytes)
-        .map(Arc::new)
-        .unwrap_or(bytes);
-    match Pdf::new_with_password(bytes, password) {
-        Ok(pdf) => Ok(Arc::new(pdf)),
-        Err(LoadPdfError::Decryption(DecryptionError::PasswordProtected)) => Err(LoadError::Locked),
-        Err(e) => Err(LoadError::Other(format!("parse PDF: {e:?}"))),
-    }
+    engine::parse(bytes, password)
 }
 
 /// Everything [`PdfView`] needs to display a document: the parsed doc, per-page
@@ -146,7 +129,7 @@ fn prepare(bytes: Arc<Vec<u8>>, password: &str) -> Result<Prepared, LoadError> {
 /// Each page's `(width, height)` in points — cheap to read (no rasterization), so a
 /// viewer can lay out correctly-sized page slots before any page renders.
 pub fn page_dims(doc: &Document) -> Vec<(f32, f32)> {
-    doc.pages().iter().map(|p| p.render_dimensions()).collect()
+    engine::page_dims(doc)
 }
 
 /// Rasterize a single page (0-based) of an already-parsed [`Document`] at `scale`
@@ -154,38 +137,7 @@ pub fn page_dims(doc: &Document) -> Vec<(f32, f32)> {
 /// scale = sharper but more memory; [`PdfView`] picks `scale` from the display's
 /// pixel ratio, zoom, and quality so pages are crisp without wasting memory.
 pub fn render_page(doc: &Document, idx: usize, scale: f32) -> Result<Arc<RenderImage>, String> {
-    let pixmaps = hayro::render_pdf(
-        doc,
-        scale,
-        InterpreterSettings::default(),
-        &hayro::RenderSettings::default(),
-        Some(idx..=idx),
-    )
-    .ok_or_else(|| format!("render page {idx}"))?;
-    let pixmap = pixmaps
-        .into_iter()
-        .next()
-        .ok_or_else(|| format!("no page {idx}"))?;
-
-    let (w, h) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
-    let src = pixmap.data_as_u8_slice(); // premultiplied RGBA8, row-major
-    let mut bgra = vec![0u8; src.len()];
-    for (out, p) in bgra
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(src.as_chunks::<4>().0)
-    {
-        // Composite premultiplied src over white (out = src + 255-a; src ≤ a so no
-        // overflow), then RGBA→BGRA (gpui's RenderImage is BGRA).
-        let add = 255 - p[3];
-        out[0] = p[2].saturating_add(add); // B
-        out[1] = p[1].saturating_add(add); // G
-        out[2] = p[0].saturating_add(add); // R
-        out[3] = 255;
-    }
-    let buf = RgbaImage::from_raw(w, h, bgra).ok_or_else(|| "bad pixel buffer".to_string())?;
-    Ok(Arc::new(RenderImage::new(vec![Frame::new(buf)])))
+    engine::render_page(doc, idx, scale)
 }
 
 /// True if a link/image `src` points at a PDF (by extension, case-insensitive).
@@ -977,7 +929,7 @@ impl PdfView {
     }
 
     /// Set the handler behind the failure pane's "Open in system viewer"
-    /// button — a graceful hand-off for files hayro can't parse (unsupported
+    /// button — a graceful hand-off for files PDFium can't parse (unsupported
     /// encryption handlers, exotic features). Without one, the pane shows
     /// only the error text.
     pub fn set_on_open_external(&mut self, f: OpenExternalFn) {

@@ -88,6 +88,15 @@ fn main() {
         cx.on_action(|_: &About, cx| show_about(cx));
         cx.on_action(|_: &ShowHelp, cx| open_help(cx));
 
+        // The PDF viewer renders with PDFium. A bundled app finds it in
+        // Contents/Frameworks; a development build uses script/fetch-pdfium.sh's copy.
+        if cfg!(debug_assertions) {
+            gpui_pdf::set_pdfium_search_paths(vec![PathBuf::from(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../vendor/pdfium/lib"
+            ))]);
+        }
+
         let library = Library::install(store, cx);
         open_main_window(library, cx);
 

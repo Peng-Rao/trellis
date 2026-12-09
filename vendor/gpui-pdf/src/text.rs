@@ -1,21 +1,12 @@
-//! **Text layer** (`markup` feature): pull a page's text and per-glyph rectangles
-//! out of the PDF by running a custom [`hayro`] [`Device`] over it — no
-//! rasterization, no heavyweight PDF library (only `kurbo` geometry, already in
-//! hayro's tree).
+//! **Text layer** (`markup` feature): a page's text and per-character rectangles,
+//! read through PDFium's text API (Trellis patch; see `engine`) — no
+//! rasterization.
 //!
 //! This is the substrate for text-anchored markup. A host can take a quote stored in
 //! a note, [`PageText::locate`] it on the page, and draw a highlight over the
 //! returned rectangles — all in **normalized** (0..1) page coordinates, so it's
 //! independent of zoom and display DPI. Matching ignores whitespace, so a quote
 //! survives the small spacing quirks of PDF text extraction.
-
-use hayro::hayro_interpret::font::{Glyph, GlyphRun};
-use hayro::hayro_interpret::hayro_cmap::BfString;
-use hayro::hayro_interpret::{
-    BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
-    InterpreterCache, InterpreterSettings, SoftMask, TransformExt, interpret_page,
-};
-use kurbo::{BezPath, Point, Rect, Shape};
 
 use crate::Document;
 
@@ -73,120 +64,18 @@ struct Run {
     rect: NormRect,
 }
 
-/// A device that ignores everything except glyphs, recording each one's unicode text
-/// and normalized bounding rect — the entire text layer in one interpret pass.
-struct Collector {
-    runs: Vec<Run>,
-    page_w: f32,
-    page_h: f32,
-}
-
-impl<'a> Device<'a> for Collector {
-    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
-    fn push_clip_path(&mut self, _: &ClipPath) {}
-    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
-    fn draw_image(&mut self, _: Image<'a, '_>, _: ImageDrawProps<'a>) {}
-    fn pop_clip(&mut self) {}
-    fn pop_transparency_group(&mut self) {}
-
-    fn draw_glyph_run(
-        &mut self,
-        run: &GlyphRun<'_, 'a>,
-        props: DrawProps<'a>,
-        // Note: we record *all* glyphs, including `Invisible` ones — that's the
-        // searchable text layer over scanned/OCR'd page images.
-        _draw_mode: &DrawMode,
-    ) {
-        for glyph in run.glyphs() {
-            // Mirrors hayro's own renderer: text space → device.
-            self.glyph(glyph, props.transform * glyph.transform());
-        }
-    }
-}
-
-impl Collector {
-    fn glyph(&mut self, glyph: &Glyph<'_>, m: kurbo::Affine) {
-        let text = match glyph.as_unicode() {
-            Some(BfString::Char(c)) => c.to_string(),
-            Some(BfString::String(s)) => s,
-            None => return, // no unicode → can't match against a quote; skip
-        };
-        // On-page bbox: the glyph outline transformed by `m`. Device space here is
-        // page points with a top-left origin (we run at scale 1 with
-        // `initial_transform(true)`).
-        // Keep the PDF's own whitespace glyphs (normalized to one space): they mark
-        // real word boundaries, so words aren't run together and — crucially — a font's
-        // intra-word letter-spacing isn't mistaken for a space. They have no outline,
-        // so use a thin box at the pen origin.
-        let (text, bbox) = if text.chars().all(char::is_whitespace) {
-            let p = m.translation();
-            (" ".to_string(), Rect::new(p.x, p.y, p.x + 1.0, p.y + 1.0))
-        } else {
-            let bbox = match glyph {
-                Glyph::Outline(o) => {
-                    // Transform the glyph-space bbox corners by `m`, take their extent.
-                    let gb = o.outline().bounding_box();
-                    let corners = [
-                        m * Point::new(gb.x0, gb.y0),
-                        m * Point::new(gb.x1, gb.y0),
-                        m * Point::new(gb.x1, gb.y1),
-                        m * Point::new(gb.x0, gb.y1),
-                    ];
-                    let mut min = corners[0];
-                    let mut max = corners[0];
-                    for c in &corners[1..] {
-                        min.x = min.x.min(c.x);
-                        min.y = min.y.min(c.y);
-                        max.x = max.x.max(c.x);
-                        max.y = max.y.max(c.y);
-                    }
-                    Rect::new(min.x, min.y, max.x, max.y)
-                }
-                // Type3 glyphs (rare: procedural/bitmap) — point box at the pen origin.
-                Glyph::Type3(_) => {
-                    let p = m.translation();
-                    Rect::new(p.x, p.y - 1.0, p.x + 1.0, p.y)
-                }
-            };
-            (text, bbox)
-        };
-        if self.page_w <= 0.0 || self.page_h <= 0.0 {
-            return;
-        }
-        let rect = NormRect {
-            x: (bbox.x0 as f32 / self.page_w).clamp(0.0, 1.0),
-            y: (bbox.y0 as f32 / self.page_h).clamp(0.0, 1.0),
-            w: ((bbox.x1 - bbox.x0) as f32 / self.page_w).clamp(0.0, 1.0),
-            h: ((bbox.y1 - bbox.y0) as f32 / self.page_h).clamp(0.0, 1.0),
-        };
-        self.runs.push(Run { text, rect });
-    }
-}
-
-/// Extract the text layer of page `index` (0-based). Runs a non-rasterizing
-/// interpret pass — cheaper than rendering, but still parses the page, so a host
-/// should cache the result. Returns `None` if the page doesn't exist.
+/// Extract the text layer of page `index` (0-based). Reads PDFium's text page —
+/// cheaper than rendering, but a host should still cache the result. Returns
+/// `None` if the page doesn't exist.
 pub fn extract_page_text(doc: &Document, index: usize) -> Option<PageText> {
-    let page = doc.pages().get(index)?;
-    let (page_w, page_h) = page.render_dimensions();
-    // Scale 1 + `initial_transform(true)` → device space is page points, top-left
-    // origin, which we normalize by the page size.
-    let initial = page.initial_transform(true).to_kurbo();
-    let cache = InterpreterCache::new();
-    let mut ctx = Context::new(
-        initial,
-        Rect::new(0.0, 0.0, page_w as f64, page_h as f64),
-        &cache,
-        page.xref(),
-        InterpreterSettings::default(),
-    );
-    let mut collector = Collector {
-        runs: Vec::new(),
-        page_w,
-        page_h,
-    };
-    interpret_page(page, &mut ctx, &mut collector);
-    Some(PageText::new(collector.runs))
+    let runs = crate::engine::page_chars(doc, index)?
+        .into_iter()
+        .map(|(text, (x, y, w, h))| Run {
+            text,
+            rect: NormRect { x, y, w, h },
+        })
+        .collect();
+    Some(PageText::new(runs))
 }
 
 /// A page's extracted text: the runs in draw order, plus a whitespace-stripped,

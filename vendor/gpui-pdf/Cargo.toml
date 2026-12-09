@@ -19,7 +19,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "A PDF viewer for GPUI, rendered in pure Rust with hayro: virtualized pages, text search, highlights, and fillable forms."
+description = "A PDF viewer for GPUI (Trellis fork rendering with PDFium): virtualized pages, text search, highlights, and fillable forms."
 homepage = "https://packetthrower.github.io/zorite/reference/crates/gpui-pdf/"
 readme = "README.md"
 keywords = [
@@ -42,7 +42,7 @@ all-features = true
 [features]
 default = []
 forms = ["dep:lopdf"]
-markup = ["dep:kurbo"]
+markup = []
 search = ["markup"]
 
 [lib]
@@ -67,15 +67,13 @@ required-features = ["forms"]
 version = "0.3.12"
 package = "gpui-pre"
 
-[dependencies.hayro]
-version = "0.9"
+[dependencies.pdfium-render]
+version = "=0.9.7"
+default-features = false
+features = ["pdfium_8179", "thread_safe"]
 
 [dependencies.image]
 version = "0.25"
-
-[dependencies.kurbo]
-version = "0.13"
-optional = true
 
 [dependencies.log]
 version = "0.4"
