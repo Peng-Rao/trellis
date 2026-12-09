@@ -26,10 +26,26 @@ const MAX_DEPTH: usize = 32;
 /// Extract the document outline (bookmarks), flattened depth-first. Returns an
 /// empty vec when the PDF has none.
 pub fn outline(doc: &Document) -> Vec<OutlineItem> {
-    engine::bookmarks(doc, MAX_ITEMS, MAX_DEPTH)
-        .into_iter()
-        .map(|(title, level, page)| OutlineItem { title, level, page })
-        .collect()
+    unwrap_single_root(
+        engine::bookmarks(doc, MAX_ITEMS, MAX_DEPTH)
+            .into_iter()
+            .map(|(title, level, page)| OutlineItem { title, level, page })
+            .collect(),
+    )
+}
+
+/// Trellis patch: many papers wrap their whole outline in one top-level entry,
+/// the paper's own title. That entry is dropped and everything under it moves
+/// up a level, so the outline starts at the first section.
+fn unwrap_single_root(mut items: Vec<OutlineItem>) -> Vec<OutlineItem> {
+    let roots = items.iter().filter(|i| i.level == 0).count();
+    if roots == 1 && items.len() > 1 && items[0].level == 0 {
+        items.remove(0);
+        for item in &mut items {
+            item.level -= 1;
+        }
+    }
+    items
 }
 
 /// Where a clickable PDF link points.
@@ -107,6 +123,24 @@ fn is_safe_external_uri(uri: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_single_title_root_is_unwrapped() {
+        let item = |title: &str, level| OutlineItem {
+            title: title.into(),
+            level,
+            page: Some(0),
+        };
+        let wrapped = vec![item("Paper", 0), item("1 Intro", 1), item("1.1 Scope", 2)];
+        assert_eq!(
+            unwrap_single_root(wrapped),
+            [item("1 Intro", 0), item("1.1 Scope", 1)]
+        );
+        let flat = vec![item("1 Intro", 0), item("2 Method", 0)];
+        assert_eq!(unwrap_single_root(flat.clone()), flat);
+        let only = vec![item("Paper", 0)];
+        assert_eq!(unwrap_single_root(only.clone()), only);
+    }
 
     #[test]
     fn only_http_uris_survive() {

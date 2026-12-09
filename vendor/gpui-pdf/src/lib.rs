@@ -581,6 +581,9 @@ pub struct PdfView {
     /// until the selection is cleared or the view scrolls.
     #[cfg(feature = "markup")]
     sel_menu: Option<(gpui::Point<gpui::Pixels>, gpui::Point<gpui::Pixels>)>,
+    /// Trellis patch: the page whose text the mouse is over, for the I-beam.
+    #[cfg(feature = "markup")]
+    hover_text: Option<usize>,
     /// Host-supplied highlight colors `(label, fill)`; the picker shows these and the
     /// label is echoed back on create. Empty → a single default yellow.
     #[cfg(feature = "markup")]
@@ -715,6 +718,8 @@ impl PdfView {
             on_note: None,
             #[cfg(feature = "markup")]
             sel_menu: None,
+            #[cfg(feature = "markup")]
+            hover_text: None,
             #[cfg(feature = "markup")]
             palette: Vec::new(),
             #[cfg(feature = "markup")]
@@ -1954,6 +1959,16 @@ impl Render for PdfView {
                 .border_1()
                 .border_color(style.border)
                 .overflow_hidden();
+            // Trellis patch: an I-beam over text, and throughout a text drag.
+            #[cfg(feature = "markup")]
+            let slot = if self.hover_text == Some(i)
+                || (self.sel_drag.is_some_and(|(pg, _, _)| pg == i)
+                    && !(self.selecting && self.area_mode))
+            {
+                slot.cursor_text()
+            } else {
+                slot
+            };
             let slot = match self.pages.get(i).and_then(|s| s.image.as_ref()) {
                 Some(image) => slot.child(img(image.clone()).w(px(page_width)).h(px(disp_h))),
                 // No bitmap yet: a sized placeholder so layout is stable; it fills in
@@ -2543,6 +2558,21 @@ impl Render for PdfView {
         #[cfg(feature = "markup")]
         let root = root
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
+                // Trellis patch: an I-beam over text, as in other readers.
+                let over = this.point_to_page(ev.position).and_then(|(pg, n)| {
+                    match this.page_text.get(&pg) {
+                        Some(TextSlot::Ready(pt)) => pt.is_over_text(n).then_some(pg),
+                        Some(_) => None,
+                        None => {
+                            this.ensure_page_text(pg, cx);
+                            None
+                        }
+                    }
+                });
+                if over != this.hover_text {
+                    this.hover_text = over;
+                    cx.notify();
+                }
                 let Some((pg, start, _)) = this.sel_drag else {
                     return;
                 };
@@ -2559,6 +2589,18 @@ impl Render for PdfView {
                     let Some((pg, a, b)) = this.sel_drag.take() else {
                         return;
                     };
+                    // Trellis patch: a double-click selects the word under the mouse
+                    // and offers the selection menu, as a drag would.
+                    if ev.click_count >= 2
+                        && !this.selecting
+                        && let Some(TextSlot::Ready(pt)) = this.page_text.get(&pg)
+                        && let Some((wa, wb)) = pt.word_at(b)
+                    {
+                        this.text_sel = Some((pg, wa, wb));
+                        this.sel_menu = Some((ev.position, this.scroll.offset()));
+                        cx.notify();
+                        return;
+                    }
                     // Require a real drag: a bare click (or tiny jitter) must not create a
                     // highlight. Threshold is in normalized page coords (~a few pixels).
                     const MIN_DRAG: f32 = 0.005;

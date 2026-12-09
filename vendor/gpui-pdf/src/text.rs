@@ -280,6 +280,55 @@ impl PageText {
             .map(|(i, _)| i)
     }
 
+    /// Trellis patch: the glyph under `p`, allowing a hair of slack around it.
+    fn run_at(&self, p: NormPoint) -> Option<usize> {
+        let i = self.nearest_run(p)?;
+        let r = self.runs[i].rect;
+        let slack = (r.h * 0.25).max(0.002);
+        (self.runs[i].text != " " && dist2(p, r) <= slack * slack).then_some(i)
+    }
+
+    /// Trellis patch: whether `p` is over text, for the I-beam cursor.
+    pub fn is_over_text(&self, p: NormPoint) -> bool {
+        self.run_at(p).is_some()
+    }
+
+    /// Trellis patch: the word under `p`, as the two points to pass to
+    /// [`select`](Self::select) (the centres of its first and last glyphs).
+    /// Letters, digits and apostrophes make a word, on one line and without a
+    /// gap; a punctuation mark on its own is selected alone. `None` off text.
+    pub fn word_at(&self, p: NormPoint) -> Option<(NormPoint, NormPoint)> {
+        let i = self.run_at(p)?;
+        let wordy = |run: &Run| {
+            run.text
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '\'' | '’' | '_'))
+        };
+        let joined = |a: &Run, b: &Run| {
+            let h = a.rect.h.max(b.rect.h).max(0.001);
+            (a.rect.center_y() - b.rect.center_y()).abs() <= h * 0.6
+                && b.rect.x - a.rect.right() <= h * 0.3
+        };
+        let (mut lo, mut hi) = (i, i);
+        if wordy(&self.runs[i]) {
+            while lo > 0 && wordy(&self.runs[lo - 1]) && joined(&self.runs[lo - 1], &self.runs[lo])
+            {
+                lo -= 1;
+            }
+            while hi + 1 < self.runs.len()
+                && wordy(&self.runs[hi + 1])
+                && joined(&self.runs[hi], &self.runs[hi + 1])
+            {
+                hi += 1;
+            }
+        }
+        let centre = |r: NormRect| NormPoint {
+            x: r.x + r.w / 2.0,
+            y: r.center_y(),
+        };
+        Some((centre(self.runs[lo].rect), centre(self.runs[hi].rect)))
+    }
+
     /// The text of runs `lo..=hi` joined into one line (gaps and line breaks become
     /// spaces), suitable for storing as a one-line quote.
     fn runs_text(&self, lo: usize, hi: usize) -> String {

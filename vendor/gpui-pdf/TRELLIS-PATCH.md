@@ -26,6 +26,14 @@ Finishing a text selection shows a menu where the mouse was released: the
 host's highlight colors, "Add Note" (`PdfView::set_on_create_note`) and "Copy".
 It hides on the next click or when the view scrolls.
 
+## Reading niceties
+
+- Double-clicking a word selects it (letters, digits and apostrophes on one
+  line) and shows the selection menu.
+- The cursor is an I-beam over text and during a text drag.
+- An outline wrapped in a single top-level entry (usually the paper's title)
+  is unwrapped, so it starts at the first section.
+
 ## Fixes
 
 - `PageText::select` counted earlier occurrences of the quote without overlaps
