@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Trellis app icon: a paper sheet with a trellis and a climbing vine.
+       Body follows the macOS icon grid: 824×824 at (100,100). -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2F86F6"/>
+      <stop offset="1" stop-color="#0A4BC2"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFDF8"/>
+      <stop offset="1" stop-color="#F3ECDD"/>
+    </linearGradient>
+    <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4CCB7E"/>
+      <stop offset="1" stop-color="#1F8A4C"/>
+    </linearGradient>
+    <filter id="iconShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="14"/>
+      <feOffset dy="12" result="b"/>
+      <feFlood flood-color="#000000" flood-opacity="0.28"/>
+      <feComposite in2="b" operator="in"/>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="sheetShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="16"/>
+      <feOffset dy="14" result="b"/>
+      <feFlood flood-color="#06205A" flood-opacity="0.38"/>
+      <feComposite in2="b" operator="in"/>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <!-- The sheet with its top-right corner folded. -->
+    <path id="sheet" d="M318,236 H648 L742,330 V786 Q742,822 706,822 H318 Q282,822 282,786 V272 Q282,236 318,236 Z"/>
+    <clipPath id="trellisArea">
+      <rect x="326" y="452" width="372" height="326" rx="22"/>
+    </clipPath>
+  </defs>
+
+  <!-- Body -->
+  <g filter="url(#iconShadow)">
+    <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#body)"/>
+    <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#sheen)"/>
+  </g>
+
+  <!-- Sheet behind -->
+  <g transform="rotate(8 512 530)" filter="url(#sheetShadow)">
+    <use href="#sheet" fill="#D9CFBB"/>
+  </g>
+
+  <!-- Front sheet -->
+  <g transform="rotate(-4 512 530)">
+    <g filter="url(#sheetShadow)">
+      <use href="#sheet" fill="url(#paper)"/>
+    </g>
+    <!-- Folded corner -->
+    <path d="M648,236 V300 Q648,330 678,330 H742 Z" fill="#E4D9C3"/>
+
+    <!-- Title and text lines -->
+    <rect x="330" y="296" width="250" height="26" rx="13" fill="#0A64E1"/>
+    <rect x="330" y="346" width="330" height="16" rx="8" fill="#CFC4AE"/>
+    <rect x="330" y="380" width="282" height="16" rx="8" fill="#CFC4AE"/>
+
+    <!-- Trellis: two sets of slats crossing at right angles -->
+    <g clip-path="url(#trellisArea)">
+      <rect x="326" y="452" width="372" height="326" fill="#EAF1FD"/>
+      <g stroke="#0A64E1" stroke-width="13" stroke-linecap="round" opacity="0.85">
+        <line x1="190" y1="900" x2="610" y2="380"/>
+        <line x1="280" y1="900" x2="700" y2="380"/>
+        <line x1="370" y1="900" x2="790" y2="380"/>
+        <line x1="460" y1="900" x2="880" y2="380"/>
+        <line x1="550" y1="900" x2="970" y2="380"/>
+      </g>
+      <g stroke="#0A64E1" stroke-width="13" stroke-linecap="round" opacity="0.6">
+        <line x1="834" y1="900" x2="414" y2="380"/>
+        <line x1="744" y1="900" x2="324" y2="380"/>
+        <line x1="654" y1="900" x2="234" y2="380"/>
+        <line x1="564" y1="900" x2="144" y2="380"/>
+        <line x1="474" y1="900" x2="54" y2="380"/>
+      </g>
+    </g>
+
+    <!-- Vine climbing the trellis -->
+    <path d="M372,796 C404,720 470,700 500,640 C530,580 520,540 572,500 C606,474 640,470 662,440"
+          fill="none" stroke="#1F8A4C" stroke-width="12" stroke-linecap="round"/>
+    <g fill="url(#leaf)">
+      <!-- Each leaf: a pointed ellipse rotated along the vine -->
+      <path d="M0,0 C26,-30 70,-30 96,0 C70,30 26,30 0,0 Z" transform="translate(452,690) rotate(-150)"/>
+      <path d="M0,0 C26,-30 70,-30 96,0 C70,30 26,30 0,0 Z" transform="translate(500,640) rotate(-20)"/>
+      <path d="M0,0 C24,-28 64,-28 88,0 C64,28 24,28 0,0 Z" transform="translate(526,560) rotate(-160)"/>
+      <path d="M0,0 C24,-28 64,-28 88,0 C64,28 24,28 0,0 Z" transform="translate(572,500) rotate(-40)"/>
+      <path d="M0,0 C20,-24 54,-24 74,0 C54,24 20,24 0,0 Z" transform="translate(662,440) rotate(-60)"/>
+    </g>
+  </g>
+</svg>

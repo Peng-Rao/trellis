@@ -1,3 +1,5 @@
+<img src="docs/icon.png" width="128" alt="Trellis icon" align="right">
+
 # Trellis
 
 [![CI](https://github.com/Peng-Rao/trellis/actions/workflows/ci.yml/badge.svg)](https://github.com/Peng-Rao/trellis/actions/workflows/ci.yml)
@@ -142,6 +144,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                          # unit tests; no network needed
 cargo test -p trellis-core -- --ignored         # live metadata lookups
+script/icon.sh                                  # re-render AppIcon.icns from assets/icon.svg
 ```
 
 CI runs formatting, Clippy and the tests on macOS for every push and pull request. On pushes it also builds `Trellis.app` and uploads it as an artifact.
