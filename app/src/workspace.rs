@@ -244,12 +244,23 @@ impl Workspace {
                 }
             }
             TableEvent::ColumnWidthsChanged(widths) => {
-                let cols = table.read(cx).delegate().columns.clone();
-                let pairs: Vec<(Col, f32)> = cols
-                    .iter()
-                    .zip(widths)
-                    .map(|(c, w)| (*c, f32::from(*w)))
-                    .collect();
+                // Keep only what the user dragged: the table reports every column at
+                // its fitted width, and Title always fills the remaining room.
+                let pairs: Vec<(Col, f32)> = {
+                    let d = table.read(cx).delegate();
+                    let mut pairs: Vec<(Col, f32)> = d
+                        .columns
+                        .iter()
+                        .map(|c| (*c, d.preferred_width(*c)))
+                        .collect();
+                    for ((col, preferred), w) in pairs.iter_mut().zip(widths) {
+                        let w = f32::from(*w);
+                        if *col != Col::Title && (w - d.width(*col)).abs() >= 0.5 {
+                            *preferred = w;
+                        }
+                    }
+                    pairs
+                };
                 table.update(cx, |t, _| t.delegate_mut().widths = pairs.clone());
                 self.library.update(cx, |l, cx| {
                     l.store.settings.interface.column_widths = pairs
@@ -1581,10 +1592,12 @@ impl Workspace {
                     .on_prepaint({
                         let table = self.table.clone();
                         move |bounds, _, cx| {
-                            let compact = bounds.size.width < px(800.);
-                            if table.read(cx).delegate().compact != compact {
+                            // Columns are fitted to the table's width (see `PaperTable::width`).
+                            let width = f32::from(bounds.size.width);
+                            let known = table.read(cx).delegate().available;
+                            if known.is_none_or(|w| (w - width).abs() >= 1.) {
                                 table.update(cx, |t, cx| {
-                                    t.delegate_mut().compact = compact;
+                                    t.delegate_mut().available = Some(width);
                                     t.refresh(cx);
                                     cx.notify();
                                 });
@@ -1912,8 +1925,8 @@ impl Workspace {
                     )
                     .child(
                         resizable_panel()
-                            .size(px(370.))
-                            .size_range(px(300.)..px(600.))
+                            .size(px(320.))
+                            .size_range(px(260.)..px(520.))
                             .visible(self.inspector_visible)
                             .child(self.inspector.clone()),
                     ),

@@ -72,12 +72,8 @@ impl Col {
         }
     }
 
-    fn default_width(self, compact: bool) -> f32 {
+    fn default_width(self) -> f32 {
         match self {
-            Col::Title if compact => 176.,
-            Col::Authors if compact => 96.,
-            Col::Source if compact => 98.,
-            Col::ReadingProgress if compact => 130.,
             Col::Title => 240.,
             Col::Authors => 134.,
             Col::Year => 56.,
@@ -86,6 +82,18 @@ impl Col {
             Col::ReadingProgress => 160.,
             Col::Note => 180.,
             Col::DateAdded => 110.,
+        }
+    }
+
+    /// How narrow the column may get when the table is short of room.
+    fn min_width(self) -> f32 {
+        match self {
+            Col::Title => 140.,
+            Col::Year => 48.,
+            Col::Rating => 76.,
+            Col::ReadingProgress => 96.,
+            Col::DateAdded => 84.,
+            Col::Authors | Col::Source | Col::Note => 72.,
         }
     }
 
@@ -165,8 +173,23 @@ impl Render for DragPreview {
     }
 }
 
+/// Width the table keeps for itself beside its columns (vertical scrollbar).
+const TABLE_CHROME: f32 = 14.;
+
+/// The columns that give up width when the table is short of room.
+const SHRINKABLE: [Col; 6] = [
+    Col::Title,
+    Col::Authors,
+    Col::Source,
+    Col::Note,
+    Col::ReadingProgress,
+    Col::DateAdded,
+];
+
 pub struct PaperTable {
-    pub compact: bool,
+    /// The table's width at the last layout. Columns are fitted to it (see
+    /// `fit_columns`).
+    pub available: Option<f32>,
     pub rows: Vec<Row>,
     pub columns: Vec<Col>,
     pub widths: Vec<(Col, f32)>,
@@ -179,7 +202,7 @@ pub struct PaperTable {
 impl PaperTable {
     pub fn new(workspace: WeakEntity<Workspace>) -> Self {
         Self {
-            compact: false,
+            available: None,
             rows: Vec::new(),
             columns: vec![
                 Col::Title,
@@ -197,14 +220,31 @@ impl PaperTable {
         }
     }
 
-    pub fn width(&self, col: Col) -> f32 {
+    /// The width the user gave the column, or its default.
+    pub fn preferred_width(&self, col: Col) -> f32 {
         self.widths
             .iter()
             .find(|(c, _)| *c == col)
             .map(|(_, w)| *w)
-            .unwrap_or_else(|| {
-                col.default_width(self.compact && self.columns.contains(&Col::ReadingProgress))
-            })
+            .unwrap_or_else(|| col.default_width())
+    }
+
+    /// The width the column is shown at, fitted to the table's width.
+    pub fn width(&self, col: Col) -> f32 {
+        let Some(available) = self.available else {
+            return self.preferred_width(col);
+        };
+        fit_columns(
+            &self
+                .columns
+                .iter()
+                .map(|c| (*c, self.preferred_width(*c)))
+                .collect::<Vec<_>>(),
+            available - TABLE_CHROME,
+        )
+        .into_iter()
+        .find(|(c, _)| *c == col)
+        .map_or_else(|| self.preferred_width(col), |(_, w)| w)
     }
 
     pub fn row_index(&self, id: PaperId) -> Option<usize> {
@@ -545,5 +585,77 @@ fn cell_content(table: &PaperTable, row_ix: usize, col_ix: usize, cx: &App) -> g
                 }))
                 .into_any_element()
         }
+    }
+}
+
+/// Fits columns into `room`. Spare room goes to Title. When room is short,
+/// every column that can give shrinks in proportion to what it has above its
+/// minimum, so Title, Authors and Source stay balanced. Past every minimum the
+/// table scrolls.
+fn fit_columns(preferred: &[(Col, f32)], room: f32) -> Vec<(Col, f32)> {
+    let mut widths = preferred.to_vec();
+    let slack = room - widths.iter().map(|(_, w)| w).sum::<f32>();
+    if slack >= 0. {
+        if let Some((_, w)) = widths.iter_mut().find(|(c, _)| *c == Col::Title) {
+            *w += slack;
+        }
+        return widths;
+    }
+    let give: f32 = widths
+        .iter()
+        .filter(|(c, _)| SHRINKABLE.contains(c))
+        .map(|(c, w)| (w - c.min_width()).max(0.))
+        .sum();
+    if give <= 0. {
+        return widths;
+    }
+    let share = (-slack / give).min(1.);
+    for (col, w) in &mut widths {
+        if SHRINKABLE.contains(col) {
+            *w -= (*w - col.min_width()).max(0.) * share;
+        }
+    }
+    widths
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn total(widths: &[(Col, f32)]) -> f32 {
+        widths.iter().map(|(_, w)| w).sum()
+    }
+
+    #[test]
+    fn spare_room_goes_to_title() {
+        let cols = [(Col::Title, 300.), (Col::Authors, 134.), (Col::Year, 56.)];
+        let wide = fit_columns(&cols, 800.);
+        assert_eq!(wide[0], (Col::Title, 610.));
+        assert_eq!(&wide[1..], &cols[1..]);
+    }
+
+    #[test]
+    fn short_room_shrinks_text_columns_in_proportion() {
+        let cols = [
+            (Col::Title, 300.),
+            (Col::Authors, 134.),
+            (Col::Year, 56.),
+            (Col::Source, 124.),
+            (Col::Rating, 80.),
+            (Col::ReadingProgress, 160.),
+        ];
+        let fitted = fit_columns(&cols, 700.);
+        assert!((total(&fitted) - 700.).abs() < 0.01);
+        // Fixed-size columns keep their width; Title stays the widest.
+        assert_eq!(fitted[2], (Col::Year, 56.));
+        assert_eq!(fitted[4], (Col::Rating, 80.));
+        assert!(
+            fitted
+                .iter()
+                .all(|(c, w)| *c == Col::Title || *w < fitted[0].1)
+        );
+        // Past every minimum, the table scrolls rather than squash further.
+        let tiny = fit_columns(&cols, 100.);
+        assert!(tiny.iter().all(|(c, w)| *w >= c.min_width() - 0.01));
     }
 }
