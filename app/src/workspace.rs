@@ -15,7 +15,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
 use gpui_component::table::{DataTable, TableEvent, TableState};
-use gpui_component::{Sizable, Size, h_resizable, resizable_panel};
+use gpui_component::{ElementExt, ResizableState, Sizable, Size, h_resizable, resizable_panel};
 use trellis_core::export;
 use trellis_core::library::{Filter, Sort, SortKey};
 use trellis_core::model::{CollectionId, PaperId, TagId};
@@ -23,6 +23,8 @@ use trellis_core::model::{CollectionId, PaperId, TagId};
 use crate::actions::*;
 use crate::inspector::Inspector;
 use crate::library::{Library, LibraryError};
+use crate::pdf_progress::PdfRead;
+use crate::reader::{ReaderTab, SharedPdfStyle};
 use crate::table::{Col, DraggedPapers, PaperTable, Row};
 use crate::theme::palette;
 use crate::util::{confirm, icon, notify, notify_error, prompt_text, section_label};
@@ -67,6 +69,13 @@ pub struct Workspace {
     sidebar_visible: bool,
     inspector_visible: bool,
     pub progress: Option<Progress>,
+    pub(crate) pdf_reads: Vec<Entity<PdfRead>>,
+    pub(crate) reader_tabs: Vec<ReaderTab>,
+    /// The paper whose tab is shown; `None` shows the library.
+    pub(crate) active_reader: Option<PaperId>,
+    pub(crate) pdf_style: SharedPdfStyle,
+    /// Kept here so panel widths survive while a PDF tab hides the library.
+    layout: Entity<ResizableState>,
     collapsed: HashSet<CollectionId>,
     expected_select: Option<usize>,
     pub tasks: Vec<Task<()>>,
@@ -99,7 +108,10 @@ impl Workspace {
                     ws.rebuild(cx);
                 }
             }),
-            cx.observe_in(&library, window, |ws, _, _, cx| ws.rebuild(cx)),
+            cx.observe_in(&library, window, |ws, _, window, cx| {
+                ws.rebuild(cx);
+                ws.close_stale_readers(window, cx);
+            }),
             cx.subscribe_in(&library, window, |_, _, ev: &LibraryError, window, cx| {
                 notify_error(window, cx, ev.0.clone());
             }),
@@ -138,6 +150,11 @@ impl Workspace {
             sidebar_visible: interface.sidebar_visible,
             inspector_visible: interface.inspector_visible,
             progress: None,
+            pdf_reads: Vec::new(),
+            reader_tabs: Vec::new(),
+            active_reader: None,
+            pdf_style: SharedPdfStyle::default(),
+            layout: cx.new(|_| ResizableState::default()),
             collapsed: HashSet::new(),
             expected_select: None,
             tasks: Vec::new(),
@@ -156,7 +173,16 @@ impl Workspace {
         let rows: Vec<Row> = ids
             .iter()
             .filter_map(|id| lib.paper(*id))
-            .map(Row::from_paper)
+            .map(|p| {
+                Row::from_paper(
+                    p,
+                    lib.reading_positions
+                        .get(&p.id)
+                        .copied()
+                        .unwrap_or_default()
+                        .percent(),
+                )
+            })
             .collect();
         let visible: HashSet<PaperId> = ids.iter().copied().collect();
         let before = self.selection.len();
@@ -388,12 +414,17 @@ impl Workspace {
         for p in self.papers(ids, cx) {
             match p.pdf_path.as_ref().filter(|path| path.is_file()) {
                 Some(path) => {
-                    let mut cmd = std::process::Command::new("open");
                     if let Some(app) = &reader {
-                        cmd.arg("-a").arg(app);
-                    }
-                    if let Err(e) = cmd.arg(path).spawn() {
-                        notify_error(window, cx, format!("Could not open the PDF: {e}"));
+                        if let Err(e) = std::process::Command::new("open")
+                            .arg("-a")
+                            .arg(app)
+                            .arg(path)
+                            .spawn()
+                        {
+                            notify_error(window, cx, format!("Could not open the PDF: {e}"));
+                        }
+                    } else {
+                        self.open_reader(p.id, window, cx);
                     }
                     self.refresh_annotations(p.id, cx);
                 }
@@ -1356,9 +1387,8 @@ impl Workspace {
                 .flex_col()
                 .overflow_hidden()
                 .child(
-                    // Traffic lights sit in the left of this strip.
                     div()
-                        .h(px(44.))
+                        .h(px(40.))
                         .flex_none()
                         .flex()
                         .items_center()
@@ -1475,7 +1505,7 @@ impl Workspace {
         )
     }
 
-    fn view_title(&self, cx: &App) -> String {
+    pub(crate) fn view_title(&self, cx: &App) -> String {
         let lib = &self.library.read(cx).store.lib;
         match self.filter {
             Filter::All => "All Papers".into(),
@@ -1510,7 +1540,7 @@ impl Workspace {
                     .px_4()
                     .window_control_area(WindowControlArea::Drag)
                     .when(!self.sidebar_visible, |d| {
-                        d.pl(px(84.)).child(
+                        d.child(
                             Button::new("show-sidebar")
                                 .ghost()
                                 .small()
@@ -1534,9 +1564,33 @@ impl Workspace {
                             .child(format!("{count}")),
                     ),
             )
+            .when(!self.pdf_reads.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("pdf-reads")
+                        .flex_none()
+                        .max_h(px(144.))
+                        .overflow_y_scroll()
+                        .pb_2()
+                        .children(self.pdf_reads.iter().cloned()),
+                )
+            })
             .child(
                 div()
                     .id("paper-table")
+                    .on_prepaint({
+                        let table = self.table.clone();
+                        move |bounds, _, cx| {
+                            let compact = bounds.size.width < px(800.);
+                            if table.read(cx).delegate().compact != compact {
+                                table.update(cx, |t, cx| {
+                                    t.delegate_mut().compact = compact;
+                                    t.refresh(cx);
+                                    cx.notify();
+                                });
+                            }
+                        }
+                    })
                     .key_context("PaperTable")
                     .flex_1()
                     .min_h_0()
@@ -1560,8 +1614,7 @@ impl Workspace {
                         DataTable::new(&self.table)
                             .with_size(Size::Small)
                             .bordered(false)
-                            .stripe(false)
-                            .scrollbar_visible(true, false),
+                            .stripe(false),
                     ),
             )
     }
@@ -1667,9 +1720,12 @@ pub fn parse_hex(hex: &str) -> Option<gpui::Hsla> {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
-        let sidebar = self.render_sidebar(cx).into_any_element();
-        let center = self.render_center(window, cx).into_any_element();
-        let toolbar = self.render_toolbar(window, cx).into_any_element();
+        self.pdf_style.update(&p);
+        let strip = self.render_tab_strip(cx).into_any_element();
+        let body = match self.active_reader_tab() {
+            Some(tab) => self.render_reader(tab, cx).into_any_element(),
+            None => self.render_library(window, cx).into_any_element(),
+        };
         let sel = self.selection.clone();
         let one = self.primary();
         div()
@@ -1677,10 +1733,21 @@ impl Render for Workspace {
             .key_context("Workspace")
             .track_focus(&self.focus)
             .size_full()
-            .relative()
+            .flex()
+            .flex_col()
             .bg(p.window)
             .text_color(p.text)
             .text_size(px(13.))
+            .on_action(
+                cx.listener(|ws, _: &CloseTab, window, cx| ws.close_active_reader(window, cx)),
+            )
+            .on_action(cx.listener(|ws, _: &NextTab, window, cx| ws.cycle_reader(true, window, cx)))
+            .on_action(
+                cx.listener(|ws, _: &PrevTab, window, cx| ws.cycle_reader(false, window, cx)),
+            )
+            .on_action(
+                cx.listener(|ws, _: &ShowLibrary, window, cx| ws.activate_reader(None, window, cx)),
+            )
             .on_action(
                 cx.listener(|ws, _: &ImportFiles, window, cx| ws.import_files_prompt(window, cx)),
             )
@@ -1794,6 +1861,11 @@ impl Render for Workspace {
                 ws.selection_changed(ids, cx);
             }))
             .on_action(cx.listener(|ws, _: &FocusSearch, window, cx| {
+                // In a PDF tab, ⌘F searches the PDF.
+                if let Some(view) = ws.active_reader_tab().map(|t| t.view.clone()) {
+                    view.update(cx, |v, cx| v.toggle_search(cx));
+                    return;
+                }
                 if !ws.sidebar_visible {
                     ws.sidebar_visible = true;
                 }
@@ -1809,8 +1881,23 @@ impl Render for Workspace {
                 ws.import_paths(paths.paths().to_vec(), window, cx);
             }))
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(p.drop.opacity(0.3)))
+            .child(strip)
+            .child(div().flex_1().min_h_0().relative().child(body))
+    }
+}
+
+impl Workspace {
+    /// Sidebar, paper table and inspector, with the toolbar floating over them.
+    fn render_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sidebar = self.render_sidebar(cx).into_any_element();
+        let center = self.render_center(window, cx).into_any_element();
+        let toolbar = self.render_toolbar(window, cx).into_any_element();
+        div()
+            .size_full()
+            .relative()
             .child(
                 h_resizable("main")
+                    .with_state(&self.layout)
                     .child(
                         resizable_panel()
                             .size(px(260.))

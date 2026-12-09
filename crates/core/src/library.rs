@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::db::{Database, Result};
-use crate::model::{Collection, CollectionId, Paper, PaperId, Tag, TagId};
+use crate::model::{Collection, CollectionId, Paper, PaperId, ReadingPosition, Tag, TagId};
 use crate::text_clean::normalize_for_match;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -28,6 +28,7 @@ pub enum SortKey {
     Year,
     Source,
     Rating,
+    ReadingProgress,
     Note,
     DateAdded,
 }
@@ -56,6 +57,7 @@ pub struct Library {
     pub paper_collections: HashMap<PaperId, Vec<CollectionId>>,
     pub paper_tags: HashMap<PaperId, Vec<TagId>>,
     pub annotation_counts: HashMap<PaperId, usize>,
+    pub reading_positions: HashMap<PaperId, ReadingPosition>,
     /// Precomputed lowercase haystack per paper, so typing in search stays cheap.
     search_text: HashMap<PaperId, String>,
 }
@@ -79,6 +81,7 @@ impl Library {
             paper_collections,
             paper_tags,
             annotation_counts,
+            reading_positions: db.reading_positions()?,
             ..Default::default()
         };
         lib.reindex();
@@ -283,7 +286,7 @@ impl Library {
                 }
             })
             .collect();
-        sort_papers(&mut out, sort);
+        sort_papers(&mut out, sort, &self.reading_positions);
         out.into_iter().map(|p| p.id).collect()
     }
 
@@ -307,7 +310,7 @@ fn fold(text: &str) -> String {
     deunicode::deunicode(text).to_lowercase()
 }
 
-fn sort_papers(papers: &mut [&Paper], sort: Sort) {
+fn sort_papers(papers: &mut [&Paper], sort: Sort, positions: &HashMap<PaperId, ReadingPosition>) {
     use std::cmp::Ordering;
     let title_key = |p: &Paper| normalize_for_match(&p.title);
     papers.sort_by(|a, b| {
@@ -329,6 +332,11 @@ fn sort_papers(papers: &mut [&Paper], sort: Sort) {
             SortKey::Year => a.year.cmp(&b.year),
             SortKey::Source => fold(&a.journal).cmp(&fold(&b.journal)),
             SortKey::Rating => a.rating.cmp(&b.rating),
+            SortKey::ReadingProgress => {
+                let percent =
+                    |p: &Paper| positions.get(&p.id).copied().unwrap_or_default().percent();
+                percent(a).cmp(&percent(b))
+            }
             SortKey::Note => fold(&a.note).cmp(&fold(&b.note)),
             SortKey::DateAdded => a.date_added.cmp(&b.date_added),
         };

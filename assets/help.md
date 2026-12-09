@@ -6,13 +6,15 @@ Trellis is a lightweight reference manager. It links your PDFs where they alread
 
 - **Sidebar** — *Library* views (All Papers, Unfiled, Missing DOI, Missing PDF), your **Collections** (up to three levels) and colored **Tags**. Right-click a collection or tag to rename, recolor or delete it. Drag papers onto a collection or tag to file them; drag a collection onto another to nest it, or onto the thin line above a row to reorder.
 - **Paper table** — click a column header to sort, drag its edge to resize, and right-click the table to show or hide columns. Shift- and ⌘-click select several papers.
+- **PDF tabs** — open a paper’s PDF (Enter, or click its Reading Progress bar) and it opens in a tab in the window’s title bar, next to the library tab (which is named after the collection you are viewing), at the page where you stopped. Open as many as you like; middle-click or ⌘W closes a tab. ⌘F searches the PDF, and the outline button under the PDF shows its table of contents.
+- **Reading Progress** — the page shown in a paper’s tab, as a share of its pages. It is saved as you read and shown in the table, along the foot of each tab, and in the bar under the PDF.
 - **Inspector** — *Metadata* (every field is editable; changes save when you leave the field) and *Annotations*.
 
 ## Keyboard
 
 | Key | Action |
 | --- | --- |
-| Return | Open the PDF in your reader |
+| Return | Open the PDF in a tab (or your chosen reader) |
 | Space | Quick Look |
 | Delete | Delete the selected papers |
 | ⌘F | Search |
@@ -21,6 +23,9 @@ Trellis is a lightweight reference manager. It links your PDFs where they alread
 | ⌘N | Manual add |
 | ⌘R | Refresh metadata |
 | ⇧⌘C | Copy as Markdown |
+| ⌘W | Close the PDF tab |
+| ⌃Tab / ⇧⌘] | Next tab (⌃⇧Tab / ⇧⌘[ for the previous one) |
+| ⌘1 | Show the library |
 | ⌘, | Settings |
 
 ## Adding papers

@@ -313,7 +313,7 @@ impl SettingsView {
             .pdf_reader
             .as_ref()
             .and_then(|r| r.file_stem().map(|s| s.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "System Default".into());
+            .unwrap_or_else(|| "Trellis".into());
         let folder = g
             .organize_dir
             .as_ref()

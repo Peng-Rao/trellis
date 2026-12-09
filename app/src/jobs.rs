@@ -4,7 +4,8 @@
 //! Blocking calls run on the `blocking` crate's pool and are awaited from GPUI
 //! tasks; nothing here puts a tokio future on GPUI's executor.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use futures::future::join_all;
 use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
@@ -13,6 +14,7 @@ use trellis_core::metadata;
 use trellis_core::model::{Annotation, CollectionId, PaperId, TagId};
 use trellis_core::store::{AddOutcome, Duplicate};
 
+use crate::pdf_progress::{PdfReporter, PdfStage};
 use crate::util::{notify, notify_error};
 use crate::workspace::{Progress, Workspace};
 
@@ -29,17 +31,18 @@ struct Processed {
     mtime: Option<i64>,
 }
 
-fn process_pdf(path: PathBuf) -> Processed {
+fn process_pdf(path: PathBuf, progress: PdfReporter) -> Processed {
     let probe = trellis_pdf::probe(&path, 2).unwrap_or_default();
     let mut paper = import::baseline_paper(&path, &probe);
     let lookup = import::lookup_from_probe(&probe);
-    if !lookup.is_empty()
-        && let Some(record) = metadata::resolve(&lookup)
-    {
-        record.apply(&mut paper, true);
+    if !lookup.is_empty() {
+        let _ = progress.unbounded_send(PdfStage::Metadata);
+        if let Some(record) = metadata::resolve(&lookup) {
+            record.apply(&mut paper, true);
+        }
     }
     paper.pdf_path = Some(path.clone());
-    let annotations = trellis_pdf::annotations(&path).unwrap_or_default();
+    let annotations = read_annotations(&path, &progress).unwrap_or_default();
     Processed {
         incoming: Incoming {
             paper,
@@ -50,8 +53,22 @@ fn process_pdf(path: PathBuf) -> Processed {
     }
 }
 
-fn extract(path: PathBuf) -> Result<(Vec<Annotation>, Option<i64>), String> {
-    let anns = trellis_pdf::annotations(&path)?;
+fn read_annotations(path: &Path, progress: &PdfReporter) -> Result<Vec<Annotation>, String> {
+    let _ = progress.unbounded_send(PdfStage::Opening);
+    let mut last_update = Instant::now();
+    trellis_pdf::annotations_with_progress(path, |done, total| {
+        if done == 0 || done == total || last_update.elapsed() >= Duration::from_millis(60) {
+            let _ = progress.unbounded_send(PdfStage::Pages { done, total });
+            last_update = Instant::now();
+        }
+    })
+}
+
+fn extract(
+    path: PathBuf,
+    progress: &PdfReporter,
+) -> Result<(Vec<Annotation>, Option<i64>), String> {
+    let anns = read_annotations(&path, progress)?;
     Ok((anns, trellis_pdf::mtime(&path)))
 }
 
@@ -137,17 +154,31 @@ impl Workspace {
             let mut done = 0;
             let mut failed = 0;
             for chunk in papers.chunks(PDF_CONCURRENCY) {
-                let jobs = chunk.iter().cloned().map(|p| {
-                    blocking::unblock(move || {
-                        let record = metadata::resolve(&metadata::lookup_for(&p));
-                        let anns = p
-                            .pdf_path
-                            .clone()
-                            .filter(|path| path.is_file())
-                            .and_then(|path| extract(path).ok());
-                        (p, record, anns)
-                    })
-                });
+                let Ok(jobs) = this.update(cx, |ws, cx| {
+                    chunk
+                        .iter()
+                        .cloned()
+                        .map(|p| {
+                            let pdf =
+                                p.pdf_path
+                                    .clone()
+                                    .filter(|path| path.is_file())
+                                    .map(|path| {
+                                        let progress =
+                                            ws.begin_pdf_read(&path, PdfStage::Metadata, cx);
+                                        (path, progress)
+                                    });
+                            blocking::unblock(move || {
+                                let record = metadata::resolve(&metadata::lookup_for(&p));
+                                let anns =
+                                    pdf.and_then(|(path, progress)| extract(path, &progress).ok());
+                                (p, record, anns)
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                }) else {
+                    return;
+                };
                 let results = join_all(jobs).await;
                 let ok = this.update(cx, |ws, cx| {
                     for (mut p, record, anns) in results {
@@ -213,8 +244,9 @@ impl Workspace {
         else {
             return;
         };
+        let progress = self.begin_pdf_read(&path, PdfStage::Opening, cx);
         let task = cx.spawn(async move |this, cx| {
-            let result = blocking::unblock(move || extract(path)).await;
+            let result = blocking::unblock(move || extract(path, &progress)).await;
             this.update(cx, |ws, cx| match result {
                 Ok((anns, mtime)) => {
                     ws.library.update(cx, |l, cx| {
@@ -368,16 +400,23 @@ async fn run_import(
             if !refs.is_empty() {
                 refs
             } else if pending_pdfs.peek().is_some() {
-                let chunk: Vec<PathBuf> = pending_pdfs.by_ref().take(PDF_CONCURRENCY).collect();
-                join_all(
-                    chunk
-                        .into_iter()
-                        .map(|path| blocking::unblock(move || process_pdf(path))),
-                )
-                .await
-                .into_iter()
-                .map(|p| (p.incoming, Some((p.annotations, p.mtime))))
-                .collect()
+                let Ok(jobs) = this.update(cx, |ws, cx| {
+                    pending_pdfs
+                        .by_ref()
+                        .take(PDF_CONCURRENCY)
+                        .map(|path| {
+                            let progress = ws.begin_pdf_read(&path, PdfStage::Opening, cx);
+                            blocking::unblock(move || process_pdf(path, progress))
+                        })
+                        .collect::<Vec<_>>()
+                }) else {
+                    return;
+                };
+                join_all(jobs)
+                    .await
+                    .into_iter()
+                    .map(|p| (p.incoming, Some((p.annotations, p.mtime))))
+                    .collect()
             } else {
                 break;
             }

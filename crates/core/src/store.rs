@@ -14,7 +14,8 @@ use crate::db::{Database, Error, Result};
 use crate::import::{Incoming, find_duplicate};
 use crate::library::Library;
 use crate::model::{
-    Annotation, Collection, CollectionId, MAX_COLLECTION_DEPTH, Paper, PaperId, Tag, TagId,
+    Annotation, Collection, CollectionId, MAX_COLLECTION_DEPTH, Paper, PaperId, ReadingPosition,
+    Tag, TagId,
 };
 use crate::settings::{Settings, database_path};
 
@@ -111,6 +112,12 @@ impl Store {
     }
 
     // Papers
+
+    pub fn save_reading_position(&mut self, id: PaperId, pos: ReadingPosition) -> Result<()> {
+        self.db.save_reading_position(id, pos)?;
+        self.lib.reading_positions.insert(id, pos);
+        Ok(())
+    }
 
     fn assign_citekey(&self, p: &mut Paper) {
         if p.citekey.trim().is_empty() && self.settings.citation.auto_citekey {

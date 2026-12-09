@@ -8,7 +8,7 @@
 
 **A lightweight reference manager for macOS, written in Rust on [GPUI](https://www.gpui.rs).**
 
-Trellis keeps your PDFs where they already are and fills in their metadata. It reads the annotations you made in any PDF reader and turns papers into notes through templates you write. It has no built-in PDF reader and no hidden library folder.
+Trellis keeps your PDFs where they already are and fills in their metadata. Its built-in reader opens PDFs in tabs beside your library, remembers your page and shows your reading progress beside Rating. It reads annotations you made in any PDF reader and turns papers into notes through templates you write.
 
 ![Trellis main window](docs/screenshot.jpg)
 
@@ -81,7 +81,7 @@ dist/Trellis.app/Contents/MacOS/TrellisApp
 
 | Keys | Action |
 | --- | --- |
-| <kbd>Return</kbd> | Open the PDF |
+| <kbd>Return</kbd> | Open the PDF in a tab |
 | <kbd>Space</kbd> | Quick Look |
 | <kbd>Delete</kbd> | Delete the selected papers |
 | <kbd>⌘F</kbd> | Search |
@@ -93,6 +93,9 @@ dist/Trellis.app/Contents/MacOS/TrellisApp
 | <kbd>⌥⌘C</kbd> | Copy BibTeX |
 | <kbd>⌘E</kbd> | Export notes |
 | <kbd>⌥⌘S</kbd> / <kbd>⌥⌘I</kbd> | Toggle the sidebar / inspector |
+| <kbd>⌘W</kbd> | Close the PDF tab |
+| <kbd>⌃Tab</kbd> / <kbd>⌃⇧Tab</kbd> | Next / previous tab |
+| <kbd>⌘1</kbd> | Show the library |
 | <kbd>⌘,</kbd> | Settings |
 
 ## Command line and Shortcuts

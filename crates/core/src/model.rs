@@ -181,6 +181,21 @@ impl PaperType {
     }
 }
 
+/// The one-based physical page currently displayed in the built-in reader.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReadingPosition {
+    pub page: u32,
+    pub total: u32,
+}
+
+impl ReadingPosition {
+    pub fn percent(self) -> u32 {
+        (100 * u64::from(self.page))
+            .checked_div(u64::from(self.total))
+            .unwrap_or(0) as u32
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Paper {
     pub id: PaperId,

@@ -7,8 +7,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use uuid::Uuid;
 
 use crate::model::{
-    Annotation, AnnotationKind, Author, Collection, CollectionId, Paper, PaperId, PaperType, Tag,
-    TagId,
+    Annotation, AnnotationKind, Author, Collection, CollectionId, Paper, PaperId, PaperType,
+    ReadingPosition, Tag, TagId,
 };
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -44,7 +44,7 @@ impl From<serde_json::Error> for Error {
     }
 }
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS papers (
@@ -73,6 +73,12 @@ CREATE TABLE IF NOT EXISTS papers (
 );
 CREATE INDEX IF NOT EXISTS papers_doi ON papers(doi);
 CREATE INDEX IF NOT EXISTS papers_citekey ON papers(citekey);
+
+CREATE TABLE IF NOT EXISTS reading_positions (
+    paper_id TEXT PRIMARY KEY REFERENCES papers(id) ON DELETE CASCADE,
+    page INTEGER NOT NULL CHECK (page BETWEEN 1 AND total),
+    total INTEGER NOT NULL CHECK (total > 0)
+);
 
 CREATE TABLE IF NOT EXISTS collections (
     id TEXT PRIMARY KEY,
@@ -154,13 +160,13 @@ impl Database {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        conn.execute_batch(SCHEMA)?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version > SCHEMA_VERSION {
             return Err(Error::Invalid(format!(
                 "this library was written by a newer Trellis (schema {version})"
             )));
         }
+        conn.execute_batch(SCHEMA)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(Self { conn })
     }
@@ -192,6 +198,41 @@ impl Database {
     }
 
     // Papers
+
+    pub fn reading_positions(&self) -> Result<std::collections::HashMap<PaperId, ReadingPosition>> {
+        // The read-only CLI can open a v1 library before the desktop app upgrades it.
+        if self
+            .conn
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
+            < 2
+        {
+            return Ok(Default::default());
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT paper_id, page, total FROM reading_positions")?;
+        let positions = stmt
+            .query_map([], |r| {
+                Ok((
+                    uuid_col(r, 0)?,
+                    ReadingPosition {
+                        page: r.get(1)?,
+                        total: r.get(2)?,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(positions)
+    }
+
+    pub fn save_reading_position(&self, id: PaperId, pos: ReadingPosition) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO reading_positions (paper_id, page, total) VALUES (?1, ?2, ?3)
+             ON CONFLICT(paper_id) DO UPDATE SET page=excluded.page, total=excluded.total",
+            params![id.to_string(), pos.page, pos.total],
+        )?;
+        Ok(())
+    }
 
     pub fn papers(&self) -> Result<Vec<Paper>> {
         let mut stmt = self
@@ -553,6 +594,36 @@ fn paper_from_row(r: &Row) -> rusqlite::Result<Result<Paper>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reading_position_survives_reopen_and_v1_libraries_start_unread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.sqlite");
+        let paper = Paper::new("A paper with a bookmark");
+        let db = Database::open(&path).unwrap();
+        db.insert_paper(&paper).unwrap();
+        db.conn
+            .execute_batch("DROP TABLE reading_positions; PRAGMA user_version=1")
+            .unwrap();
+        drop(db);
+        assert!(
+            Database::open_read_only(&path)
+                .unwrap()
+                .reading_positions()
+                .unwrap()
+                .is_empty()
+        );
+
+        let db = Database::open(&path).unwrap();
+        let pos = ReadingPosition { page: 3, total: 8 };
+        db.save_reading_position(paper.id, pos).unwrap();
+        db.update_paper(&paper).unwrap();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.reading_positions().unwrap()[&paper.id], pos);
+        db.delete_papers(&[paper.id]).unwrap();
+        assert!(db.reading_positions().unwrap().is_empty());
+    }
 
     #[test]
     fn paper_round_trip_and_cascade() {

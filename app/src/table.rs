@@ -8,6 +8,7 @@ use gpui::{
     Window, div, px,
 };
 use gpui_component::menu::PopupMenu;
+use gpui_component::progress::Progress;
 use gpui_component::table::{Column, ColumnSort, TableDelegate, TableState};
 use gpui_component::{Icon, Sizable};
 use trellis_core::library::{Sort, SortKey};
@@ -24,17 +25,19 @@ pub enum Col {
     Year,
     Source,
     Rating,
+    ReadingProgress,
     Note,
     DateAdded,
 }
 
 impl Col {
-    pub const ALL: [Col; 7] = [
+    pub const ALL: [Col; 8] = [
         Col::Title,
         Col::Authors,
         Col::Year,
         Col::Source,
         Col::Rating,
+        Col::ReadingProgress,
         Col::Note,
         Col::DateAdded,
     ];
@@ -46,6 +49,7 @@ impl Col {
             Col::Year => "year",
             Col::Source => "source",
             Col::Rating => "rating",
+            Col::ReadingProgress => "reading_progress",
             Col::Note => "note",
             Col::DateAdded => "date_added",
         }
@@ -62,18 +66,24 @@ impl Col {
             Col::Year => "Year",
             Col::Source => "Source",
             Col::Rating => "Rating",
+            Col::ReadingProgress => "Reading Progress",
             Col::Note => "Note",
             Col::DateAdded => "Date Added",
         }
     }
 
-    fn default_width(self) -> f32 {
+    fn default_width(self, compact: bool) -> f32 {
         match self {
-            Col::Title => 300.,
-            Col::Authors => 150.,
+            Col::Title if compact => 176.,
+            Col::Authors if compact => 96.,
+            Col::Source if compact => 98.,
+            Col::ReadingProgress if compact => 130.,
+            Col::Title => 240.,
+            Col::Authors => 134.,
             Col::Year => 56.,
-            Col::Source => 130.,
-            Col::Rating => 90.,
+            Col::Source => 124.,
+            Col::Rating => 80.,
+            Col::ReadingProgress => 160.,
             Col::Note => 180.,
             Col::DateAdded => 110.,
         }
@@ -86,6 +96,7 @@ impl Col {
             Col::Year => SortKey::Year,
             Col::Source => SortKey::Source,
             Col::Rating => SortKey::Rating,
+            Col::ReadingProgress => SortKey::ReadingProgress,
             Col::Note => SortKey::Note,
             Col::DateAdded => SortKey::DateAdded,
         }
@@ -100,13 +111,14 @@ pub struct Row {
     pub year: SharedString,
     pub source: SharedString,
     pub rating: u8,
+    pub reading_percent: u32,
     pub note: SharedString,
     pub added: SharedString,
     pub has_pdf: bool,
 }
 
 impl Row {
-    pub fn from_paper(p: &Paper) -> Self {
+    pub fn from_paper(p: &Paper, reading_percent: u32) -> Self {
         let added = chrono::DateTime::from_timestamp(p.date_added, 0)
             .map(|d| {
                 d.with_timezone(&chrono::Local)
@@ -121,6 +133,7 @@ impl Row {
             year: p.year.map(|y| y.to_string()).unwrap_or_default().into(),
             source: p.journal.clone().into(),
             rating: p.rating,
+            reading_percent,
             note: p.note.lines().next().unwrap_or("").to_string().into(),
             added: added.into(),
             has_pdf: p.has_pdf(),
@@ -153,6 +166,7 @@ impl Render for DragPreview {
 }
 
 pub struct PaperTable {
+    pub compact: bool,
     pub rows: Vec<Row>,
     pub columns: Vec<Col>,
     pub widths: Vec<(Col, f32)>,
@@ -165,6 +179,7 @@ pub struct PaperTable {
 impl PaperTable {
     pub fn new(workspace: WeakEntity<Workspace>) -> Self {
         Self {
+            compact: false,
             rows: Vec::new(),
             columns: vec![
                 Col::Title,
@@ -172,6 +187,7 @@ impl PaperTable {
                 Col::Year,
                 Col::Source,
                 Col::Rating,
+                Col::ReadingProgress,
             ],
             widths: Vec::new(),
             selected: Vec::new(),
@@ -186,7 +202,9 @@ impl PaperTable {
             .iter()
             .find(|(c, _)| *c == col)
             .map(|(_, w)| *w)
-            .unwrap_or(col.default_width())
+            .unwrap_or_else(|| {
+                col.default_width(self.compact && self.columns.contains(&Col::ReadingProgress))
+            })
     }
 
     pub fn row_index(&self, id: PaperId) -> Option<usize> {
@@ -268,6 +286,7 @@ impl PaperTable {
                 SortKey::Year => a.year.parse::<i32>().ok().cmp(&b.year.parse::<i32>().ok()),
                 SortKey::Source => fold(&a.source).cmp(&fold(&b.source)),
                 SortKey::Rating => a.rating.cmp(&b.rating),
+                SortKey::ReadingProgress => a.reading_percent.cmp(&b.reading_percent),
                 SortKey::Note => fold(&a.note).cmp(&fold(&b.note)),
                 SortKey::DateAdded => a.added.cmp(&b.added),
             };
@@ -466,6 +485,42 @@ fn cell_content(table: &PaperTable, row_ix: usize, col_ix: usize, cx: &App) -> g
         Col::DateAdded => cell(row.added.clone())
             .text_color(secondary)
             .into_any_element(),
+        Col::ReadingProgress if !row.has_pdf => cell("—".into()).into_any_element(),
+        Col::ReadingProgress => {
+            let id = row.id;
+            let workspace = table.workspace.clone();
+            let percent = row.reading_percent;
+            div()
+                .id(id)
+                .w_full()
+                .h_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .cursor_pointer()
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Progress::new("reading-position")
+                            .xsmall()
+                            .value(percent as f32)
+                            .color(if selected { p.on_selection } else { p.accent })
+                            .accessibility_label(format!("Reading progress for {}", row.title)),
+                    ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(secondary)
+                        .child(format!("{percent}%")),
+                )
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(ws) = workspace.upgrade() {
+                        ws.update(cx, |ws, cx| ws.open_reader(id, window, cx));
+                    }
+                })
+                .into_any_element()
+        }
         Col::Rating => {
             let rating = row.rating;
             div()

@@ -13,6 +13,7 @@ tracing.workspace = true
 # previews files. Both are system frameworks, so Trellis bundles no PDF engine.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+block2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
 objc2-pdf-kit = "0.3"

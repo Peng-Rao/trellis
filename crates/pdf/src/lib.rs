@@ -6,6 +6,8 @@
 mod macos;
 #[cfg(target_os = "macos")]
 pub mod quicklook;
+#[cfg(target_os = "macos")]
+pub mod reader;
 
 use std::path::Path;
 
@@ -28,13 +30,21 @@ pub fn probe(path: &Path, pages: usize) -> Result<PdfProbe, String> {
 /// Every supported annotation in the document, in reading order. Square and
 /// circle annotations carry a PNG of the region they mark.
 pub fn annotations(path: &Path) -> Result<Vec<Annotation>, String> {
+    annotations_with_progress(path, |_, _| {})
+}
+
+/// Reports pages scanned and total pages while extracting annotations.
+pub fn annotations_with_progress(
+    path: &Path,
+    progress: impl FnMut(usize, usize),
+) -> Result<Vec<Annotation>, String> {
     #[cfg(target_os = "macos")]
     {
-        macos::annotations(path)
+        macos::annotations(path, progress)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = path;
+        let _ = (path, progress);
         Err("PDF reading needs macOS".into())
     }
 }
@@ -80,7 +90,10 @@ mod tests {
         );
         assert_eq!(probe.title, "A method for obtaining digital signatures");
 
-        let anns = super::annotations(&path).unwrap();
+        let mut pages = Vec::new();
+        let anns = super::annotations_with_progress(&path, |done, total| pages.push((done, total)))
+            .unwrap();
+        assert_eq!(pages, [(0, 1), (1, 1)]);
         let kinds: Vec<_> = anns.iter().map(|a| a.kind).collect();
         assert_eq!(
             kinds,

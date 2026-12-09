@@ -45,3 +45,8 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# gpui-pdf 0.8.3 plus two getters (current page, page count) for reading progress.
+# See vendor/gpui-pdf/TRELLIS-PATCH.md.
+[patch.crates-io]
+gpui-pdf = { path = "vendor/gpui-pdf" }

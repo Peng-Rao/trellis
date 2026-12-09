@@ -9,7 +9,9 @@ mod inspector;
 mod jobs;
 mod library;
 mod menus;
+mod pdf_progress;
 mod picker;
+mod reader;
 mod settings_window;
 mod table;
 mod theme;
@@ -160,7 +162,8 @@ fn open_main_window(library: Entity<Library>, cx: &mut App) {
         titlebar: Some(TitlebarOptions {
             title: Some("Trellis".into()),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(20.), px(20.))),
+            // Centred in the tab title bar (`reader::TITLE_BAR_H`).
+            traffic_light_position: Some(point(px(16.), px(13.))),
         }),
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,

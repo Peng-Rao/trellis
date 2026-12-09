@@ -14,7 +14,7 @@ use trellis_core::import::PdfProbe;
 use trellis_core::model::{Annotation, AnnotationKind};
 use trellis_core::text_clean::clean_annotation_text;
 
-fn open(path: &Path) -> Result<Retained<PDFDocument>, String> {
+pub(super) fn open(path: &Path) -> Result<Retained<PDFDocument>, String> {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     unsafe { PDFDocument::initWithURL(PDFDocument::alloc(), &url) }
         .ok_or_else(|| format!("{} is not a readable PDF", path.display()))
@@ -127,11 +127,16 @@ fn markup_text(page: &PDFPage, ann: &PDFAnnotation) -> String {
     clean_annotation_text(&parts.join("\n"))
 }
 
-pub fn annotations(path: &Path) -> Result<Vec<Annotation>, String> {
+pub fn annotations(
+    path: &Path,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<Vec<Annotation>, String> {
     autoreleasepool(|_| {
         let doc = open(path)?;
         let mut out = Vec::new();
-        for index in 0..unsafe { doc.pageCount() } {
+        let total = unsafe { doc.pageCount() };
+        for index in 0..total {
+            progress(index, total);
             let Some(page) = (unsafe { doc.pageAtIndex(index) }) else {
                 continue;
             };
@@ -202,6 +207,7 @@ pub fn annotations(path: &Path) -> Result<Vec<Annotation>, String> {
             });
             out.extend(on_page);
         }
+        progress(total, total);
         Ok(out)
     })
 }
