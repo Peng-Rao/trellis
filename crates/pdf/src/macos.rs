@@ -14,7 +14,7 @@ use trellis_core::import::PdfProbe;
 use trellis_core::model::{Annotation, AnnotationKind};
 use trellis_core::text_clean::clean_annotation_text;
 
-pub(super) fn open(path: &Path) -> Result<Retained<PDFDocument>, String> {
+fn open(path: &Path) -> Result<Retained<PDFDocument>, String> {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     unsafe { PDFDocument::initWithURL(PDFDocument::alloc(), &url) }
         .ok_or_else(|| format!("{} is not a readable PDF", path.display()))

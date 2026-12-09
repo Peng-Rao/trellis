@@ -6,8 +6,6 @@
 mod macos;
 #[cfg(target_os = "macos")]
 pub mod quicklook;
-#[cfg(target_os = "macos")]
-pub mod reader;
 
 use std::path::Path;
 
