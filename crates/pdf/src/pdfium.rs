@@ -14,9 +14,12 @@ use trellis_pdfium::{lock, pdfium};
 
 const MAX_SIDE: f32 = 2400.0;
 
+/// Opens the PDF from its bytes, as the viewer does, rather than through
+/// pdfium-render's streaming file loader.
 fn open(path: &Path) -> Result<PdfDocument<'static>, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     pdfium()?
-        .load_pdf_from_file(path, None)
+        .load_pdf_from_byte_vec(bytes, None)
         .map_err(|e| format!("{} is not a readable PDF: {e:?}", path.display()))
 }
 

@@ -526,16 +526,58 @@ pub fn to_paper(entry: &Entry) -> (Paper, Vec<String>) {
     (p, keywords)
 }
 
-/// Reads JabRef/Zotero (`:path:application/pdf`) and plain path forms.
+/// Reads JabRef/Zotero (`description:path:type`, with `\:` and `\\` escaped)
+/// and plain path forms, including Windows paths with a drive letter.
 fn pdf_from_file_field(field: &str) -> Option<PathBuf> {
-    field
-        .split(';')
-        .flat_map(|part| part.split(':'))
-        .map(str::trim)
-        .find(|s| s.to_ascii_lowercase().ends_with(".pdf"))
-        .map(|s| s.replace("\\:", ":"))
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
+    split_unescaped(field, ';').into_iter().find_map(|entry| {
+        let entry = entry.trim();
+        // A plain path, e.g. `C:\papers\a.pdf` or `/papers/a.pdf`.
+        std::iter::once(unescape(entry))
+            .chain(
+                split_unescaped(entry, ':')
+                    .iter()
+                    .map(|s| unescape(s.trim())),
+            )
+            .filter(|s| s.to_ascii_lowercase().ends_with(".pdf"))
+            .map(PathBuf::from)
+            .find(|p| p.is_absolute())
+    })
+}
+
+/// Splits on `sep` where it is not escaped with a backslash.
+fn split_unescaped(s: &str, sep: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut start, mut escaped) = (0, false);
+    for (i, c) in s.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == sep {
+            parts.push(&s[start..i]);
+            start = i + c.len_utf8();
+        }
+    }
+    parts.push(&s[start..]);
+    parts
+}
+
+/// Undoes JabRef's `\:`, `\;` and `\\` escapes. Other backslashes, such as
+/// those in an unescaped Windows path, stay.
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\'
+            && let Some(&next @ (':' | ';' | '\\')) = chars.peek()
+        {
+            out.push(next);
+            chars.next();
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Which optional fields a BibTeX export writes.
@@ -754,9 +796,47 @@ mod tests {
         assert_eq!(g.title, "Über formal unentscheidbare Sätze");
         assert_eq!(g.authors[0], Author::new("Gödel", "Kurt"));
         assert_eq!(g.journal, "Monatshefte für Mathematik und Physik");
+        // A Unix path is not absolute on Windows, so it isn't linked there.
+        #[cfg(not(windows))]
         assert_eq!(
             g.pdf_path.as_deref(),
             Some(std::path::Path::new("/Users/me/papers/godel.pdf"))
+        );
+    }
+
+    #[test]
+    fn file_fields_unescape_and_drop_relative_paths() {
+        assert_eq!(split_unescaped(r"a\:b:c", ':'), [r"a\:b", "c"]);
+        assert_eq!(unescape(r"C\:\\Users\\a.pdf"), r"C:\Users\a.pdf");
+        // Relative paths can't be resolved, so they're dropped.
+        assert_eq!(pdf_from_file_field("papers/a.pdf"), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_paths_in_jabref_and_plain_form() {
+        assert_eq!(
+            pdf_from_file_field(":/Users/me/a.pdf:application/pdf"),
+            Some(PathBuf::from("/Users/me/a.pdf"))
+        );
+        assert_eq!(
+            pdf_from_file_field("/Users/me/a b.pdf"),
+            Some(PathBuf::from("/Users/me/a b.pdf"))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_keep_their_drive_letter() {
+        // Zotero and JabRef escape the drive colon and backslashes.
+        assert_eq!(
+            pdf_from_file_field(r"Full Text PDF:C\:\\Users\\me\\a.pdf:application/pdf"),
+            Some(PathBuf::from(r"C:\Users\me\a.pdf"))
+        );
+        // A plain path, as some tools write it.
+        assert_eq!(
+            pdf_from_file_field(r"C:\Users\me\a.pdf"),
+            Some(PathBuf::from(r"C:\Users\me\a.pdf"))
         );
     }
 

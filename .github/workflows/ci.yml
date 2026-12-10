@@ -69,7 +69,16 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
+
+      # A crash inside PDFium leaves no Rust backtrace; ask gdb for one.
+      - name: Backtrace a crashing PDF test
+        if: failure() && runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends gdb
+          bin=$(cargo test -p trellis-pdf --lib --locked --no-run --message-format=json \
+            | jq -r 'select(.profile.test and .target.name == "trellis_pdf") | .executable' | head -1)
+          gdb -batch -ex run -ex bt -ex "info sharedlibrary" --args "$bin" --test-threads=1
 
       - name: Package
         run: script/package.sh
