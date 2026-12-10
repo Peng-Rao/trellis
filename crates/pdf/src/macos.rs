@@ -68,6 +68,14 @@ fn kind_of(subtype: &str) -> Option<AnnotationKind> {
     })
 }
 
+/// The annotation's colour, or `None` when it has none. objc2-pdf-kit declares
+/// `-[PDFAnnotation color]` as never nil, but PDFKit returns nil for an
+/// annotation without a `/C` entry, and the binding then panics.
+fn annotation_color(ann: &PDFAnnotation) -> Option<Retained<NSColor>> {
+    // SAFETY: `color` takes no arguments and returns an NSColor or nil.
+    unsafe { objc2::msg_send![ann, color] }
+}
+
 fn hex_color(color: &NSColor) -> String {
     // PDF colors are DeviceRGB; reading them in that space keeps the values
     // the authoring app wrote.
@@ -161,7 +169,9 @@ pub fn annotations(
                 let contents = unsafe { ann.contents() }
                     .map(|s| s.to_string().trim().to_string())
                     .unwrap_or_default();
-                let color = hex_color(&*unsafe { ann.color() });
+                let color = annotation_color(&ann)
+                    .map(|c| hex_color(&c))
+                    .unwrap_or_default();
                 let (text, comment) = match kind {
                     AnnotationKind::Text | AnnotationKind::FreeText => (contents, String::new()),
                     AnnotationKind::Square | AnnotationKind::Circle => (String::new(), contents),

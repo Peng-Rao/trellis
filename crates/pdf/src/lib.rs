@@ -21,9 +21,23 @@ use macos as backend;
 #[cfg(not(target_os = "macos"))]
 use pdfium as backend;
 
+/// Runs `read` and turns a panic inside it into an error. PDFKit, PDFium and
+/// their Rust bindings meet every kind of PDF; one that trips them must fail
+/// that file, not take the app down.
+fn guarded<T>(path: &Path, read: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).unwrap_or_else(|panic| {
+        let why = panic
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown error".into());
+        Err(format!("couldn’t read {}: {why}", path.display()))
+    })
+}
+
 /// Reads the document's title and author and the text of its first `pages`.
 pub fn probe(path: &Path, pages: usize) -> Result<PdfProbe, String> {
-    backend::probe(path, pages)
+    guarded(path, || backend::probe(path, pages))
 }
 
 /// Every supported annotation in the document, in reading order. Square and
@@ -37,7 +51,7 @@ pub fn annotations_with_progress(
     path: &Path,
     progress: impl FnMut(usize, usize),
 ) -> Result<Vec<Annotation>, String> {
-    backend::annotations(path, progress)
+    guarded(path, || backend::annotations(path, progress))
 }
 
 /// The file's modification time, which decides whether annotations are stale.
@@ -141,6 +155,16 @@ mod tests {
     #[test]
     fn pdfkit_reads_info_annotations_and_region_images() {
         check(super::macos::probe, |p, f| super::macos::annotations(p, f));
+    }
+
+    #[test]
+    fn a_panic_while_reading_becomes_an_error() {
+        let path = Path::new("broken.pdf");
+        let err = super::guarded::<()>(path, || panic!("unexpected NULL")).unwrap_err();
+        assert!(
+            err.contains("broken.pdf") && err.contains("unexpected NULL"),
+            "{err}"
+        );
     }
 
     /// Needs PDFium: run `script/fetch-pdfium.sh` first.
