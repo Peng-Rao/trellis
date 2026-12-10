@@ -3,6 +3,21 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## [0.1.1] - 2026-12-10
+
+### Fixed
+- The inspector no longer clips a long title or abstract the first time a paper is selected.
+
+### Download
+
+| Platform | Installer | Archive |
+| --- | --- | --- |
+| macOS 14+ (Apple silicon) | `Trellis-0.1.1-macos-arm64.dmg`: open it and drag Trellis to Applications | `Trellis-0.1.1-macos-arm64.zip` |
+| Linux x64 (Debian, Ubuntu) | `trellis_0.1.1_amd64.deb`: `sudo apt install ./trellis_0.1.1_amd64.deb` | `Trellis-0.1.1-linux-x64.tar.gz` |
+| Windows 10/11 x64 | `Trellis-0.1.1-windows-x64-setup.exe` | `Trellis-0.1.1-windows-x64.zip` |
+
+The builds are not code-signed yet: on macOS, right-click Trellis and choose **Open** the first time; on Windows, choose **More info → Run anyway** in SmartScreen. `SHA256SUMS.txt` lists every file's checksum.
+
 ## [0.1.0] - 2026-12-10
 
 The first release of Trellis, a lightweight reference manager for macOS, Linux and Windows.
