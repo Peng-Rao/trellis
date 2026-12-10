@@ -146,15 +146,17 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 ### Download
 
-Every CI run on `main` builds Trellis for each platform. Open the latest [CI run](https://github.com/Peng-Rao/trellis/actions/workflows/ci.yml) and download its artifact:
+Get the latest version from the [Releases page](https://github.com/Peng-Rao/trellis/releases/latest):
 
-| Platform | Artifact | Contents |
+| Platform | Installer | Archive |
 | --- | --- | --- |
-| macOS 14+ on Apple silicon | `Trellis-macOS` | `Trellis.app` |
-| Linux x64 (X11 or Wayland) | `Trellis-Linux` | `Trellis/` with `TrellisApp`, `trellis` and `libpdfium.so` |
-| Windows 10/11 x64 | `Trellis-Windows` | `Trellis\` with `TrellisApp.exe`, `trellis.exe` and `pdfium.dll` |
+| macOS 14+ on Apple silicon | `Trellis-<version>-macos-arm64.dmg`: open it and drag Trellis to Applications | `Trellis-<version>-macos-arm64.zip` |
+| Linux x64 (Debian, Ubuntu) | `trellis_<version>_amd64.deb`: `sudo apt install ./trellis_<version>_amd64.deb` | `Trellis-<version>-linux-x64.tar.gz` |
+| Windows 10/11 x64 | `Trellis-<version>-windows-x64-setup.exe` | `Trellis-<version>-windows-x64.zip` |
 
-On Linux and Windows, keep the files together and run `TrellisApp`: it loads PDFium from its own folder. The builds are unsigned, so macOS Gatekeeper and Windows SmartScreen ask before the first launch.
+The `.deb` installs to `/opt/trellis`, adds Trellis to the application menu and puts `trellis` on your PATH. The Windows installer adds Trellis to the Start menu and can be removed from **Settings → Apps**. With the archives, keep the files together and run `TrellisApp`: it loads PDFium from its own folder.
+
+The builds are not code-signed yet. On macOS, right-click Trellis and choose **Open** the first time; on Windows, choose **More info → Run anyway** in SmartScreen. Every CI run on `main` also uploads the same packages as [build artifacts](https://github.com/Peng-Rao/trellis/actions/workflows/ci.yml).
 
 ### Build from source
 
@@ -173,7 +175,7 @@ cd trellis
 script/package.sh         # release build into dist/ for this system
 ```
 
-`script/package.sh` downloads the pinned PDFium build for your platform (`script/fetch-pdfium.sh`, with a checksum check), builds in release mode and writes `dist/Trellis-macos-arm64.zip`, `dist/Trellis-linux-x64.tar.gz` or `dist/Trellis-windows-x64.zip`. On macOS, `script/bundle.sh` builds just `dist/Trellis.app` (add `--debug` for a faster build).
+`script/package.sh` downloads the pinned PDFium build for your platform (`script/fetch-pdfium.sh`, with a checksum check), builds in release mode and writes this platform's installer and archive into `dist/` (the Windows installer needs [Inno Setup](https://jrsoftware.org/isinfo.php)). On macOS, `script/bundle.sh` builds just `dist/Trellis.app` (add `--debug` for a faster build).
 
 For development, `cargo run -p trellis-app` works on every platform once `script/fetch-pdfium.sh` has run.
 

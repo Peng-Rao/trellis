@@ -1,0 +1,43 @@
+# Changelog
+
+All notable changes to Trellis are recorded here. Versions follow
+[Semantic Versioning](https://semver.org).
+
+## [0.1.0] - 2026-12-10
+
+The first release of Trellis, a lightweight reference manager for macOS, Linux and Windows.
+
+### Download
+
+| Platform | Installer | Archive |
+| --- | --- | --- |
+| macOS 14+ (Apple silicon) | `Trellis-0.1.0-macos-arm64.dmg`: open it and drag Trellis to Applications | `Trellis-0.1.0-macos-arm64.zip` |
+| Linux x64 (Debian, Ubuntu) | `trellis_0.1.0_amd64.deb`: `sudo apt install ./trellis_0.1.0_amd64.deb` | `Trellis-0.1.0-linux-x64.tar.gz` |
+| Windows 10/11 x64 | `Trellis-0.1.0-windows-x64-setup.exe` | `Trellis-0.1.0-windows-x64.zip` |
+
+The builds are not code-signed yet: on macOS, right-click Trellis and choose **Open** the first time; on Windows, choose **More info → Run anyway** in SmartScreen. `SHA256SUMS.txt` lists every file's checksum.
+
+### Library
+- Three-column window: sidebar, paper table and inspector.
+- Smart views (All Papers, Unfiled, Missing DOI, Missing PDF), collections nested up to three levels, and coloured tags; file papers by dragging.
+- Sortable, resizable columns, including Rating and Reading Progress; columns fit the window.
+- Search by title, author, source, year or citekey, ignoring accents.
+
+### Adding papers
+- Import PDFs, folders, BibTeX and RIS files by dropping them on the window.
+- Add papers from a DOI, an arXiv id or an ISBN, or by hand.
+- Metadata from Crossref, OpenAlex, Semantic Scholar, arXiv and DataCite (plus Open Library and Google Books for ISBNs), merged field by field and checked against the PDF's own title.
+- One-step migration from Zotero.
+
+### Reading
+- PDFs open in tabs beside the library, at the page where you stopped, rendered with PDFium.
+- The PDF's outline, find-in-PDF, and reading progress in the table, under each tab and in the reader.
+- Select text or double-click a word to highlight it in one of eight colours or attach a note; click a highlight to edit or delete it. Highlights are kept in the library, never written into the PDF.
+- Annotations made in any other PDF reader are read too: highlights, underlines, strikethroughs, notes, free text, squares and circles (as images).
+
+### Notes and export
+- Templates turn papers and annotations into Markdown or TextBundle notes.
+- BibTeX export with citekey patterns and selectable fields, RIS export, and copying any format to the clipboard.
+- Optional organizing of PDFs into one folder, renamed from a template.
+- The `trellis` command-line tool, `trellis://` links, and a paper picker for Apple Shortcuts.
+- Library backup to a zip file and restore.

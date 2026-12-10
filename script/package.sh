@@ -1,30 +1,45 @@
 #!/usr/bin/env bash
-# Builds a release of Trellis for this system into dist/:
-#   macOS    dist/Trellis-macos-arm64.zip   (Trellis.app, from script/bundle.sh)
-#   Linux    dist/Trellis-linux-<arch>.tar.gz
-#   Windows  dist/Trellis-windows-<arch>.zip   (run from Git Bash)
-# Each holds the app, the `trellis` CLI and the PDFium library the app loads
-# from beside itself.
+# Builds a release of Trellis for this system into dist/: an archive and an
+# installer, both holding the app, the `trellis` CLI and the PDFium library the
+# app loads from beside itself.
+#
+#   macOS    Trellis-<version>-macos-arm64.dmg     (drag to Applications)
+#            Trellis-<version>-macos-arm64.zip     (Trellis.app)
+#   Linux    trellis_<version>_<arch>.deb          (installs to /opt/trellis)
+#            Trellis-<version>-linux-<arch>.tar.gz
+#   Windows  Trellis-<version>-windows-x64-setup.exe  (Inno Setup; run from Git Bash)
+#            Trellis-<version>-windows-x64.zip
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 case "$(uname -m)" in
-    arm64 | aarch64) arch=arm64 ;;
-    *) arch=x64 ;;
+    arm64 | aarch64) arch=arm64 deb_arch=arm64 ;;
+    *) arch=x64 deb_arch=amd64 ;;
 esac
+mkdir -p dist
 
 case "$(uname -s)" in
-    Darwin)
-        script/bundle.sh
-        rm -f "dist/Trellis-macos-$arch.zip"
-        ditto -c -k --keepParent dist/Trellis.app "dist/Trellis-macos-$arch.zip"
-        echo "Built dist/Trellis-macos-$arch.zip"
-        exit 0
-        ;;
+    Darwin) os=macos ;;
     Linux) os=linux exe= lib=libpdfium.so ;;
     MINGW* | MSYS* | CYGWIN*) os=windows exe=.exe lib=pdfium.dll ;;
     *) echo "unsupported system: $(uname -s)" >&2; exit 1 ;;
 esac
+base="Trellis-$version-$os-$arch"
+
+if [[ $os == macos ]]; then
+    script/bundle.sh
+    rm -f "dist/$base.zip" "dist/$base.dmg"
+    ditto -c -k --keepParent dist/Trellis.app "dist/$base.zip"
+    # A disk image with the app and a shortcut to drag it onto.
+    dmg=$(mktemp -d)
+    ditto dist/Trellis.app "$dmg/Trellis.app"
+    ln -s /Applications "$dmg/Applications"
+    hdiutil create -quiet -volname "Trellis $version" -srcfolder "$dmg" -ov -format UDZO "dist/$base.dmg"
+    rm -rf "$dmg"
+    echo "Built dist/$base.zip and dist/$base.dmg"
+    exit 0
+fi
 
 script/fetch-pdfium.sh
 cargo build --release --locked -p trellis-app -p trellis-cli
@@ -37,11 +52,48 @@ cp "vendor/pdfium/lib/$lib" "$stage/"
 cp vendor/pdfium/LICENSE "$stage/PDFium-LICENSE"
 
 if [[ $os == linux ]]; then
-    out="dist/Trellis-linux-$arch.tar.gz"
-    tar -czf "$out" -C dist Trellis
+    tar -czf "dist/$base.tar.gz" -C dist Trellis
+
+    # A .deb that installs to /opt/trellis, with a menu entry and `trellis`
+    # on the PATH.
+    root=$(mktemp -d)/trellis
+    mkdir -p "$root/opt" "$root/usr/bin" "$root/usr/share/applications" \
+        "$root/usr/share/icons/hicolor/512x512/apps" "$root/DEBIAN"
+    cp -r "$stage" "$root/opt/trellis"
+    ln -s /opt/trellis/TrellisApp "$root/usr/bin/trellis-app"
+    ln -s /opt/trellis/trellis "$root/usr/bin/trellis"
+    cp assets/linux/trellis.desktop "$root/usr/share/applications/"
+    cp assets/linux/trellis.png "$root/usr/share/icons/hicolor/512x512/apps/trellis.png"
+    cat > "$root/DEBIAN/control" <<EOF
+Package: trellis
+Version: $version
+Architecture: $deb_arch
+Maintainer: Trellis <https://github.com/Peng-Rao/trellis>
+Homepage: https://github.com/Peng-Rao/trellis
+Section: science
+Priority: optional
+Depends: libc6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libxcb1, libx11-xcb1, libfontconfig1, libfreetype6, libvulkan1
+Installed-Size: $(du -sk "$root/opt" | cut -f1)
+Description: Lightweight reference manager
+ Trellis keeps your PDFs where they already are, fills in their metadata,
+ opens papers in tabs with your reading progress, and turns highlights and
+ notes into Markdown through templates.
+EOF
+    deb="dist/trellis_${version}_${deb_arch}.deb"
+    dpkg-deb --root-owner-group --build "$root" "$deb" >/dev/null
+    echo "Built dist/$base.tar.gz and $deb"
 else
-    out="dist/Trellis-windows-$arch.zip"
-    rm -f "$out"
-    powershell -NoProfile -Command "Compress-Archive -Path dist/Trellis -DestinationPath '$out'"
+    rm -f "dist/$base.zip"
+    powershell -NoProfile -Command "Compress-Archive -Path dist/Trellis -DestinationPath 'dist/$base.zip'"
+
+    # The setup program, compiled by Inno Setup. Git Bash would rewrite the
+    # /D switches as paths, so argument conversion is off for this call.
+    iscc=$(command -v iscc || command -v ISCC.exe || echo "/c/Program Files (x86)/Inno Setup 6/ISCC.exe")
+    MSYS2_ARG_CONV_EXCL='*' "$iscc" /Q \
+        "/DAppVersion=$version" \
+        "/DSourceDir=$(cygpath -w "$PWD/$stage")" \
+        "/DOutputDir=$(cygpath -w "$PWD/dist")" \
+        "/DOutputName=$base-setup" \
+        "$(cygpath -w "$PWD/assets/windows/trellis.iss")"
+    echo "Built dist/$base.zip and dist/$base-setup.exe"
 fi
-echo "Built $out"

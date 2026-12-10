@@ -22,6 +22,10 @@ tracing-subscriber.workspace = true
 futures = "0.3"
 gpui-pdf = { version = "=0.8.3", features = ["search"] }
 
+# Embeds the icon in the Windows executable (see build.rs).
+[build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
+
 # Moving files to the trash on Linux and Windows (macOS asks Finder).
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 trash = "5.4"

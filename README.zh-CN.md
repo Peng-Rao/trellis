@@ -146,15 +146,17 @@ Trellis 专注于日常的阅读和引用，舍弃了大多数人从不使用的
 
 ### 下载
 
-`main` 分支上的每次 CI 运行都会为各平台构建 Trellis。打开最新的 [CI 运行](https://github.com/Peng-Rao/trellis/actions/workflows/ci.yml)，下载对应的构建产物：
+从 [Releases 页面](https://github.com/Peng-Rao/trellis/releases/latest) 获取最新版本：
 
-| 平台 | 构建产物 | 内容 |
+| 平台 | 安装程序 | 压缩包 |
 | --- | --- | --- |
-| macOS 14+（Apple 芯片） | `Trellis-macOS` | `Trellis.app` |
-| Linux x64（X11 或 Wayland） | `Trellis-Linux` | `Trellis/`，内含 `TrellisApp`、`trellis` 和 `libpdfium.so` |
-| Windows 10/11 x64 | `Trellis-Windows` | `Trellis\`，内含 `TrellisApp.exe`、`trellis.exe` 和 `pdfium.dll` |
+| macOS 14+（Apple 芯片） | `Trellis-<版本>-macos-arm64.dmg`：打开后把 Trellis 拖到“应用程序” | `Trellis-<版本>-macos-arm64.zip` |
+| Linux x64（Debian、Ubuntu） | `trellis_<版本>_amd64.deb`：`sudo apt install ./trellis_<版本>_amd64.deb` | `Trellis-<版本>-linux-x64.tar.gz` |
+| Windows 10/11 x64 | `Trellis-<版本>-windows-x64-setup.exe` | `Trellis-<版本>-windows-x64.zip` |
 
-在 Linux 和 Windows 上，请把这些文件放在一起再运行 `TrellisApp`：它会从自己所在的文件夹加载 PDFium。这些构建没有签名，因此首次启动时 macOS 的门禁（Gatekeeper）和 Windows 的 SmartScreen 会弹出询问。
+`.deb` 会安装到 `/opt/trellis`，把 Trellis 加入应用程序菜单，并把 `trellis` 加入 PATH。Windows 安装程序会把 Trellis 加入开始菜单，可在**设置 → 应用**中卸载。使用压缩包时，请把文件放在一起再运行 `TrellisApp`：它会从自己所在的文件夹加载 PDFium。
+
+这些构建暂未签名。在 macOS 上，首次打开时请右键点按 Trellis 并选择**打开**；在 Windows 上，请在 SmartScreen 中选择**更多信息 → 仍要运行**。`main` 分支上的每次 CI 运行也会把同样的安装包作为[构建产物](https://github.com/Peng-Rao/trellis/actions/workflows/ci.yml)上传。
 
 ### 从源码构建
 
@@ -173,7 +175,7 @@ cd trellis
 script/package.sh         # 为当前系统进行发布构建，输出到 dist/
 ```
 
-`script/package.sh` 会为你的平台下载固定版本的 PDFium（通过 `script/fetch-pdfium.sh`，并校验校验和），以发布模式构建，并生成 `dist/Trellis-macos-arm64.zip`、`dist/Trellis-linux-x64.tar.gz` 或 `dist/Trellis-windows-x64.zip`。在 macOS 上，`script/bundle.sh` 只构建 `dist/Trellis.app`（加上 `--debug` 构建更快）。
+`script/package.sh` 会为你的平台下载固定版本的 PDFium（通过 `script/fetch-pdfium.sh`，并校验校验和），以发布模式构建，并把当前平台的安装程序和压缩包输出到 `dist/`（Windows 安装程序需要 [Inno Setup](https://jrsoftware.org/isinfo.php)）。在 macOS 上，`script/bundle.sh` 只构建 `dist/Trellis.app`（加上 `--debug` 构建更快）。
 
 开发时，只要运行过一次 `script/fetch-pdfium.sh`，就可以在任意平台上用 `cargo run -p trellis-app` 启动。
 

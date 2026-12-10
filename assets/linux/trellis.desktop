@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Trellis
+GenericName=Reference Manager
+Comment=Read, annotate and cite your papers
+Exec=/opt/trellis/TrellisApp %U
+Icon=trellis
+Terminal=false
+Categories=Office;Education;Science;
+MimeType=application/pdf;x-scheme-handler/trellis;
+StartupWMClass=TrellisApp
