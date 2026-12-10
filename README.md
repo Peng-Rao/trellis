@@ -275,7 +275,3 @@ script/icon.sh                                  # re-render AppIcon.icns from as
 ```
 
 CI runs Clippy, the tests and a release package on macOS, Linux and Windows for every push and pull request (plus the formatting check on Linux), and uploads each platform's package as an artifact.
-
-## Acknowledgements
-
-Trellis is an independent reimplementation inspired by [Lattice](https://github.com/stringer07/Lattice_release), a native Swift reference manager for macOS. Its feature set and three-column design follow Lattice. Trellis shares no code with it.
