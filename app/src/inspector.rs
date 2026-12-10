@@ -184,12 +184,30 @@ impl Inspector {
         }
         let same_paper = self.loaded.is_some_and(|(id, _)| id == p.id);
         self.loaded = Some(stamp);
+        let mut areas = Vec::new();
         for (field, state) in &self.fields {
             if same_paper && state.focused(window, cx) {
                 continue;
             }
-            state.set(value_of(&p, *field), window, cx);
+            let value = value_of(&p, *field);
+            if let FieldState::Area(area) = state {
+                areas.push((area.clone(), value.clone()));
+            }
+            state.set(value, window, cx);
         }
+        // An auto-growing text area that hasn't been laid out yet doesn't know
+        // its width, so its first frame sizes it as if nothing wrapped and a
+        // long title or abstract is clipped. Setting the value again once it
+        // has a layout makes it measure the wrapped text.
+        cx.on_next_frame(window, move |_, window, cx| {
+            for (area, value) in areas {
+                let state = area.read(cx);
+                if state.focus_handle(cx).is_focused(window) || state.value() != value.as_str() {
+                    continue;
+                }
+                area.update(cx, |a, cx| a.set_value(value, window, cx));
+            }
+        });
     }
 
     fn commit(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
