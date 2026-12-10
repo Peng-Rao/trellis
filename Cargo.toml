@@ -47,6 +47,16 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 
+# CI's clippy and tests: dependencies unoptimized (the dev profile optimizes
+# them so the app runs smoothly) and little debug info, which compiles and
+# links much faster. `cargo test --profile ci` uses it locally too.
+[profile.ci]
+inherits = "dev"
+debug = "line-tables-only"
+
+[profile.ci.package."*"]
+opt-level = 0
+
 # gpui-pdf 0.8.3 plus two getters (current page, page count) for reading progress.
 # See vendor/gpui-pdf/TRELLIS-PATCH.md.
 [patch.crates-io]

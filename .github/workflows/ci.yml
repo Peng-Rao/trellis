@@ -45,7 +45,11 @@ jobs:
         with:
           components: clippy, rustfmt
 
+      # Save the build cache even when a step fails, so the next run doesn't
+      # start cold.
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
 
       # GPUI's Linux backend (X11 and Wayland) links against these.
       - name: Install Linux libraries
@@ -66,24 +70,27 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --profile ci -- -D warnings
 
       - name: Test
-        run: cargo test --workspace --locked --no-fail-fast
+        run: cargo test --workspace --locked --profile ci --no-fail-fast
 
       # A crash inside PDFium leaves no Rust backtrace; ask gdb for one.
       - name: Backtrace a crashing PDF test
         if: failure() && runner.os == 'Linux'
         run: |
           sudo apt-get install -y --no-install-recommends gdb
-          bin=$(cargo test -p trellis-pdf --lib --locked --no-run --message-format=json \
+          bin=$(cargo test -p trellis-pdf --lib --locked --profile ci --no-run --message-format=json \
             | jq -r 'select(.profile.test and .target.name == "trellis_pdf") | .executable' | head -1)
           gdb -batch -ex run -ex bt -ex "info sharedlibrary" --args "$bin" --test-threads=1
 
+      # Release builds are slow, so packages are built for main, not for PRs.
       - name: Package
+        if: github.event_name != 'pull_request'
         run: script/package.sh
 
       - name: Upload package
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: Trellis-${{ matrix.name }}
