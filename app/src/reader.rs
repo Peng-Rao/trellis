@@ -25,8 +25,8 @@ use crate::workspace::Workspace;
 /// Height of the title bar that holds the tabs. `main.rs` places the traffic
 /// lights so they sit centred in it.
 pub const TITLE_BAR_H: f32 = 40.;
-/// Where the first tab starts, clear of the traffic lights.
-const TABS_LEFT: f32 = 84.;
+/// Where the first tab starts: clear of the traffic lights on macOS.
+const TABS_LEFT: f32 = if cfg!(target_os = "macos") { 84. } else { 8. };
 /// How often an open tab's page is read back from the viewer.
 const TRACK_EVERY: Duration = Duration::from_millis(300);
 /// How often to retry restoring the saved page while the viewer lays out.
@@ -111,12 +111,7 @@ impl Workspace {
                 Rc::new(|| 1.0),
                 cx,
             );
-            view.set_on_open_external(Rc::new(move |_, _| {
-                std::process::Command::new("open")
-                    .arg(&external)
-                    .spawn()
-                    .ok();
-            }));
+            view.set_on_open_external(Rc::new(move |_, cx| cx.open_with_system(&external)));
             crate::highlights::connect(&mut view, ws, id, cx);
             view
         });

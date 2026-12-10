@@ -1,4 +1,4 @@
-use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
+use gpui::{Action, App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
 
 gpui::actions!(
     trellis,
@@ -49,41 +49,61 @@ gpui::actions!(
     ]
 );
 
-/// Key bindings (macOS only, so `cmd-`). Paper actions are scoped to the
-/// table so typing in a field never deletes or opens a paper.
+/// ⌘ on macOS, Ctrl on Linux and Windows.
+const SECONDARY: &str = if cfg!(target_os = "macos") {
+    "cmd"
+} else {
+    "ctrl"
+};
+
+/// A binding whose `secondary-` stands for [`SECONDARY`]. (GPUI only resolves
+/// `secondary` when told the OS, which `KeyBinding::new` is not.) The few
+/// strings this builds live for the whole run, so they are leaked.
+fn bind<A: Action>(keys: &str, action: A, context: Option<&str>) -> KeyBinding {
+    let keys: &'static str = Box::leak(keys.replace("secondary", SECONDARY).into_boxed_str());
+    KeyBinding::new(keys, action, context)
+}
+
+/// Key bindings. Paper actions are scoped to the table so typing in a field
+/// never deletes or opens a paper.
 pub fn bindings() -> Vec<KeyBinding> {
-    vec![
-        KeyBinding::new("cmd-,", OpenSettings, None),
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-h", Hide, None),
-        KeyBinding::new("cmd-alt-h", HideOthers, None),
-        KeyBinding::new("cmd-m", Minimize, None),
-        KeyBinding::new("cmd-o", ImportFiles, None),
-        KeyBinding::new("cmd-shift-d", AddByDoi, None),
-        KeyBinding::new("cmd-n", ManualAdd, None),
-        KeyBinding::new("cmd-e", ExportNotes, None),
-        KeyBinding::new("cmd-shift-b", ExportBibtex, None),
-        KeyBinding::new("cmd-shift-c", CopyMarkdown, None),
-        KeyBinding::new("cmd-alt-c", CopyBibtex, None),
-        KeyBinding::new("cmd-f", FocusSearch, None),
-        KeyBinding::new("cmd-alt-s", ToggleSidebar, None),
-        KeyBinding::new("cmd-alt-i", ToggleInspector, None),
-        KeyBinding::new("cmd-shift-n", NewCollection, None),
-        KeyBinding::new("cmd-r", RefreshMetadata, None),
-        KeyBinding::new("cmd-shift-r", RevealPdf, None),
-        KeyBinding::new("cmd-w", CloseTab, None),
+    let mut bindings = vec![
+        bind("secondary-,", OpenSettings, None),
+        bind("secondary-q", Quit, None),
+        bind("secondary-m", Minimize, None),
+        bind("secondary-o", ImportFiles, None),
+        bind("secondary-shift-d", AddByDoi, None),
+        bind("secondary-n", ManualAdd, None),
+        bind("secondary-e", ExportNotes, None),
+        bind("secondary-shift-b", ExportBibtex, None),
+        bind("secondary-shift-c", CopyMarkdown, None),
+        bind("secondary-alt-c", CopyBibtex, None),
+        bind("secondary-f", FocusSearch, None),
+        bind("secondary-alt-s", ToggleSidebar, None),
+        bind("secondary-alt-i", ToggleInspector, None),
+        bind("secondary-shift-n", NewCollection, None),
+        bind("secondary-r", RefreshMetadata, None),
+        bind("secondary-shift-r", RevealPdf, None),
+        bind("secondary-w", CloseTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PrevTab, None),
-        KeyBinding::new("cmd-shift-]", NextTab, None),
-        KeyBinding::new("cmd-shift-[", PrevTab, None),
-        KeyBinding::new("cmd-1", ShowLibrary, None),
+        bind("secondary-shift-]", NextTab, None),
+        bind("secondary-shift-[", PrevTab, None),
+        bind("secondary-1", ShowLibrary, None),
         KeyBinding::new("enter", OpenPdf, Some("PaperTable")),
         KeyBinding::new("space", QuickLook, Some("PaperTable")),
         KeyBinding::new("backspace", DeletePapers, Some("PaperTable")),
         KeyBinding::new("delete", DeletePapers, Some("PaperTable")),
-        KeyBinding::new("cmd-backspace", DeletePapers, Some("PaperTable")),
-        KeyBinding::new("cmd-a", SelectAllPapers, Some("PaperTable")),
-    ]
+        bind("secondary-backspace", DeletePapers, Some("PaperTable")),
+        bind("secondary-a", SelectAllPapers, Some("PaperTable")),
+    ];
+    if cfg!(target_os = "macos") {
+        bindings.extend([
+            KeyBinding::new("cmd-h", Hide, None),
+            KeyBinding::new("cmd-alt-h", HideOthers, None),
+        ]);
+    }
+    bindings
 }
 
 pub fn menus() -> Vec<Menu> {

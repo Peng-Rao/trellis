@@ -296,7 +296,10 @@ impl Workspace {
                 .paper(id)
                 .and_then(|p| p.pdf_path.clone())
             {
+                #[cfg(target_os = "macos")]
                 trellis_pdf::quicklook::update_if_visible(&path);
+                #[cfg(not(target_os = "macos"))]
+                let _ = path;
             }
             self.refresh_annotations_if_stale(id, cx);
         }
@@ -426,12 +429,7 @@ impl Workspace {
             match p.pdf_path.as_ref().filter(|path| path.is_file()) {
                 Some(path) => {
                     if let Some(app) = &reader {
-                        if let Err(e) = std::process::Command::new("open")
-                            .arg("-a")
-                            .arg(app)
-                            .arg(path)
-                            .spawn()
-                        {
+                        if let Err(e) = open_with(app, path) {
                             notify_error(window, cx, format!("Could not open the PDF: {e}"));
                         }
                     } else {
@@ -460,10 +458,14 @@ impl Workspace {
             return;
         };
         match p.pdf_path.as_ref().filter(|path| path.is_file()) {
+            #[cfg(target_os = "macos")]
             Some(path) => {
                 trellis_pdf::quicklook::toggle(path);
                 self.refresh_annotations(p.id, cx);
             }
+            // No Quick Look elsewhere: preview in a tab instead.
+            #[cfg(not(target_os = "macos"))]
+            Some(_) => self.open_reader(p.id, window, cx),
             None => notify_error(window, cx, "This paper has no PDF, or its PDF has moved."),
         }
     }
@@ -1712,7 +1714,27 @@ fn dirs_home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
+/// Opens `path` with the reader the user chose: an app bundle on macOS, a
+/// program elsewhere.
+fn open_with(app: &std::path::Path, path: &std::path::Path) -> std::io::Result<()> {
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut cmd = std::process::Command::new("open");
+        cmd.arg("-a").arg(app);
+        cmd
+    } else {
+        std::process::Command::new(app)
+    };
+    cmd.arg(path).spawn().map(|_| ())
+}
+
+/// Moves a file to the Recycle Bin or the desktop's trash.
+#[cfg(not(target_os = "macos"))]
+fn trash(path: &std::path::Path) -> std::io::Result<()> {
+    trash::delete(path).map_err(std::io::Error::other)
+}
+
 /// Moves a file to the Trash through Finder, so it can be put back.
+#[cfg(target_os = "macos")]
 fn trash(path: &std::path::Path) -> std::io::Result<()> {
     let script = format!(
         "tell application \"Finder\" to delete POSIX file \"{}\"",

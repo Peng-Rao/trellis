@@ -2,89 +2,207 @@
 
 # Trellis
 
+**English** | [简体中文](README.zh-CN.md)
+
 [![CI](https://github.com/Peng-Rao/trellis/actions/workflows/ci.yml/badge.svg)](https://github.com/Peng-Rao/trellis/actions/workflows/ci.yml)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)
+![Linux](https://img.shields.io/badge/Linux-x64-black?logo=linux)
+![Windows](https://img.shields.io/badge/Windows-x64-black?logo=windows)
 ![Rust 2024](https://img.shields.io/badge/Rust-2024_edition-orange?logo=rust)
 
-**A lightweight reference manager for macOS, written in Rust on [GPUI](https://www.gpui.rs).**
+**A lightweight reference manager for macOS, Linux and Windows, written in Rust on [GPUI](https://www.gpui.rs).**
 
-Trellis keeps your PDFs where they already are and fills in their metadata. Its built-in reader opens PDFs in tabs beside your library, remembers your page, shows your reading progress beside Rating, and lets you highlight text and add notes, kept in your library rather than written into the PDF. It reads annotations you made in any PDF reader and turns papers into notes through templates you write.
+Trellis keeps your PDFs where they already are and fills in their metadata. Papers open in tabs beside your library, at the page where you stopped. Select text to highlight it or write a note; Trellis also reads the annotations you made in any other PDF reader, and turns papers and annotations into Markdown notes through templates you write.
 
-![Trellis main window](docs/screenshot.jpg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/library.png">
+  <img src="docs/screenshots/library-light.png" alt="The Trellis library: sidebar, paper table with reading progress, and the inspector">
+</picture>
+
+> The screenshots use sample data: the papers that `trellis seed-demo` adds, and a made-up paper.
+
+## Overview
+
+- **Your files stay where they are.** Trellis links to PDFs in your own folders. It can organize them into one folder for you, but only when you ask.
+- **Metadata fills itself in.** From a PDF, a DOI, an arXiv id or an ISBN, Trellis asks seven open services at once and merges what they know.
+- **A reader built in.** PDFs open in tabs, remember your page and show how far you've read.
+- **Highlights and notes.** Select text to highlight it in one of eight colours or attach a note. Annotations from Preview, Acrobat, Zotero or any other reader are read too.
+- **Notes the way you want them.** Templates turn a paper and its annotations into Markdown or a TextBundle. BibTeX, RIS and a command-line tool cover the rest.
+- **Small and fast.** A native Rust app with no web view and no background service, and a single SQLite file for the library.
+
+## Design principles
+
+### 1. Linked, not locked
+
+A reference manager shouldn't own your files. Trellis stores a path to each PDF, never a copy. You can rename and move them through Trellis, or keep the folder structure you already have. A missing file shows as missing instead of disappearing.
+
+### 2. Read where you manage
+
+Reading happens next to the library, not in a separate app that knows nothing about it. The reader remembers your page, the table shows your progress, and highlights appear in the inspector as soon as you make them.
+
+### 3. Lightweight by design
+
+Trellis does the everyday work of reading and citing, and leaves out what most people never use. There are no accounts, no sync service and no plug-ins.
+
+### 4. Open formats
+
+Your library is one SQLite file in a folder you can back up. Notes are plain Markdown from a template you control. BibTeX and RIS go in and out, and the `trellis` tool reads the library from scripts.
 
 ## Features
 
-### Library
-- Three-column window: sidebar, paper table and inspector.
-- Smart views: **All Papers**, **Unfiled**, **Missing DOI** and **Missing PDF**.
-- **Collections** nest up to three levels deep. Each collection can show or hide papers from its subcollections.
-- **Tags** have colors. Collections and tags can be created, renamed, recolored, deleted and reordered by dragging.
-- To file papers, drag them onto a collection or tag, or use the right-click menu.
+### 1. A three-column library
 
-### Paper table
-- Sortable, resizable columns: Title, Authors, Year, Source and Rating, plus optional Note and Date Added.
-- Select several papers with ⌘-click and ⇧-click. Batch actions are in the right-click menu.
-- Search matches title, author, source, year and citekey, and ignores accents.
-- <kbd>Return</kbd> opens the PDF, <kbd>Space</kbd> shows Quick Look, <kbd>Delete</kbd> deletes the selected papers.
+- A sidebar with smart views (**All Papers**, **Unfiled**, **Missing DOI**, **Missing PDF**), **collections** nested up to three levels deep, and coloured **tags**.
+- A paper table with sortable, resizable columns: Title, Authors, Year, Source, Rating and Reading Progress, plus optional Note and Date Added. Columns fit the window, so none hide under the inspector.
+- An inspector where every field is editable and is saved when you leave it.
+- Drag papers onto a collection or tag to file them. Drag collections to nest or reorder them.
 
-### Adding papers
-- Drop PDFs, folders (searched recursively), `.bib` or `.ris` files on the window, or press <kbd>⌘O</kbd>.
-- Add a paper from a DOI, arXiv id or ISBN, or type its details in by hand.
-- When a paper is already in the library, you choose **Skip** or **Replace**, optionally for the whole import.
-- Papers added while a collection or tag is selected go into it.
+### 2. Many ways in
 
-### Metadata
-- Trellis reads the PDF's document info and scans its first pages for a DOI, arXiv id or ISBN.
-- It then asks **Crossref, OpenAlex, Semantic Scholar, arXiv and DataCite** at the same time, plus **Open Library and Google Books** for ISBNs, and merges the answers field by field.
-- If the record found doesn't match the PDF's own title, it is rejected, so a DOI from a cited paper is not taken for the paper itself.
+- Drop PDFs, whole folders (searched recursively), `.bib` or `.ris` files on the window, or press <kbd>⌘O</kbd>.
+- Add a paper from a DOI, an arXiv id or an ISBN, or type its details in by hand.
+- Move from **Zotero** in one step: items, collections, tags and PDF attachments.
+- When a paper is already in the library, choose **Skip** or **Replace**, once or for the whole import.
 
-### Annotations
-- Reads highlights, underlines, strikethroughs, sticky notes, free text, squares and circles through PDFKit.
-- Square and circle annotations are rendered as images, which works well for figures and tables.
-- Annotations are read again whenever the PDF changes on disk.
+### 3. Automatic metadata
 
-### Export
-- Two editable templates, one for the paper and one for each annotation. `{{var}}` substitutes a value, `{{#var}}…{{/var}}` renders only when the value is set, and `{{^var}}…{{/var}}` only when it is empty.
-- Notes export as `.md`, or as `.textbundle` when they include annotation images.
-- BibTeX export uses citekey patterns (`{auth}:{year}`, `{Auth}{year}`, `{auth}{title}`, …) and lets you choose which fields to include.
-- Also RIS export, and copying any of these formats to the clipboard.
+- Trellis reads the PDF's document info and scans its first pages for a DOI, an arXiv id or an ISBN.
+- It asks **Crossref, OpenAlex, Semantic Scholar, arXiv and DataCite** at the same time, plus **Open Library and Google Books** for ISBNs, and merges the answers field by field.
+- A record whose title doesn't match the PDF's own title is rejected, so a DOI copied from a cited paper isn't mistaken for the paper itself.
 
-### Files
-- PDFs stay linked where they are. You can open them in the reader you choose, reveal them in Finder, or replace them.
-- Optionally, Trellis copies or moves PDFs into one folder (an iCloud Drive or Dropbox folder works), sorted into subfolders by year, collection or author initial, and renames them from a template.
+### 4. A reader in tabs
 
-### Automation, backup and migration
-- The `trellis` command-line tool, a paper picker for Shortcuts, and `trellis://paper/<id>` links.
-- Back up the library to a zip file and restore it.
-- One-step migration from **Zotero**: items, collections, tags and PDF attachments.
+![A paper open in a tab, with its outline and two highlights](docs/screenshots/reader.png)
+
+- Press <kbd>Return</kbd> or click a paper's progress bar to open it in a tab beside the library. Open as many as you like; the library tab is named after the collection you're in.
+- The PDF opens at the page where you stopped. Its outline sits on the left, and <kbd>⌘F</kbd> searches the text.
+- Rendering is done by Google's [PDFium](https://pdfium.googlesource.com/pdfium/), the engine in Chrome, so pages look the same on every platform.
+
+### 5. Highlights and notes
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/selection-menu.png" alt="Selecting text shows a menu of highlight colours, Add Note and Copy"></td>
+    <td><img src="docs/screenshots/highlight-note.png" alt="A highlight's note being written"></td>
+  </tr>
+</table>
+
+- Select text, or double-click a word, and a menu appears: pick one of eight colours to highlight it, **Add Note** to highlight it and write a note, or **Copy**.
+- Click a highlight to change its colour, edit its note or delete it.
+- Highlights are kept in your library, never written into the PDF, so the file stays exactly as it was.
+
+### 6. Annotations from any reader
+
+![The inspector's Annotations tab lists highlights with their notes](docs/screenshots/annotations.png)
+
+- Highlights, underlines, strikethroughs, sticky notes, free text, squares and circles made in any PDF reader are read whenever the PDF changes.
+- Square and circle annotations are saved as images, which works well for figures and tables.
+- The inspector's **Annotations** tab lists them in reading order next to the highlights you made in Trellis.
+
+### 7. Reading progress
+
+- The page you're on is saved as you read and shown as a bar in the table, under each tab, and in the reader's footer.
+- Sort by Reading Progress to see what you've started and what you've finished.
+
+### 8. Templates and export
+
+![The Template settings, with the note template and the annotation template](docs/screenshots/templates.png)
+
+- Two templates you can edit: one for the paper, one for each annotation. `{{var}}` inserts a value, `{{#var}}…{{/var}}` shows only when it's set, and `{{^var}}…{{/var}}` only when it's empty.
+- Notes export as Markdown, or as a TextBundle when they include annotation images.
+- BibTeX export uses citekey patterns (`{auth}:{year}`, `{Auth}{year}`, `{auth}{title}` and more) and lets you choose which fields to include. RIS export too, and any format can be copied to the clipboard.
+
+### 9. Files on your terms
+
+- Open a PDF in the built-in reader or one you choose, reveal it in Finder or your file manager, or replace it.
+- Optionally, copy or move PDFs into one folder (an iCloud Drive or Dropbox folder works), sorted by year, collection or the first author's initial, and rename them from a template.
+
+### 10. Automation and backup
+
+- The `trellis` command-line tool searches, shows, renders and exports papers, and opens them in the app.
+- `trellis://paper/<id>` links lead back to a paper, and a paper picker works with Apple Shortcuts.
+- Back up the whole library to a zip file and restore it.
+
+## Typical workflows
+
+### From a PDF to notes
+
+1. Drop the PDF on the window. Trellis finds its DOI and fills in the title, authors, journal and abstract.
+2. Press <kbd>Return</kbd> to read it in a tab. Highlight what matters and add notes as you go.
+3. Press <kbd>⇧⌘C</kbd> to copy the paper as Markdown (with its annotations, if Settings includes them), or <kbd>⌘E</kbd> to export a note file into your notes folder.
+
+### From a DOI to a citation
+
+1. Press <kbd>⇧⌘D</kbd> and paste a DOI, an arXiv id or an ISBN.
+2. File the new paper into a collection by dragging it.
+3. Press <kbd>⌥⌘C</kbd> to copy its BibTeX, or export the collection's `.bib` file for LaTeX.
+
+### Picking up where you left off
+
+1. Sort the table by **Reading Progress**.
+2. Click a half-read paper's progress bar. It opens at the page where you stopped.
 
 ## Getting started
 
-Requires **macOS 14 Sonoma** or later and **Rust 1.88** or later.
+### Download
+
+Every CI run on `main` builds Trellis for each platform. Open the latest [CI run](https://github.com/Peng-Rao/trellis/actions/workflows/ci.yml) and download its artifact:
+
+| Platform | Artifact | Contents |
+| --- | --- | --- |
+| macOS 14+ on Apple silicon | `Trellis-macOS` | `Trellis.app` |
+| Linux x64 (X11 or Wayland) | `Trellis-Linux` | `Trellis/` with `TrellisApp`, `trellis` and `libpdfium.so` |
+| Windows 10/11 x64 | `Trellis-Windows` | `Trellis\` with `TrellisApp.exe`, `trellis.exe` and `pdfium.dll` |
+
+On Linux and Windows, keep the files together and run `TrellisApp`: it loads PDFium from its own folder. The builds are unsigned, so macOS Gatekeeper and Windows SmartScreen ask before the first launch.
+
+### Build from source
+
+Requires **Rust 1.88** or later. On Linux, install GPUI's system libraries first (Debian and Ubuntu package names):
+
+```sh
+sudo apt-get install pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+  libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libvulkan1
+```
+
+Then, on any platform (from Git Bash on Windows):
 
 ```sh
 git clone https://github.com/Peng-Rao/trellis.git
 cd trellis
-script/bundle.sh          # builds dist/Trellis.app (add --debug for a faster build)
-open dist/Trellis.app
+script/package.sh         # release build into dist/ for this system
 ```
 
-The library is stored in `~/Library/Application Support/Trellis`. To experiment without touching it, point `TRELLIS_DATA_DIR` at another folder and fill it with sample papers:
+`script/package.sh` downloads the pinned PDFium build for your platform (`script/fetch-pdfium.sh`, with a checksum check), builds in release mode and writes `dist/Trellis-macos-arm64.zip`, `dist/Trellis-linux-x64.tar.gz` or `dist/Trellis-windows-x64.zip`. On macOS, `script/bundle.sh` builds just `dist/Trellis.app` (add `--debug` for a faster build).
+
+For development, `cargo run -p trellis-app` works on every platform once `script/fetch-pdfium.sh` has run.
+
+### Where the library lives
+
+| Platform | Library folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/Trellis` |
+| Linux | `~/.local/share/Trellis` (or `$XDG_DATA_HOME/Trellis`) |
+| Windows | `%APPDATA%\Trellis` |
+
+To experiment without touching it, point `TRELLIS_DATA_DIR` at another folder and fill it with sample papers:
 
 ```sh
 export TRELLIS_DATA_DIR=/tmp/trellis-dev
 cargo run -p trellis-cli -- seed-demo
-dist/Trellis.app/Contents/MacOS/TrellisApp
+cargo run -p trellis-app
 ```
 
 ## Keyboard shortcuts
 
+On Linux and Windows, use <kbd>Ctrl</kbd> where macOS uses <kbd>⌘</kbd>.
+
 | Keys | Action |
 | --- | --- |
 | <kbd>Return</kbd> | Open the PDF in a tab |
-| <kbd>Space</kbd> | Quick Look |
+| <kbd>Space</kbd> | Quick Look (a PDF tab on Linux and Windows) |
 | <kbd>Delete</kbd> | Delete the selected papers |
-| <kbd>⌘F</kbd> | Search |
+| <kbd>⌘F</kbd> | Search the library, or the PDF in a tab |
 | <kbd>⌘O</kbd> | Import files |
 | <kbd>⇧⌘D</kbd> | Add by DOI, arXiv id or ISBN |
 | <kbd>⌘N</kbd> | Add manually |
@@ -98,9 +216,9 @@ dist/Trellis.app/Contents/MacOS/TrellisApp
 | <kbd>⌘1</kbd> | Show the library |
 | <kbd>⌘,</kbd> | Settings |
 
-## Command line and Shortcuts
+## Command line
 
-The `trellis` tool sits inside the app bundle at `Trellis.app/Contents/MacOS/trellis`. It only reads the library, so it is safe to run while the app is open.
+The `trellis` tool sits beside the app: inside the bundle at `Trellis.app/Contents/MacOS/trellis` on macOS, and next to `TrellisApp` on Linux and Windows. It only reads the library, so it is safe to run while the app is open.
 
 ```sh
 trellis search attention                    # citekey, year, authors, title
@@ -113,14 +231,15 @@ trellis open vaswani:2017                   # show it in Trellis
 trellis pick --annotations                  # choose a paper in a window, print it
 ```
 
-In **Shortcuts**, add a *Run Shell Script* action that runs `trellis pick --annotations`, then send its output to Obsidian, Bear, Notion or the clipboard. The `trellisurl` template variable links back to the paper in Trellis. Templates written for Lattice can keep using `latticeurl`.
+`trellis copy` uses `pbcopy` on macOS, `clip` on Windows, and `wl-copy` or `xclip` on Linux. On macOS, add a *Run Shell Script* action that runs `trellis pick --annotations` in **Shortcuts**, then send its output to Obsidian, Bear, Notion or the clipboard. The `trellisurl` template variable links back to the paper in Trellis.
 
 ## Configuration
 
 | Variable | Purpose |
 | --- | --- |
-| `TRELLIS_DATA_DIR` | Library folder; defaults to `~/Library/Application Support/Trellis` |
-| `TRELLIS_APP` | Path of the app executable that `trellis pick` starts |
+| `TRELLIS_DATA_DIR` | Library folder; defaults to the platform's folder above |
+| `TRELLIS_APP` | Path of the app executable that `trellis pick` and `trellis open` start |
+| `TRELLIS_PDFIUM` | PDFium library, or the folder holding it, if not beside the app |
 | `TRELLIS_LOG` | Log filter for the app, e.g. `debug` |
 
 All other preferences live in the Settings window and are saved to `settings.toml` in the library folder.
@@ -130,7 +249,9 @@ All other preferences live in the Settings window and are saved to `settings.tom
 ```
 crates/core   trellis-core   Model, SQLite store, search/sort, BibTeX & RIS, metadata services,
                              templates, export, file organizing, Zotero import, backup (no GPUI)
-crates/pdf    trellis-pdf    PDFKit via objc2: text, annotations, region rendering; Quick Look
+crates/pdf    trellis-pdf    Text, annotations, region rendering: PDFKit on macOS (plus Quick
+                             Look), PDFium on Linux and Windows
+crates/pdfium trellis-pdfium Loads PDFium once per process and serializes calls into it
 crates/cli    trellis-cli    The `trellis` command-line tool
 app           trellis-app    The GPUI application (gpui-component widgets)
 vendor/gpui-pdf              The PDF viewer in the tabs: gpui-pdf, patched to render with PDFium
@@ -138,7 +259,7 @@ vendor/gpui-pdf              The PDF viewer in the tabs: gpui-pdf, patched to re
 
 - `gpui-kit` and `gpui-component` are pinned to exact versions, because GPUI is pre-1.0 and changes between minor releases.
 - Network and PDF work runs on the `blocking` thread pool and never on GPUI's executor.
-- The PDF viewer renders with Google's [PDFium](https://pdfium.googlesource.com/pdfium/), loaded at runtime from `Trellis.app/Contents/Frameworks`. `script/fetch-pdfium.sh` downloads the pinned Apple silicon build (with a checksum check) into `vendor/pdfium`; `script/bundle.sh` runs it, and development builds load the library from there.
+- PDFium is loaded at runtime: from `Trellis.app/Contents/Frameworks` on macOS, from beside `TrellisApp` on Linux and Windows. `script/fetch-pdfium.sh` downloads the pinned build for your platform into `vendor/pdfium`; the packaging scripts run it, and development builds load the library from there.
 - Each change is written to SQLite, and the in-memory library is then rebuilt from the database.
 - The app executable is `TrellisApp` rather than `Trellis`. macOS file systems are case-insensitive, so `Trellis` and the `trellis` CLI can't sit in the same folder.
 
@@ -147,13 +268,10 @@ vendor/gpui-pdf              The PDF viewer in the tabs: gpui-pdf, patched to re
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+script/fetch-pdfium.sh                          # once: PDFium for the PDF tests
 cargo test --workspace                          # unit tests; no network needed
 cargo test -p trellis-core -- --ignored         # live metadata lookups
 script/icon.sh                                  # re-render AppIcon.icns from assets/icon.svg
 ```
 
-CI runs formatting, Clippy and the tests on macOS for every push and pull request. On pushes it also builds `Trellis.app` and uploads it as an artifact.
-
-## Acknowledgements
-
-Trellis is an independent reimplementation inspired by [Lattice](https://github.com/stringer07/Lattice_release), a native Swift reference manager for macOS. Its feature set and three-column design follow Lattice. Trellis shares no code with it.
+CI runs Clippy, the tests and a release package on macOS, Linux and Windows for every push and pull request (plus the formatting check on Linux), and uploads each platform's package as an artifact.

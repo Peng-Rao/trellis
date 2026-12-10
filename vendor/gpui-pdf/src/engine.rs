@@ -3,63 +3,24 @@
 //! page sizes, rasterizing, and the raw material for the outline, links and
 //! text layer. The viewer above it is unchanged.
 //!
-//! PDFium is a dynamic library loaded at runtime. It is looked for in the
-//! directories given to [`set_pdfium_search_paths`], then next to the
-//! executable and in `../Frameworks` (a macOS app bundle), then wherever the
-//! system's loader finds it.
-//!
-//! PDFium is not thread-safe, so every call into it holds one process-wide
-//! lock. The viewer renders on background threads; they simply take turns.
+//! PDFium is loaded and locked by Trellis's `trellis-pdfium` crate, which the
+//! rest of Trellis shares: PDFium can be bound only once per process and is not
+//! thread-safe, so every call here holds its lock. The viewer renders on
+//! background threads; they simply take turns.
 
 use std::mem::ManuallyDrop;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::Arc;
 
 use gpui::RenderImage;
 use image::{Frame, RgbaImage};
-use pdfium_render::prelude::*;
+use trellis_pdfium::pdfium_render::prelude::*;
+use trellis_pdfium::{lock, pdfium};
 
 use crate::LoadError;
 
-static SEARCH_PATHS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-static PDFIUM: OnceLock<Result<Pdfium, String>> = OnceLock::new();
-static LOCK: Mutex<()> = Mutex::new(());
-
-/// Directories to look for `libpdfium.dylib` (or the platform's equivalent)
-/// in, before the default locations. Call before the first document opens.
-pub fn set_pdfium_search_paths(dirs: Vec<PathBuf>) {
-    *SEARCH_PATHS.lock().unwrap_or_else(|e| e.into_inner()) = dirs;
-}
-
-fn lock() -> MutexGuard<'static, ()> {
-    LOCK.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn pdfium() -> Result<&'static Pdfium, String> {
-    PDFIUM
-        .get_or_init(|| {
-            let mut dirs = SEARCH_PATHS.lock().map(|d| d.clone()).unwrap_or_default();
-            if let Some(dir) = std::env::current_exe()
-                .ok()
-                .and_then(|exe| exe.parent().map(PathBuf::from))
-            {
-                dirs.push(dir.clone());
-                dirs.push(dir.join("../Frameworks"));
-            }
-            for dir in dirs {
-                let path = Pdfium::pdfium_platform_library_name_at_path(&dir);
-                if path.is_file() {
-                    return Pdfium::bind_to_library(&path)
-                        .map(Pdfium::new)
-                        .map_err(|e| format!("couldn’t load {}: {e:?}", path.display()));
-                }
-            }
-            Pdfium::bind_to_system_library()
-                .map(Pdfium::new)
-                .map_err(|_| "the PDFium library (libpdfium) was not found".to_string())
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+/// Extra directories to look for PDFium in; see `trellis_pdfium`.
+pub fn set_pdfium_search_paths(dirs: Vec<std::path::PathBuf>) {
+    trellis_pdfium::set_search_paths(dirs);
 }
 
 /// A parsed PDF, shared via `Arc` with the background render tasks.

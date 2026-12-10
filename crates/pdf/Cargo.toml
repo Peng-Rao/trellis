@@ -7,9 +7,12 @@ publish.workspace = true
 
 [dependencies]
 trellis-core.workspace = true
+# PDFium reads PDFs on Linux and Windows (and in this crate's tests everywhere).
+trellis-pdfium.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
 
-# PDFKit reads text and annotations and renders annotated regions; Quick Look
-# previews files. Both are system frameworks, so Trellis bundles no PDF engine.
+# On macOS, PDFKit reads text and annotations and renders annotated regions, and
+# Quick Look previews files. Both are system frameworks.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = "0.3"

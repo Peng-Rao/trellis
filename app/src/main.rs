@@ -52,6 +52,11 @@ fn main() {
 
     let args: Vec<String> = std::env::args().collect();
     let pick = args.iter().any(|a| a == "--pick");
+    // Linux and Windows have no trellis:// handler; `trellis open` passes the
+    // link as an argument instead.
+    for url in args.iter().filter(|a| a.starts_with("trellis://")) {
+        handle_url(url.clone());
+    }
     let pick_annotations = args.iter().any(|a| a == "--annotations");
 
     let dir = data_dir();
@@ -88,15 +93,6 @@ fn main() {
         cx.on_action(|_: &OpenSettings, cx| settings_window::open(cx));
         cx.on_action(|_: &About, cx| show_about(cx));
         cx.on_action(|_: &ShowHelp, cx| open_help(cx));
-
-        // The PDF viewer renders with PDFium. A bundled app finds it in
-        // Contents/Frameworks; a development build uses script/fetch-pdfium.sh's copy.
-        if cfg!(debug_assertions) {
-            gpui_pdf::set_pdfium_search_paths(vec![PathBuf::from(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../vendor/pdfium/lib"
-            ))]);
-        }
 
         let library = Library::install(store, cx);
         open_main_window(library, cx);
@@ -169,9 +165,11 @@ fn percent_decode(s: &str) -> String {
 
 fn open_main_window(library: Entity<Library>, cx: &mut App) {
     let options = WindowOptions {
+        // On macOS the tabs share the title bar with the traffic lights; Linux
+        // and Windows keep their own title bar above the tabs.
         titlebar: Some(TitlebarOptions {
             title: Some("Trellis".into()),
-            appears_transparent: true,
+            appears_transparent: cfg!(target_os = "macos"),
             // Centred in the tab title bar (`reader::TITLE_BAR_H`).
             traffic_light_position: Some(point(px(16.), px(13.))),
         }),

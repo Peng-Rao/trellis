@@ -4,12 +4,26 @@ use gpui::{App, Global, Hsla, Rgba, Window, WindowAppearance, rgb, rgba};
 use gpui_component::{Theme, ThemeMode};
 use trellis_core::settings::Appearance;
 
+#[cfg(target_os = "macos")]
 pub const SERIF: &str = ".New York";
+#[cfg(target_os = "macos")]
 pub const MONO: &str = ".SF NS Mono";
+#[cfg(target_os = "windows")]
+pub const SERIF: &str = "Georgia";
+#[cfg(target_os = "windows")]
+pub const MONO: &str = "Consolas";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub const SERIF: &str = "DejaVu Serif";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub const MONO: &str = "DejaVu Sans Mono";
 
 /// New York and SF Mono ship with macOS but are hidden from font listings,
-/// so they are loaded from their files. Nothing is bundled.
+/// so they are loaded from their files. Nothing is bundled. Other platforms
+/// use fonts the system lists.
 pub fn load_system_fonts(cx: &mut App) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
     let fonts: Vec<std::borrow::Cow<'static, [u8]>> = [
         "/System/Library/Fonts/NewYork.ttf",
         "/System/Library/Fonts/NewYorkItalic.ttf",

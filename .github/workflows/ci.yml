@@ -15,12 +15,29 @@ env:
   # Tests must never touch a real library.
   TRELLIS_DATA_DIR: ${{ github.workspace }}/.ci-library
 
+defaults:
+  run:
+    # Git Bash on Windows, so the scripts run everywhere.
+    shell: bash
+
 jobs:
   check:
-    name: Lint, test and bundle
-    # PDFKit and Quick Look are macOS frameworks, so everything runs on macOS.
-    runs-on: macos-15
-    timeout-minutes: 60
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-15
+            package: dist/Trellis-macos-arm64.zip
+          - name: Linux
+            os: ubuntu-24.04
+            package: dist/Trellis-linux-x64.tar.gz
+          - name: Windows
+            os: windows-2025
+            package: dist/Trellis-windows-x64.zip
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -28,25 +45,54 @@ jobs:
         with:
           components: clippy, rustfmt
 
+      # Save the build cache even when a step fails, so the next run doesn't
+      # start cold.
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      # GPUI's Linux backend (X11 and Wayland) links against these.
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+            libvulkan1 libasound2-dev libssl-dev libzstd-dev
+
+      # PDFium renders and reads PDFs; the PDF tests load it.
+      - name: Fetch PDFium
+        run: script/fetch-pdfium.sh
 
       - name: Format
+        if: runner.os == 'Linux'
         run: cargo fmt --all --check
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --profile ci -- -D warnings
 
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --profile ci --no-fail-fast
 
-      - name: Bundle
-        if: github.event_name == 'push'
-        run: script/bundle.sh
+      # A crash inside PDFium leaves no Rust backtrace; ask gdb for one.
+      - name: Backtrace a crashing PDF test
+        if: failure() && runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends gdb
+          bin=$(cargo test -p trellis-pdf --lib --locked --profile ci --no-run --message-format=json \
+            | jq -r 'select(.profile.test and .target.name == "trellis_pdf") | .executable' | head -1)
+          gdb -batch -ex run -ex bt -ex "info sharedlibrary" --args "$bin" --test-threads=1
 
-      - name: Upload Trellis.app
-        if: github.event_name == 'push'
+      # Release builds are slow, so packages are built for main, not for PRs.
+      - name: Package
+        if: github.event_name != 'pull_request'
+        run: script/package.sh
+
+      - name: Upload package
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: Trellis.app
-          path: dist/Trellis.app
+          name: Trellis-${{ matrix.name }}
+          path: ${{ matrix.package }}
           retention-days: 14
