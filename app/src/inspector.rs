@@ -17,7 +17,7 @@ use trellis_core::model::{Annotation, Author, Paper, PaperId, PaperType};
 
 use crate::library::Library;
 use crate::theme::{MONO, SERIF, palette};
-use crate::util::{icon, section_label};
+use crate::util::{icon, section_label, type_icon};
 use crate::workspace::{Workspace, parse_hex};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -348,19 +348,23 @@ impl Inspector {
             Button::new("paper-type")
                 .ghost()
                 .xsmall()
+                .icon(icon(type_icon(p.paper_type)))
                 .label(p.paper_type.label().to_uppercase())
                 .dropdown_menu(move |mut menu, _, _| {
                     for t in PaperType::ALL {
                         let library = library.clone();
-                        menu =
-                            menu.item(PopupMenuItem::new(t.label()).on_click(move |_, _, cx| {
-                                library.update(cx, |l, cx| {
-                                    if let Some(mut p) = l.store.lib.paper(id).cloned() {
-                                        p.paper_type = t;
-                                        l.mutate(cx, |s| s.update(&p));
-                                    }
-                                });
-                            }));
+                        menu = menu.item(
+                            PopupMenuItem::new(t.label())
+                                .icon(icon(type_icon(t)))
+                                .on_click(move |_, _, cx| {
+                                    library.update(cx, |l, cx| {
+                                        if let Some(mut p) = l.store.lib.paper(id).cloned() {
+                                            p.paper_type = t;
+                                            l.mutate(cx, |s| s.update(&p));
+                                        }
+                                    });
+                                }),
+                        );
                     }
                     menu
                 })

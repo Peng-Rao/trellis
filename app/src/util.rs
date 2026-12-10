@@ -15,6 +15,28 @@ use gpui_component::{Icon, WindowExt};
 use crate::theme::palette;
 
 /// A Lucide icon by name (the full set is bundled).
+/// The icon that stands for a paper's type, in the table and the inspector.
+pub fn type_icon(t: trellis_core::model::PaperType) -> &'static str {
+    use trellis_core::model::PaperType;
+    match t {
+        PaperType::Article => "newspaper",
+        PaperType::Book => "book",
+        PaperType::InBook => "book-open",
+        PaperType::InCollection => "book-copy",
+        PaperType::InProceedings => "presentation",
+        PaperType::Proceedings => "book-marked",
+        PaperType::Thesis => "graduation-cap",
+        PaperType::Report => "clipboard-list",
+        PaperType::Online => "globe",
+        PaperType::Dataset => "database",
+        PaperType::Software => "file-code",
+        PaperType::Patent => "file-badge",
+        PaperType::Manuscript => "file-pen",
+        PaperType::Preprint => "file-clock",
+        PaperType::Misc => "file-text",
+    }
+}
+
 pub fn icon(name: &str) -> Icon {
     Icon::empty().path(SharedString::from(format!("icons/{name}.svg")))
 }

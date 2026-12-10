@@ -12,10 +12,10 @@ use gpui_component::progress::Progress;
 use gpui_component::table::{Column, ColumnSort, TableDelegate, TableState};
 use gpui_component::{Icon, Sizable};
 use trellis_core::library::{Sort, SortKey};
-use trellis_core::model::{Paper, PaperId};
+use trellis_core::model::{Paper, PaperId, PaperType};
 
 use crate::theme::palette;
-use crate::util::icon;
+use crate::util::{icon, type_icon};
 use crate::workspace::Workspace;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -123,6 +123,7 @@ pub struct Row {
     pub note: SharedString,
     pub added: SharedString,
     pub has_pdf: bool,
+    pub paper_type: PaperType,
 }
 
 impl Row {
@@ -145,6 +146,7 @@ impl Row {
             note: p.note.lines().next().unwrap_or("").to_string().into(),
             added: added.into(),
             has_pdf: p.has_pdf(),
+            paper_type: p.paper_type,
         }
     }
 }
@@ -514,17 +516,31 @@ fn cell_content(table: &PaperTable, row_ix: usize, col_ix: usize, cx: &App) -> g
             .gap_2()
             .w_full()
             .overflow_hidden()
-            .child(
-                icon(if row.has_pdf { "file-text" } else { "file" })
-                    .small()
-                    .text_color(if selected {
-                        p.on_selection
-                    } else if row.has_pdf {
-                        p.text_secondary
-                    } else {
-                        p.text_tertiary.opacity(0.6)
-                    }),
-            )
+            .child({
+                // The paper's type, dimmed when it has no PDF.
+                let tip: SharedString = if row.has_pdf {
+                    row.paper_type.label().into()
+                } else {
+                    format!("{} · no PDF", row.paper_type.label()).into()
+                };
+                div()
+                    .id(SharedString::from(format!("type-{}", row.id)))
+                    .flex_none()
+                    .child(
+                        icon(type_icon(row.paper_type))
+                            .small()
+                            .text_color(if selected {
+                                p.on_selection
+                            } else if row.has_pdf {
+                                p.text_secondary
+                            } else {
+                                p.text_tertiary.opacity(0.6)
+                            }),
+                    )
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    })
+            })
             .child(cell(row.title.clone()))
             .into_any_element(),
         Col::Authors => cell(row.authors.clone())
