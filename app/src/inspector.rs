@@ -658,27 +658,11 @@ impl Inspector {
                     .children(open_doi)
                     .into_any_element(),
             ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(row("Volume", self.line_input(Field::Volume, false)).flex_1())
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(pal.text_secondary)
-                            .child("Issue"),
-                    )
-                    .child(div().w(px(56.)).child(self.line_input(Field::Issue, false)))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(pal.text_secondary)
-                            .child("Pages"),
-                    )
-                    .child(div().w(px(80.)).child(self.line_input(Field::Pages, false))),
-            )
+            // One row each, like the fields above: sharing a row squeezed the
+            // values out of sight in a narrow inspector.
+            .child(row("Volume", self.line_input(Field::Volume, false)))
+            .child(row("Issue", self.line_input(Field::Issue, false)))
+            .child(row("Pages", self.line_input(Field::Pages, false)))
             .child(div().h(px(14.)))
             .child(section_label("LIBRARY", cx))
             .child(row(

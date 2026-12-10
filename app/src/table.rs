@@ -429,6 +429,24 @@ impl TableDelegate for PaperTable {
         }
     }
 
+    /// Headers are padded like the cells under them, so a header lines up
+    /// with its column's content and its first letter isn't clipped.
+    fn render_th(
+        &mut self,
+        col_ix: usize,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        div()
+            .w_full()
+            .min_w_0()
+            .pl(px(8.))
+            .overflow_hidden()
+            .text_ellipsis()
+            .whitespace_nowrap()
+            .child(self.columns[col_ix].name())
+    }
+
     fn render_td(
         &mut self,
         row_ix: usize,
