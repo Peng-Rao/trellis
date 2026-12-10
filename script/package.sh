@@ -80,7 +80,8 @@ Description: Lightweight reference manager
  notes into Markdown through templates.
 EOF
     deb="dist/trellis_${version}_${deb_arch}.deb"
-    dpkg-deb --root-owner-group --build "$root" "$deb" >/dev/null
+    # xz rather than the newer zstd default, so older Debian releases install it.
+    dpkg-deb --root-owner-group -Zxz --build "$root" "$deb" >/dev/null
     echo "Built dist/$base.tar.gz and $deb"
 else
     rm -f "dist/$base.zip"
