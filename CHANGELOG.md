@@ -3,6 +3,12 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Fixed
+- Open PDF tabs use far less memory. Only the tab on screen keeps its pages rendered; a hidden tab frees them and draws them again, at the same page, when shown. With five long PDFs open, Trellis used 738 MB and now uses 283 MB, about what one tab used before.
+- Memory freed by closing PDF tabs goes back to the system right away on macOS and Linux, rather than staying counted against Trellis.
+
 ## [0.2.0] - 2026-12-11
 
 Trellis now works with AI assistants and speaks seven languages.

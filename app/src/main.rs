@@ -5,6 +5,13 @@ extern crate gpui_kit as gpui;
 
 #[macro_use]
 mod i18n;
+#[cfg(target_os = "macos")]
+mod large_alloc;
+
+#[cfg(target_os = "macos")]
+#[global_allocator]
+static ALLOCATOR: large_alloc::Allocator = large_alloc::Allocator;
+
 mod actions;
 mod dialogs;
 mod highlights;

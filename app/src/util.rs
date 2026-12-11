@@ -223,3 +223,28 @@ pub fn section_label(text: impl Into<SharedString>, cx: &App) -> impl IntoElemen
         .text_color(p.text_secondary)
         .child(text.into())
 }
+
+/// Asks the allocator to give memory it is caching after frees back to the
+/// operating system, once the frames that still hold freed page bitmaps have
+/// been drawn. glibc keeps freed memory in its arenas; macOS maps the big
+/// blocks directly (see `large_alloc`), and Windows does the same itself.
+pub fn return_freed_memory_soon(cx: &mut App) {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    cx.background_executor()
+        .spawn({
+            let timer = cx
+                .background_executor()
+                .timer(std::time::Duration::from_secs(1));
+            async move {
+                timer.await;
+                unsafe extern "C" {
+                    fn malloc_trim(pad: usize) -> i32;
+                }
+                // SAFETY: malloc_trim only releases free memory back to the system.
+                unsafe { malloc_trim(0) };
+            }
+        })
+        .detach();
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = cx;
+}

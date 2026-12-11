@@ -19,7 +19,7 @@ use gpui_pdf::{PdfStyle, PdfView};
 use trellis_core::model::{PaperId, ReadingPosition};
 
 use crate::theme::{Palette, palette};
-use crate::util::{icon, notify_error};
+use crate::util::{self, icon, notify_error};
 use crate::workspace::Workspace;
 
 /// Height of the title bar that holds the tabs. `main.rs` places the traffic
@@ -210,6 +210,7 @@ impl Workspace {
             self.note_reading_position(id, &tab.path, pos, cx);
         }
         tab.view.update(cx, |v, cx| v.release(window, cx));
+        util::return_freed_memory_soon(cx);
         if self.active_reader == Some(id) {
             let next = self
                 .reader_tabs
@@ -234,7 +235,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let previous = self.active_reader;
         self.active_reader = id.filter(|id| self.reader_tabs.iter().any(|t| t.paper == *id));
+        // Only the tab on screen keeps its rendered pages: a hidden one would
+        // hold tens of megabytes of bitmaps and GPU textures for nothing.
+        if previous != self.active_reader
+            && let Some(tab) = self.reader_tabs.iter().find(|t| Some(t.paper) == previous)
+        {
+            tab.view.update(cx, |v, cx| v.evict_pages(window, cx));
+            util::return_freed_memory_soon(cx);
+        }
         match self.active_reader_tab() {
             Some(tab) => window.focus(&tab.view.focus_handle(cx), cx),
             None => window.focus(&self.focus_handle(cx), cx),

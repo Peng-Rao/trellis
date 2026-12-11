@@ -52,3 +52,11 @@ The viewer's interface text (toolbar tooltips, the find bar, the selection
 menu, loading and error messages) is listed in `UI_STRINGS` and shown through
 `tr()`, which asks the translator the host installs with `set_translator`.
 Without one, or for a string it lacks, the English stays.
+
+## Freeing hidden pages
+
+`PdfView::evict_pages` drops every rendered page and its GPU texture but keeps
+the document, zoom and scroll position; the pages in view render again when the
+view next paints. Trellis calls it on a tab when another tab is shown, so only
+the visible PDF holds page bitmaps (each one is several megabytes, twice over:
+in memory and on the GPU).

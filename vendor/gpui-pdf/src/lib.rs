@@ -1407,6 +1407,25 @@ impl PdfView {
         }
     }
 
+    /// Trellis patch: free every rendered page — bitmap and GPU texture — but keep
+    /// the document, zoom and scroll position. The pages in view render again the
+    /// next time the view paints. For a host that keeps views alive in hidden
+    /// tabs, where they would otherwise hold their pages for nothing.
+    pub fn evict_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for arc in std::mem::take(&mut self.pending_drops) {
+            cx.drop_image(arc, Some(window));
+        }
+        for slot in &mut self.pages {
+            if let Some(arc) = slot.image.take() {
+                cx.drop_image(arc, Some(window));
+            }
+            slot.image_gen = 0;
+            slot.loading = false;
+        }
+        // Renders still in flight finish into a stale generation and are dropped.
+        self.generation = self.generation.wrapping_add(1);
+    }
+
     /// Free the viewer's GPU textures but **keep** its rendered page bitmaps —
     /// for a host moving this view to a different window (e.g. a tab drag). The
     /// old window's textures are released now; the kept bitmaps re-upload
