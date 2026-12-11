@@ -1,17 +1,19 @@
-//! The Settings window: General, Template, Citation & Export, Backup.
+//! The Settings window: General, Template, Citation & Export, AI, Backup.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, Entity, FontWeight, Global, InteractiveElement,
-    IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription,
-    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, point, px, size,
+    AnyElement, App, AppContext, Bounds, ClipboardItem, Context, Entity, FontWeight, Global,
+    InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, point,
+    px, size,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
-use gpui_component::{Root, Sizable};
+use gpui_component::{Disableable, Root, Sizable};
+use trellis_core::ai::{self, SkillStatus};
 use trellis_core::settings::{Appearance, ExportFormat, OrganizeMode, OrganizeScheme, Settings};
 use trellis_core::template;
 
@@ -61,7 +63,15 @@ enum Section {
     General,
     Template,
     Citation,
+    Ai,
     Backup,
+}
+
+/// The `trellis` CLI beside the running app; it also serves MCP.
+fn cli_path() -> std::path::PathBuf {
+    std::env::current_exe()
+        .map(|exe| ai::cli_beside(&exe))
+        .unwrap_or_else(|_| "trellis".into())
 }
 
 pub struct SettingsView {
@@ -177,6 +187,7 @@ impl SettingsView {
             (Section::General, "settings", "General"),
             (Section::Template, "file-text", "Template"),
             (Section::Citation, "quote", "Citation & Export"),
+            (Section::Ai, "sparkles", "AI"),
             (Section::Backup, "archive", "Backup"),
         ];
         div().w(px(200.)).h_full().p_2().child(
@@ -698,11 +709,7 @@ impl SettingsView {
                     menu
                 })
         };
-        let cli = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("trellis")))
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "trellis".into());
+        let cli = cli_path().display().to_string();
         div()
             .flex()
             .flex_col()
@@ -810,6 +817,206 @@ impl SettingsView {
                     .child(div().font_family(MONO).text_size(px(11.)).child("open trellis://paper/<id>")),
             )
             .into_any_element()
+    }
+
+    /// Monospaced text the user copies into another app, with a Copy button.
+    fn copyable(&self, id: &'static str, text: String, cx: &App) -> AnyElement {
+        let p = palette(cx);
+        let copied = text.clone();
+        div()
+            .flex()
+            .items_start()
+            .gap_2()
+            .p_2()
+            .rounded(px(7.))
+            .bg(p.chip)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_family(MONO)
+                    .text_size(px(11.))
+                    .whitespace_normal()
+                    .child(text),
+            )
+            .child(
+                Button::new(id)
+                    .xsmall()
+                    .ghost()
+                    .icon(icon("copy"))
+                    .tooltip("Copy")
+                    .on_click(move |_, window, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        notify(window, cx, "Copied");
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn note(&self, text: &'static str, cx: &App) -> AnyElement {
+        div()
+            .text_size(px(12.))
+            .text_color(palette(cx).text_secondary)
+            .child(text)
+            .into_any_element()
+    }
+
+    fn label(&self, text: &'static str) -> AnyElement {
+        div()
+            .pt_1()
+            .text_size(px(12.))
+            .font_weight(FontWeight::MEDIUM)
+            .child(text)
+            .into_any_element()
+    }
+
+    fn ai(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx);
+        let cli = cli_path();
+        let allow = self.settings(cx).ai.allow_changes;
+        let skill_dir = ai::claude_code_skill_dir();
+        let status = skill_dir
+            .as_ref()
+            .map_or(SkillStatus::NotInstalled, |d| ai::skill_status(d, &cli));
+        let (status_text, install_label) = match status {
+            SkillStatus::NotInstalled => ("Not installed", "Install"),
+            SkillStatus::Different => ("Installed from another version", "Update"),
+            SkillStatus::Current => ("Installed", "Reinstall"),
+        };
+        let cli_missing = !cli.exists();
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(self.heading(
+                "AI",
+                "Let Claude, ChatGPT, Cursor and other AI assistants search, read and cite your library.",
+                cx,
+            ))
+            .when(cli_missing, |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(gpui::red())
+                        .child(format!(
+                            "The trellis command-line tool is missing from {}. Reinstall Trellis, or build it with cargo build -p trellis-cli.",
+                            cli.parent().map(|d| d.display().to_string()).unwrap_or_default()
+                        )),
+                )
+            })
+            .child(
+                self.group("Access", cx)
+                    .child(self.row(
+                        "Let assistants change the library",
+                        Switch::new("ai-allow-changes").checked(allow).on_click({
+                            let library = self.library.clone();
+                            move |v, _, cx| {
+                                let v = *v;
+                                library.update(cx, |l, cx| {
+                                    l.store.settings.ai.allow_changes = v;
+                                    l.save_settings(cx);
+                                })
+                            }
+                        }),
+                        cx,
+                    ))
+                    .child(self.note(
+                        "Assistants can always search, read and cite. With this on they can also write paper notes, tag and file papers, and add papers by DOI, arXiv id or ISBN. They can never delete anything.",
+                        cx,
+                    )),
+            )
+            .child(
+                self.group("Connect with MCP", cx)
+                    .child(self.note(
+                        "Trellis serves your library to assistants over the Model Context Protocol. Add it once to each assistant you use; Trellis doesn't need to be running.",
+                        cx,
+                    ))
+                    .child(self.label("Claude Code — run in a terminal"))
+                    .child(self.copyable("copy-claude-code", ai::claude_code_command(&cli), cx))
+                    .child(self.label("Codex — run in a terminal"))
+                    .child(self.copyable("copy-codex", ai::codex_command(&cli), cx))
+                    .child(self.label("Claude Desktop, Cursor and other apps"))
+                    .child(self.note(
+                        "Add this to the app's MCP configuration. In Claude Desktop: Settings → Developer → Edit Config, then restart Claude.",
+                        cx,
+                    ))
+                    .child(self.copyable("copy-config", ai::mcp_config(&cli), cx)),
+            )
+            .child(
+                self.group("Skill", cx)
+                    .child(self.note(
+                        "The Trellis skill teaches Claude how to work with your library: search before answering, cite with your citekeys, ground summaries in page numbers, and write literature reviews and reading notes.",
+                        cx,
+                    ))
+                    .child(self.row(
+                        "Claude Code",
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(p.text_secondary)
+                                    .child(status_text),
+                            )
+                            .child(
+                                Button::new("install-skill")
+                                    .small()
+                                    .label(install_label)
+                                    .disabled(skill_dir.is_none())
+                                    .on_click(cx.listener({
+                                        let cli = cli.clone();
+                                        move |_, _, window, cx| {
+                                            let Some(dir) = ai::claude_code_skill_dir() else {
+                                                return;
+                                            };
+                                            match ai::install_skill(&dir, &cli) {
+                                                Ok(()) => notify(
+                                                    window,
+                                                    cx,
+                                                    format!("Installed the skill in {}", dir.display()),
+                                                ),
+                                                Err(e) => notify_error(
+                                                    window,
+                                                    cx,
+                                                    format!("Couldn’t install the skill: {e}"),
+                                                ),
+                                            }
+                                            cx.notify();
+                                        }
+                                    })),
+                            ),
+                        cx,
+                    ))
+                    .child(self.row(
+                        "Claude app",
+                        Button::new("save-skill")
+                            .small()
+                            .label("Save Skill ZIP…")
+                            .on_click(cx.listener(|this, _, window, cx| this.save_skill_zip(window, cx))),
+                        cx,
+                    ))
+                    .child(self.note(
+                        "For Claude on the web, desktop and mobile: upload the ZIP in Claude → Settings → Capabilities → Skills.",
+                        cx,
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn save_skill_zip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = dirs_downloads();
+        let rx = cx.prompt_for_new_path(&dir, Some("trellis-skill.zip"));
+        cx.spawn_in(window, async move |_, cx| {
+            let Ok(Ok(Some(path))) = rx.await else { return };
+            cx.update(|window, cx| match ai::write_skill_zip(&path, &cli_path()) {
+                Ok(()) => cx.reveal_path(&path),
+                Err(e) => notify_error(window, cx, format!("Couldn’t save the skill: {e}")),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn backup(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -976,6 +1183,7 @@ impl Render for SettingsView {
             Section::General => self.general(cx),
             Section::Template => self.template(window, cx),
             Section::Citation => self.citation(cx),
+            Section::Ai => self.ai(cx),
             Section::Backup => self.backup(cx),
         };
         div()
@@ -1016,4 +1224,14 @@ impl Render for SettingsView {
                     ),
             )
     }
+}
+
+/// Downloads, else home: where a saved skill is easy to find again.
+fn dirs_downloads() -> std::path::PathBuf {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    let downloads = home.join("Downloads");
+    if downloads.is_dir() { downloads } else { home }
 }

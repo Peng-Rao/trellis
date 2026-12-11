@@ -213,6 +213,14 @@ impl Database {
 
     /// The schema version on disk. The read-only CLI can open a library the
     /// desktop app has not upgraded yet, so newer tables may be missing.
+    /// Changes whenever another connection — the CLI, `trellis mcp` — commits
+    /// to the database, so the app can tell when to reload.
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .pragma_query_value(None, "data_version", |r| r.get::<_, i64>(0))?)
+    }
+
     fn version(&self) -> Result<i64> {
         Ok(self
             .conn

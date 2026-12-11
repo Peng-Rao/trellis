@@ -55,6 +55,28 @@ pub fn probe(path: &Path, pages: usize) -> Result<PdfProbe, String> {
     })
 }
 
+pub fn text(path: &Path, first: usize, count: usize) -> Result<crate::PdfText, String> {
+    autoreleasepool(|_| {
+        let doc = open(path)?;
+        let page_count = unsafe { doc.pageCount() };
+        let mut pages = Vec::new();
+        for index in first..page_count.min(first.saturating_add(count)) {
+            let Some(page) = (unsafe { doc.pageAtIndex(index) }) else {
+                continue;
+            };
+            let label = unsafe { page.label() }
+                .map(|s| s.to_string())
+                .filter(|l| *l != (index + 1).to_string())
+                .unwrap_or_default();
+            let text = unsafe { page.string() }
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            pages.push(crate::PageText { index, label, text });
+        }
+        Ok(crate::PdfText { page_count, pages })
+    })
+}
+
 fn kind_of(subtype: &str) -> Option<AnnotationKind> {
     Some(match subtype {
         "Highlight" => AnnotationKind::Highlight,

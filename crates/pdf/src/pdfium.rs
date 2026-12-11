@@ -57,6 +57,29 @@ pub fn probe(path: &Path, pages: usize) -> Result<PdfProbe, String> {
     })
 }
 
+pub fn text(path: &Path, first: usize, count: usize) -> Result<crate::PdfText, String> {
+    let _guard = lock();
+    let doc = open(path)?;
+    let page_count = doc.pages().len() as usize;
+    let pages = doc
+        .pages()
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(count)
+        .map(|(index, page)| crate::PageText {
+            index,
+            label: page
+                .label()
+                .map(str::to_string)
+                .filter(|l| *l != (index + 1).to_string())
+                .unwrap_or_default(),
+            text: page.text().map(|t| t.all()).unwrap_or_default(),
+        })
+        .collect();
+    Ok(crate::PdfText { page_count, pages })
+}
+
 fn kind_of(t: PdfPageAnnotationType) -> Option<AnnotationKind> {
     Some(match t {
         PdfPageAnnotationType::Highlight => AnnotationKind::Highlight,

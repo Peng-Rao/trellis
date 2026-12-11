@@ -28,6 +28,7 @@ Trellis 让 PDF 留在它们原本所在的位置，并自动补全元数据。�
 - **内置阅读器。** PDF 在标签页中打开，记住你读到的页码，并显示阅读进度。
 - **高亮与笔记。** 选中文字后可以用八种颜色之一高亮，或附上一条笔记。在预览、Acrobat、Zotero 或其他阅读器里做的标注也会被读取。
 - **笔记由你决定格式。** 模板把论文及其标注转成 Markdown 或 TextBundle；BibTeX、RIS 和命令行工具负责其余的事。
+- **与你的 AI 助手协作。** Claude、ChatGPT/Codex、Cursor 等助手可以通过 MCP 搜索、阅读、引用和整理你的文献库，Trellis 技能会教 Claude 用好它。
 - **小而快。** 原生 Rust 应用，没有网页视图，没有后台服务，整个文献库就是一个 SQLite 文件。
 
 ## 设计理念
@@ -122,6 +123,12 @@ Trellis 专注于日常的阅读和引用，舍弃了大多数人从不使用的
 - `trellis` 命令行工具可以搜索、查看、渲染和导出论文，并在应用中打开它们。
 - `trellis://paper/<id>` 链接可以跳回某篇论文；论文选择器可以配合苹果的“快捷指令”使用。
 - 把整个文献库备份为 zip 文件，并可从中恢复。
+
+### 11. AI 助手
+
+- `trellis mcp` 通过模型上下文协议（MCP）把文献库提供给 AI 助手。它们可以搜索、阅读 PDF 和引用；在你允许时，还可以写笔记、加标签、归类和添加新论文。它们永远无法删除任何内容。
+- Trellis 技能教 Claude 依据你的文献库回答问题，使用你的引用键，并给出页码。
+- 设置 → AI 可以为 Claude Code、Codex、Claude Desktop、Cursor 等一键完成设置。详见 [AI 助手](#ai-助手)。
 
 ## 典型工作流
 
@@ -220,7 +227,7 @@ cargo run -p trellis-app
 
 ## 命令行
 
-`trellis` 工具与应用放在一起：在 macOS 上位于应用包内的 `Trellis.app/Contents/MacOS/trellis`，在 Linux 和 Windows 上与 `TrellisApp` 位于同一文件夹。它只读取文献库，因此可以在应用运行时放心使用。
+`trellis` 工具与应用放在一起：在 macOS 上位于应用包内的 `Trellis.app/Contents/MacOS/trellis`，在 Linux 和 Windows 上与 `TrellisApp` 位于同一文件夹。它读取文献库时不会锁住应用，因此可以在应用运行时放心使用。只有 `trellis mcp` 会在助手请求时写入（见 [AI 助手](#ai-助手)）。
 
 ```sh
 trellis search attention                    # 引用键、年份、作者、标题
@@ -231,9 +238,53 @@ trellis bibtex > library.bib                # 整个文献库，或指定引用�
 trellis export --dir ~/Notes vaswani:2017
 trellis open vaswani:2017                   # 在 Trellis 中显示
 trellis pick --annotations                  # 在窗口中选择一篇论文并输出
+trellis mcp                                 # 为 AI 助手提供文献库服务
 ```
 
 `trellis copy` 在 macOS 上使用 `pbcopy`，在 Windows 上使用 `clip`，在 Linux 上使用 `wl-copy` 或 `xclip`。在 macOS 的**快捷指令**中，添加一个运行 `trellis pick --annotations` 的“运行 Shell 脚本”操作，再把输出发送到 Obsidian、Bear、Notion 或剪贴板。模板变量 `trellisurl` 会链接回 Trellis 中的这篇论文。
+
+## AI 助手
+
+Trellis 可以与 Claude、ChatGPT/Codex、Cursor 以及任何支持[模型上下文协议（MCP）](https://modelcontextprotocol.io)的助手配合使用。`trellis` 工具通过 `trellis mcp` 提供文献库服务。它读取与应用相同的 SQLite 文件，因此应用无需运行；助手做出的修改，应用会在几秒内显示出来。
+
+**在应用中设置。** 打开 **设置 → AI**，那里会列出适用于这台电脑的确切命令或配置，每一项都有复制按钮：
+
+```sh
+claude mcp add --scope user trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp   # Claude Code
+codex mcp add trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp                 # Codex
+```
+
+对于 Claude Desktop、Cursor 和大多数其他应用，把下面的内容加入它们的 MCP 配置（在 Claude Desktop 中：设置 → 开发者 → 编辑配置）：
+
+```json
+{
+  "mcpServers": {
+    "trellis": {
+      "command": "/Applications/Trellis.app/Contents/MacOS/trellis",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+在 Linux 上命令是 `/usr/bin/trellis`；在 Windows 上是 `C:\Program Files\Trellis\trellis.exe`。
+
+**工具。** 助手可以使用这些工具：
+
+| 工具 | 作用 |
+| --- | --- |
+| `search_papers` | 按关键词、分类和标签搜索 |
+| `get_paper` | 元数据、摘要、笔记、标签、分类、阅读进度、高亮和标注 |
+| `read_paper` | PDF 的文本，每次读取几页 |
+| `list_collections`、`list_tags` | 文献库的组织方式 |
+| `export_citations` | BibTeX、RIS，或用你的笔记模板生成的 Markdown |
+| `set_note` | 追加（或替换）论文笔记 |
+| `tag_papers`、`add_to_collection` | 为论文加标签、归入分类 |
+| `add_paper` | 通过 DOI、arXiv 编号或 ISBN 添加论文 |
+
+任何内容都不会被删除。如果只想让助手读取，可以在 设置 → AI 中关闭 **Let assistants change the library**（允许助手修改文献库），或者用 `trellis mcp --read-only` 启动服务。
+
+**Trellis 技能（Skill）。** 一个[技能](skills/trellis/SKILL.md)会教 Claude 如何使用你的文献库：先搜索再回答，使用你的引用键且绝不编造文献，为观点标注页码，并撰写文献综述和阅读笔记。在 设置 → AI 中，**Install**（安装）会把它放到 `~/.claude/skills/` 供 Claude Code 使用；**Save Skill ZIP…**（保存技能 ZIP）则保存一个文件，可在 Claude 应用的 设置 → 功能 → 技能 中上传。
 
 ## 配置
 
@@ -254,9 +305,10 @@ crates/core   trellis-core   数据模型、SQLite 存储、搜索/排序、BibT
 crates/pdf    trellis-pdf    文本、标注、区域渲染：macOS 上使用 PDFKit（及快速查看），
                              Linux 和 Windows 上使用 PDFium
 crates/pdfium trellis-pdfium 每个进程只加载一次 PDFium，并串行化对它的调用
-crates/cli    trellis-cli    `trellis` 命令行工具
+crates/cli    trellis-cli    `trellis` 命令行工具和 MCP 服务器（`trellis mcp`）
 app           trellis-app    GPUI 应用（使用 gpui-component 组件）
 vendor/gpui-pdf              标签页中的 PDF 阅读器：修改为使用 PDFium 渲染的 gpui-pdf
+skills/trellis               供 Claude 使用的 Trellis 技能（应用内置并负责安装）
 ```
 
 - `gpui-kit` 和 `gpui-component` 固定在确切版本，因为 GPUI 尚未到 1.0，小版本之间也会有变化。

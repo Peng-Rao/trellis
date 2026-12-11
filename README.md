@@ -28,6 +28,7 @@ Trellis keeps your PDFs where they already are and fills in their metadata. Pape
 - **A reader built in.** PDFs open in tabs, remember your page and show how far you've read.
 - **Highlights and notes.** Select text to highlight it in one of eight colours or attach a note. Annotations from Preview, Acrobat, Zotero or any other reader are read too.
 - **Notes the way you want them.** Templates turn a paper and its annotations into Markdown or a TextBundle. BibTeX, RIS and a command-line tool cover the rest.
+- **Works with your AI assistant.** Claude, ChatGPT/Codex, Cursor and other assistants can search, read, cite and organize your library over MCP, and a Trellis skill teaches Claude how to use it well.
 - **Small and fast.** A native Rust app with no web view and no background service, and a single SQLite file for the library.
 
 ## Design principles
@@ -122,6 +123,12 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 - The `trellis` command-line tool searches, shows, renders and exports papers, and opens them in the app.
 - `trellis://paper/<id>` links lead back to a paper, and a paper picker works with Apple Shortcuts.
 - Back up the whole library to a zip file and restore it.
+
+### 11. AI assistants
+
+- `trellis mcp` serves the library to AI assistants over the Model Context Protocol. They can search, read PDFs and cite, and, if you allow it, write notes, tag and file papers and add new ones. They can never delete anything.
+- A Trellis skill teaches Claude to answer from your library, cite with your citekeys and give page numbers.
+- Settings → AI sets both up for Claude Code, Codex, Claude Desktop, Cursor and others. See [AI assistants](#ai-assistants).
 
 ## Typical workflows
 
@@ -220,7 +227,7 @@ On Linux and Windows, use <kbd>Ctrl</kbd> where macOS uses <kbd>⌘</kbd>.
 
 ## Command line
 
-The `trellis` tool sits beside the app: inside the bundle at `Trellis.app/Contents/MacOS/trellis` on macOS, and next to `TrellisApp` on Linux and Windows. It only reads the library, so it is safe to run while the app is open.
+The `trellis` tool sits beside the app: inside the bundle at `Trellis.app/Contents/MacOS/trellis` on macOS, and next to `TrellisApp` on Linux and Windows. It reads the library without locking the app out, so it is safe to run while the app is open. Only `trellis mcp` writes, when an assistant asks it to (see [AI assistants](#ai-assistants)).
 
 ```sh
 trellis search attention                    # citekey, year, authors, title
@@ -231,9 +238,53 @@ trellis bibtex > library.bib                # whole library, or pass citekeys
 trellis export --dir ~/Notes vaswani:2017
 trellis open vaswani:2017                   # show it in Trellis
 trellis pick --annotations                  # choose a paper in a window, print it
+trellis mcp                                 # serve the library to AI assistants
 ```
 
 `trellis copy` uses `pbcopy` on macOS, `clip` on Windows, and `wl-copy` or `xclip` on Linux. On macOS, add a *Run Shell Script* action that runs `trellis pick --annotations` in **Shortcuts**, then send its output to Obsidian, Bear, Notion or the clipboard. The `trellisurl` template variable links back to the paper in Trellis.
+
+## AI assistants
+
+Trellis works with Claude, ChatGPT/Codex, Cursor and any other assistant that speaks the [Model Context Protocol](https://modelcontextprotocol.io). The `trellis` tool serves the library with `trellis mcp`. It reads the same SQLite file as the app, so the app doesn't need to be running, and the app shows an assistant's changes within a couple of seconds.
+
+**Set it up from the app.** Open **Settings → AI**. It shows the exact command or configuration for this computer, each with a Copy button:
+
+```sh
+claude mcp add --scope user trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp   # Claude Code
+codex mcp add trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp                 # Codex
+```
+
+For Claude Desktop, Cursor and most other apps, add this to their MCP configuration (in Claude Desktop: Settings → Developer → Edit Config):
+
+```json
+{
+  "mcpServers": {
+    "trellis": {
+      "command": "/Applications/Trellis.app/Contents/MacOS/trellis",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+On Linux the command is `/usr/bin/trellis`; on Windows it is `C:\Program Files\Trellis\trellis.exe`.
+
+**Tools.** Assistants get these:
+
+| Tool | What it does |
+| --- | --- |
+| `search_papers` | Search by words, collection and tag |
+| `get_paper` | Metadata, abstract, note, tags, collections, reading progress, highlights and annotations |
+| `read_paper` | The PDF's text, a few pages per call |
+| `list_collections`, `list_tags` | How the library is organized |
+| `export_citations` | BibTeX, RIS, or Markdown from your note template |
+| `set_note` | Append to (or replace) a paper's note |
+| `tag_papers`, `add_to_collection` | Tag and file papers |
+| `add_paper` | Add a paper by DOI, arXiv id or ISBN |
+
+Nothing can be deleted. To let assistants only read, turn off **Let assistants change the library** in Settings → AI, or start the server with `trellis mcp --read-only`.
+
+**The Trellis skill.** A [skill](skills/trellis/SKILL.md) teaches Claude how to work with your library: search before answering, cite with your citekeys and never invent references, give page numbers for claims, and write literature reviews and reading notes. In Settings → AI, **Install** puts it in `~/.claude/skills/` for Claude Code. **Save Skill ZIP…** saves it for the Claude apps, which take it under Settings → Capabilities → Skills.
 
 ## Configuration
 
@@ -254,9 +305,10 @@ crates/core   trellis-core   Model, SQLite store, search/sort, BibTeX & RIS, met
 crates/pdf    trellis-pdf    Text, annotations, region rendering: PDFKit on macOS (plus Quick
                              Look), PDFium on Linux and Windows
 crates/pdfium trellis-pdfium Loads PDFium once per process and serializes calls into it
-crates/cli    trellis-cli    The `trellis` command-line tool
+crates/cli    trellis-cli    The `trellis` command-line tool and MCP server (`trellis mcp`)
 app           trellis-app    The GPUI application (gpui-component widgets)
 vendor/gpui-pdf              The PDF viewer in the tabs: gpui-pdf, patched to render with PDFium
+skills/trellis               The Trellis skill for Claude (the app embeds and installs it)
 ```
 
 - `gpui-kit` and `gpui-component` are pinned to exact versions, because GPUI is pre-1.0 and changes between minor releases.

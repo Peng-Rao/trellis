@@ -3,6 +3,18 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+- AI assistants can use your library. `trellis mcp` is a Model Context Protocol server for Claude, ChatGPT/Codex, Cursor and others. Assistants can search papers, read their PDFs page by page, see highlights and notes, and export BibTeX, RIS or Markdown. If you allow it, they can also write notes, tag and file papers, and add papers by DOI, arXiv id or ISBN. They can never delete anything.
+- A Trellis skill teaches Claude to answer from your library, cite with your citekeys and give page numbers.
+- Settings → AI sets up the MCP server for Claude Code, Codex, Claude Desktop and Cursor. It installs the skill for Claude Code or saves it as a ZIP for the Claude apps, and has a switch to make assistants read-only.
+- The app shows changes made by assistants or scripts within a couple of seconds.
+- Each paper type has its own coloured icon in the table and the inspector.
+
+### Fixed
+- Table headers are padded, and Volume, Issue and Pages each get their own row in the inspector.
+
 ## [0.1.1] - 2026-12-10
 
 ### Fixed

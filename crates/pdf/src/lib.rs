@@ -40,6 +40,28 @@ pub fn probe(path: &Path, pages: usize) -> Result<PdfProbe, String> {
     guarded(path, || backend::probe(path, pages))
 }
 
+/// The text of some of a document's pages.
+#[derive(Debug, Clone, Default)]
+pub struct PdfText {
+    /// Pages in the whole document.
+    pub page_count: usize,
+    pub pages: Vec<PageText>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PageText {
+    /// 0-based.
+    pub index: usize,
+    /// The page's printed label ("iv", "235"), when it differs from index + 1.
+    pub label: String,
+    pub text: String,
+}
+
+/// The text of pages `first..first + count` (0-based; clamped to the document).
+pub fn text(path: &Path, first: usize, count: usize) -> Result<PdfText, String> {
+    guarded(path, || backend::text(path, first, count))
+}
+
 /// Every supported annotation in the document, in reading order. Square and
 /// circle annotations carry a PNG of the region they mark.
 pub fn annotations(path: &Path) -> Result<Vec<Annotation>, String> {
@@ -113,8 +135,9 @@ mod tests {
 
     type Probe = fn(&Path, usize) -> Result<PdfProbe, String>;
     type Read = fn(&Path, &mut dyn FnMut(usize, usize)) -> Result<Vec<Annotation>, String>;
+    type Text = fn(&Path, usize, usize) -> Result<super::PdfText, String>;
 
-    fn check(probe: Probe, read: Read) {
+    fn check(probe: Probe, read: Read, text: Text) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.pdf");
         super::write_test_pdf(&path).unwrap();
@@ -149,12 +172,23 @@ mod tests {
         let png = anns[1].image_png.as_ref().expect("square renders an image");
         assert_eq!(&png[1..4], b"PNG");
         assert_eq!(anns[2].text, "Remember this");
+
+        let all = text(&path, 0, 10).unwrap();
+        assert_eq!(all.page_count, 1);
+        assert_eq!(all.pages.len(), 1);
+        assert_eq!(all.pages[0].index, 0);
+        assert!(all.pages[0].text.contains("doi:10.1145/359340.359342"));
+        assert!(text(&path, 5, 1).unwrap().pages.is_empty());
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn pdfkit_reads_info_annotations_and_region_images() {
-        check(super::macos::probe, |p, f| super::macos::annotations(p, f));
+        check(
+            super::macos::probe,
+            |p, f| super::macos::annotations(p, f),
+            super::macos::text,
+        );
     }
 
     #[test]
@@ -170,8 +204,10 @@ mod tests {
     /// Needs PDFium: run `script/fetch-pdfium.sh` first.
     #[test]
     fn pdfium_reads_info_annotations_and_region_images() {
-        check(super::pdfium::probe, |p, f| {
-            super::pdfium::annotations(p, f)
-        });
+        check(
+            super::pdfium::probe,
+            |p, f| super::pdfium::annotations(p, f),
+            super::pdfium::text,
+        );
     }
 }

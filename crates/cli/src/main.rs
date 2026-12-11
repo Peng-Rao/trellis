@@ -3,6 +3,8 @@
 //! Everything here reads the database without locking the app out; the only
 //! command that writes is `seed-demo`, for development.
 
+mod mcp;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -25,6 +27,7 @@ USAGE:
     trellis export --dir DIR [REF...]      Write .md / .textbundle notes
     trellis open REF                       Show the paper in Trellis
     trellis pick [--annotations]           Choose a paper in a window; prints it
+    trellis mcp [--read-only]              Serve the library to AI assistants (MCP)
     trellis seed-demo                      Fill an empty library with sample papers
 
 REF is a paper id (UUID) or a citekey.
@@ -323,6 +326,9 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 return Err("no paper chosen".into());
             }
         }
+        "mcp" => mcp::serve(mcp::Options {
+            read_only: flag(rest, "--read-only"),
+        })?,
         "seed-demo" => seed_demo(&data_dir())?,
         other => return Err(format!("unknown command “{other}”\n\n{USAGE}")),
     }

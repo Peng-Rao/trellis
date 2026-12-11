@@ -1,6 +1,7 @@
 //! Everything Trellis does that is not drawing: the library store, import
 //! parsers, metadata lookup, templates and export.
 
+pub mod ai;
 pub mod backup;
 pub mod bibtex;
 pub mod citekey;
