@@ -3,11 +3,21 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.2.1] - 2026-12-11
 
 ### Fixed
 - Open PDF tabs use far less memory. Only the tab on screen keeps its pages rendered; a hidden tab frees them and draws them again, at the same page, when shown. With five long PDFs open, Trellis used 738 MB and now uses 283 MB, about what one tab used before.
 - Memory freed by closing PDF tabs goes back to the system right away on macOS and Linux, rather than staying counted against Trellis.
+
+### Download
+
+| Platform | Installer | Archive |
+| --- | --- | --- |
+| macOS 14+ (Apple silicon) | `Trellis-0.2.1-macos-arm64.dmg`: open it and drag Trellis to Applications | `Trellis-0.2.1-macos-arm64.zip` |
+| Linux x64 (Debian, Ubuntu) | `trellis_0.2.1_amd64.deb`: `sudo apt install ./trellis_0.2.1_amd64.deb` | `Trellis-0.2.1-linux-x64.tar.gz` |
+| Windows 10/11 x64 | `Trellis-0.2.1-windows-x64-setup.exe` | `Trellis-0.2.1-windows-x64.zip` |
+
+The builds are not code-signed yet: on macOS, right-click Trellis and choose **Open** the first time; on Windows, choose **More info → Run anyway** in SmartScreen. `SHA256SUMS.txt` lists every file's checksum.
 
 ## [0.2.0] - 2026-12-11
 
