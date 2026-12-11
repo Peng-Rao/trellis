@@ -17,7 +17,7 @@ use trellis_core::model::{Annotation, Author, Paper, PaperId, PaperType};
 
 use crate::library::Library;
 use crate::theme::{MONO, SERIF, palette};
-use crate::util::{icon, section_label, type_icon};
+use crate::util::{icon, section_label, type_color, type_icon};
 use crate::workspace::{Workspace, parse_hex};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -343,19 +343,20 @@ impl Inspector {
                 .child(content)
         };
 
+        let dark = pal.dark;
         let type_menu = {
             let library = self.library.clone();
             Button::new("paper-type")
                 .ghost()
                 .xsmall()
-                .icon(icon(type_icon(p.paper_type)))
+                .icon(icon(type_icon(p.paper_type)).text_color(type_color(p.paper_type, dark)))
                 .label(p.paper_type.label().to_uppercase())
                 .dropdown_menu(move |mut menu, _, _| {
                     for t in PaperType::ALL {
                         let library = library.clone();
                         menu = menu.item(
                             PopupMenuItem::new(t.label())
-                                .icon(icon(type_icon(t)))
+                                .icon(icon(type_icon(t)).text_color(type_color(t, dark)))
                                 .on_click(move |_, _, cx| {
                                     library.update(cx, |l, cx| {
                                         if let Some(mut p) = l.store.lib.paper(id).cloned() {

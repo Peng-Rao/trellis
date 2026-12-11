@@ -15,7 +15,7 @@ use trellis_core::library::{Sort, SortKey};
 use trellis_core::model::{Paper, PaperId, PaperType};
 
 use crate::theme::palette;
-use crate::util::{icon, type_icon};
+use crate::util::{icon, type_color, type_icon};
 use crate::workspace::Workspace;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -532,9 +532,9 @@ fn cell_content(table: &PaperTable, row_ix: usize, col_ix: usize, cx: &App) -> g
                             .text_color(if selected {
                                 p.on_selection
                             } else if row.has_pdf {
-                                p.text_secondary
+                                type_color(row.paper_type, p.dark)
                             } else {
-                                p.text_tertiary.opacity(0.6)
+                                type_color(row.paper_type, p.dark).opacity(0.4)
                             }),
                     )
                     .tooltip(move |window, cx| {

@@ -37,6 +37,31 @@ pub fn type_icon(t: trellis_core::model::PaperType) -> &'static str {
     }
 }
 
+/// The colour of a paper type's icon: one hue per family (blue articles, amber
+/// books, violet conference work, red-orange preprints, …), a deeper shade on
+/// light backgrounds and a lighter one on dark.
+pub fn type_color(t: trellis_core::model::PaperType, dark: bool) -> gpui::Hsla {
+    use trellis_core::model::PaperType;
+    // (light, dark)
+    let (light, dark_shade) = match t {
+        PaperType::Article => (0x2563eb, 0x60a5fa),
+        PaperType::Book => (0xb45309, 0xfbbf24),
+        PaperType::InBook | PaperType::InCollection => (0xd97706, 0xfcd34d),
+        PaperType::InProceedings => (0x7c3aed, 0xa78bfa),
+        PaperType::Proceedings => (0x6d28d9, 0xc4b5fd),
+        PaperType::Thesis => (0x0f766e, 0x2dd4bf),
+        PaperType::Report => (0x475569, 0x94a3b8),
+        PaperType::Online => (0x0e7490, 0x22d3ee),
+        PaperType::Dataset => (0x047857, 0x34d399),
+        PaperType::Software => (0x4338ca, 0x818cf8),
+        PaperType::Patent => (0xbe123c, 0xfb7185),
+        PaperType::Manuscript => (0xbe185d, 0xf472b6),
+        PaperType::Preprint => (0xc2410c, 0xfb923c),
+        PaperType::Misc => (0x6b7280, 0x9ca3af),
+    };
+    gpui::rgb(if dark { dark_shade } else { light }).into()
+}
+
 pub fn icon(name: &str) -> Icon {
     Icon::empty().path(SharedString::from(format!("icons/{name}.svg")))
 }
