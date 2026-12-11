@@ -78,7 +78,7 @@ impl Workspace {
             files: true,
             directories: true,
             multiple: true,
-            prompt: Some("Import".into()),
+            prompt: Some(t!("Import").into()),
         });
         let task = cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
@@ -113,7 +113,7 @@ impl Workspace {
             notify_error(
                 window,
                 cx,
-                "Nothing to import: choose PDFs, folders of PDFs, .bib or .ris files.",
+                t!("Nothing to import: choose PDFs, folders of PDFs, .bib or .ris files."),
             );
             return;
         }
@@ -149,7 +149,7 @@ impl Workspace {
             return;
         }
         let total = papers.len();
-        self.set_progress("Fetching metadata", 0, total, cx);
+        self.set_progress(t!("Fetching metadata"), 0, total, cx);
         let task = cx.spawn_in(window, async move |this, cx| {
             let mut done = 0;
             let mut failed = 0;
@@ -200,7 +200,7 @@ impl Workspace {
                             });
                         }
                     }
-                    ws.set_progress("Fetching metadata", done, total, cx);
+                    ws.set_progress(t!("Fetching metadata"), done, total, cx);
                 });
                 if ok.is_err() {
                     return;
@@ -212,16 +212,21 @@ impl Workspace {
                     notify(
                         window,
                         cx,
-                        format!(
-                            "Refreshed {total} paper{}",
-                            if total == 1 { "" } else { "s" }
-                        ),
+                        if total == 1 {
+                            t!("Refreshed 1 paper").to_string()
+                        } else {
+                            tf!("Refreshed {n} papers", n = total)
+                        },
                     );
                 } else {
                     notify_error(
                         window,
                         cx,
-                        format!("No metadata found for {failed} of {total} papers."),
+                        tf!(
+                            "No metadata found for {failed} of {total} papers.",
+                            failed = failed,
+                            total = total
+                        ),
                     );
                 }
                 cx.notify();
@@ -377,7 +382,7 @@ async fn run_import(
             Ok(items) => incoming.extend(items.into_iter().map(|i| (i, None))),
             Err(e) => {
                 this.update_in(cx, |_, window, cx| {
-                    notify_error(window, cx, format!("Could not read file: {e}"))
+                    notify_error(window, cx, tf!("Could not read file: {e}", e = e))
                 })
                 .ok();
             }
@@ -387,7 +392,7 @@ async fn run_import(
     let total = incoming.len() + pdfs.len();
     let mut done = 0usize;
     if this
-        .update(cx, |ws, cx| ws.set_progress("Importing", 0, total, cx))
+        .update(cx, |ws, cx| ws.set_progress(t!("Importing"), 0, total, cx))
         .is_err()
     {
         return;
@@ -459,7 +464,7 @@ async fn run_import(
                         }
                     }
                 }
-                ws.set_progress("Importing", done, total, cx);
+                ws.set_progress(t!("Importing"), done, total, cx);
                 outcome
             });
             match result {
@@ -483,20 +488,22 @@ async fn run_import(
         if let (Some(id), 1) = (last_added, added + replaced) {
             ws.select_paper(id, cx);
         }
-        let mut parts = vec![format!(
-            "Imported {added} paper{}",
-            if added == 1 { "" } else { "s" }
-        )];
+        let mut parts = vec![if added == 1 {
+            t!("Imported 1 paper").to_string()
+        } else {
+            tf!("Imported {n} papers", n = added)
+        }];
         if replaced > 0 {
-            parts.push(format!("replaced {replaced}"));
+            parts.push(tf!("replaced {n}", n = replaced));
         }
         if skipped > 0 {
-            parts.push(format!(
-                "skipped {skipped} duplicate{}",
-                if skipped == 1 { "" } else { "s" }
-            ));
+            parts.push(if skipped == 1 {
+                t!("skipped 1 duplicate").to_string()
+            } else {
+                tf!("skipped {n} duplicates", n = skipped)
+            });
         }
-        notify(window, cx, parts.join(", "));
+        notify(window, cx, parts.join(t!(", ")));
         cx.notify();
     })
     .ok();
@@ -524,18 +531,18 @@ pub fn add_identifier(
         notify_error(
             window,
             cx,
-            "Enter a DOI (10.xxxx/…), an arXiv id or an ISBN.",
+            t!("Enter a DOI (10.xxxx/…), an arXiv id or an ISBN."),
         );
         return;
     }
     let (colls, tags) = ws.inherited();
-    ws.set_progress("Fetching metadata", 0, 1, cx);
+    ws.set_progress(t!("Fetching metadata"), 0, 1, cx);
     let task = cx.spawn_in(window, async move |this, cx| {
         let record = blocking::unblock(move || metadata::resolve(&lookup)).await;
         let Some(record) = record else {
             this.update_in(cx, |ws, window, cx| {
                 ws.progress = None;
-                notify_error(window, cx, "No metadata found for that identifier.");
+                notify_error(window, cx, t!("No metadata found for that identifier."));
                 cx.notify();
             })
             .ok();
@@ -563,9 +570,9 @@ pub fn add_identifier(
             if let Some(outcome) = ws.add_incoming(inc, &colls, &tags, policy, cx) {
                 ws.select_paper(outcome.id(), cx);
                 let msg = match outcome {
-                    AddOutcome::Added(_) => "Added",
-                    AddOutcome::Replaced(_) => "Replaced the existing paper",
-                    AddOutcome::Skipped(_) => "Already in your library",
+                    AddOutcome::Added(_) => t!("Added"),
+                    AddOutcome::Replaced(_) => t!("Replaced the existing paper"),
+                    AddOutcome::Skipped(_) => t!("Already in your library"),
                 };
                 notify(window, cx, msg);
             }

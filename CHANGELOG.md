@@ -11,8 +11,10 @@ All notable changes to Trellis are recorded here. Versions follow
 - Settings → AI sets up the MCP server for Claude Code, Codex, Claude Desktop and Cursor. It gives you a prompt to send your agent, which installs the skill, and has a switch to make assistants read-only.
 - The app shows changes made by assistants or scripts within a couple of seconds.
 - Each paper type has its own coloured icon in the table and the inspector.
+- The interface is available in Simplified Chinese, Traditional Chinese, Japanese, German, French and Spanish, besides English. Trellis follows the system language; Settings → General → Language picks another, and the switch is immediate. The PDF viewer is translated too.
 
 ### Fixed
+- The Windows build's tests failed on the skill file's line endings; embedded text files now keep LF line endings on every platform.
 - Table headers are padded, and Volume, Issue and Pages each get their own row in the inspector.
 
 ## [0.1.1] - 2026-12-10

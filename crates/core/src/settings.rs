@@ -87,6 +87,8 @@ pub struct General {
     pub rename_on_import: bool,
     pub rename_template: String,
     pub delete_pdf_with_paper: bool,
+    /// The interface language: "system", or a code such as "zh-CN".
+    pub language: String,
 }
 
 impl Default for General {
@@ -102,6 +104,7 @@ impl Default for General {
             rename_on_import: false,
             rename_template: "{auth}_{year}_{title}".to_string(),
             delete_pdf_with_paper: false,
+            language: "system".to_string(),
         }
     }
 }

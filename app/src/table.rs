@@ -61,14 +61,14 @@ impl Col {
 
     pub fn name(self) -> &'static str {
         match self {
-            Col::Title => "Title",
-            Col::Authors => "Authors",
-            Col::Year => "Year",
-            Col::Source => "Source",
-            Col::Rating => "Rating",
-            Col::ReadingProgress => "Reading Progress",
-            Col::Note => "Note",
-            Col::DateAdded => "Date Added",
+            Col::Title => t!("Title"),
+            Col::Authors => t!("Authors"),
+            Col::Year => t!("Year"),
+            Col::Source => t!("Source"),
+            Col::Rating => t!("Rating"),
+            Col::ReadingProgress => t!("Reading Progress"),
+            Col::Note => t!("Note"),
+            Col::DateAdded => t!("Date Added"),
         }
     }
 
@@ -485,12 +485,10 @@ impl TableDelegate for PaperTable {
             .gap_2()
             .text_color(p.text_tertiary)
             .child(icon("book-open").size(px(32.)).text_color(p.text_tertiary))
-            .child("No papers")
-            .child(
-                div()
-                    .text_xs()
-                    .child("Drop PDFs, folders, .bib or .ris files here, or use + to add."),
-            )
+            .child(t!("No papers"))
+            .child(div().text_xs().child(t!(
+                "Drop PDFs, folders, .bib or .ris files here, or use + to add."
+            )))
     }
 }
 
@@ -519,9 +517,9 @@ fn cell_content(table: &PaperTable, row_ix: usize, col_ix: usize, cx: &App) -> g
             .child({
                 // The paper's type, dimmed when it has no PDF.
                 let tip: SharedString = if row.has_pdf {
-                    row.paper_type.label().into()
+                    crate::i18n::t(row.paper_type.label()).into()
                 } else {
-                    format!("{} · no PDF", row.paper_type.label()).into()
+                    tf!("{type} · no PDF", type = crate::i18n::t(row.paper_type.label())).into()
                 };
                 div()
                     .id(SharedString::from(format!("type-{}", row.id)))
@@ -578,7 +576,10 @@ fn cell_content(table: &PaperTable, row_ix: usize, col_ix: usize, cx: &App) -> g
                             .xsmall()
                             .value(percent as f32)
                             .color(if selected { p.on_selection } else { p.accent })
-                            .accessibility_label(format!("Reading progress for {}", row.title)),
+                            .accessibility_label(tf!(
+                                "Reading progress for {title}",
+                                title = row.title
+                            )),
                     ),
                 )
                 .child(

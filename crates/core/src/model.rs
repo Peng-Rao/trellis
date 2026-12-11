@@ -294,6 +294,16 @@ pub enum AnnotationKind {
 }
 
 impl AnnotationKind {
+    pub const ALL: [AnnotationKind; 7] = [
+        AnnotationKind::Highlight,
+        AnnotationKind::Underline,
+        AnnotationKind::StrikeOut,
+        AnnotationKind::Text,
+        AnnotationKind::FreeText,
+        AnnotationKind::Square,
+        AnnotationKind::Circle,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             AnnotationKind::Highlight => "Highlight",

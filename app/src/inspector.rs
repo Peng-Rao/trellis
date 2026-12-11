@@ -35,6 +35,20 @@ enum Field {
     Note,
 }
 
+impl Field {
+    /// The hint an empty field shows.
+    fn placeholder(self) -> &'static str {
+        match self {
+            Field::Title => t!("Title"),
+            Field::Authors => t!("Authors"),
+            Field::Citekey => "citekey",
+            Field::Abstract => t!("No abstract"),
+            Field::Note => t!("Add a note…"),
+            _ => "—",
+        }
+    }
+}
+
 enum FieldState {
     Line(Entity<InputState>),
     Area(Entity<TextareaState>),
@@ -75,6 +89,8 @@ pub struct Inspector {
     fields: Vec<(Field, FieldState)>,
     annotations: Vec<(Annotation, Option<Arc<Image>>)>,
     annotations_for: Option<(PaperId, Option<i64>, usize, u64)>,
+    /// The interface language the placeholders were set in.
+    language: usize,
     _subs: Vec<Subscription>,
 }
 
@@ -99,19 +115,20 @@ impl Inspector {
                     .auto_grow(1, rows)
             })
         };
-        for (field, multi, placeholder, rows) in [
-            (Field::Title, true, "Title", 6),
-            (Field::Authors, true, "Authors", 8),
-            (Field::Year, false, "—", 1),
-            (Field::Journal, false, "—", 1),
-            (Field::Doi, false, "—", 1),
-            (Field::Volume, false, "—", 1),
-            (Field::Issue, false, "—", 1),
-            (Field::Pages, false, "—", 1),
-            (Field::Citekey, false, "citekey", 1),
-            (Field::Abstract, true, "No abstract", 40),
-            (Field::Note, true, "Add a note…", 40),
+        for (field, multi, rows) in [
+            (Field::Title, true, 6),
+            (Field::Authors, true, 8),
+            (Field::Year, false, 1),
+            (Field::Journal, false, 1),
+            (Field::Doi, false, 1),
+            (Field::Volume, false, 1),
+            (Field::Issue, false, 1),
+            (Field::Pages, false, 1),
+            (Field::Citekey, false, 1),
+            (Field::Abstract, true, 40),
+            (Field::Note, true, 40),
         ] {
+            let placeholder = field.placeholder();
             let state = if multi {
                 let s = area(placeholder, rows, window, cx);
                 subs.push(cx.subscribe_in(
@@ -151,6 +168,7 @@ impl Inspector {
             fields,
             annotations: Vec::new(),
             annotations_for: None,
+            language: crate::i18n::revision(),
             _subs: subs,
         }
     }
@@ -350,12 +368,12 @@ impl Inspector {
                 .ghost()
                 .xsmall()
                 .icon(icon(type_icon(p.paper_type)).text_color(type_color(p.paper_type, dark)))
-                .label(p.paper_type.label().to_uppercase())
+                .label(crate::i18n::t(p.paper_type.label()).to_uppercase())
                 .dropdown_menu(move |mut menu, _, _| {
                     for t in PaperType::ALL {
                         let library = library.clone();
                         menu = menu.item(
-                            PopupMenuItem::new(t.label())
+                            PopupMenuItem::new(crate::i18n::t(t.label()))
                                 .icon(icon(type_icon(t)).text_color(type_color(t, dark)))
                                 .on_click(move |_, _, cx| {
                                     library.update(cx, |l, cx| {
@@ -464,7 +482,7 @@ impl Inspector {
                     }
                     let ws = ws.clone();
                     menu.separator()
-                        .item(PopupMenuItem::new("New Collection…").on_click(
+                        .item(PopupMenuItem::new(t!("New Collection…")).on_click(
                             move |_, window, cx| {
                                 if let Some(ws) = ws.upgrade() {
                                     ws.update(cx, |ws, cx| {
@@ -500,7 +518,7 @@ impl Inspector {
                     let ws = ws.clone();
                     menu.separator()
                         .item(
-                            PopupMenuItem::new("New Tag…").on_click(move |_, window, cx| {
+                            PopupMenuItem::new(t!("New Tag…")).on_click(move |_, window, cx| {
                                 if let Some(ws) = ws.upgrade() {
                                     ws.update(cx, |ws, cx| ws.new_tag_for(vec![id], window, cx));
                                 }
@@ -542,7 +560,7 @@ impl Inspector {
                             .child(if exists {
                                 name
                             } else {
-                                format!("{name} (missing)")
+                                tf!("{name} (missing)", name = name)
                             }),
                     )
                     .on_click(move |_, window, cx| {
@@ -557,7 +575,7 @@ impl Inspector {
                 Button::new("attach-pdf")
                     .ghost()
                     .xsmall()
-                    .label("Attach PDF…")
+                    .label(t!("Attach PDF…"))
                     .on_click(move |_, window, cx| {
                         if let Some(ws) = ws.upgrade() {
                             ws.update(cx, |ws, cx| ws.replace_pdf(id, window, cx));
@@ -573,7 +591,7 @@ impl Inspector {
                 .ghost()
                 .xsmall()
                 .icon(icon("rotate-cw"))
-                .tooltip("Refresh Metadata")
+                .tooltip(t!("Refresh Metadata"))
                 .on_click(move |_, window, cx| {
                     if let Some(ws) = ws.upgrade() {
                         ws.update(cx, |ws, cx| ws.refresh_metadata(vec![id], window, cx));
@@ -612,7 +630,7 @@ impl Inspector {
                             .ghost()
                             .xsmall()
                             .icon(icon("file-text"))
-                            .tooltip("Open PDF")
+                            .tooltip(t!("Open PDF"))
                             .on_click({
                                 let ws = ws.clone();
                                 move |_, window, cx| {
@@ -648,13 +666,13 @@ impl Inspector {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(section_label("CITATION", cx))
+                    .child(section_label(t!("CITATION"), cx))
                     .child(refresh),
             )
-            .child(row("Year", self.line_input(Field::Year, false)))
-            .child(row("Source", self.line_input(Field::Journal, false)))
+            .child(row(t!("Year"), self.line_input(Field::Year, false)))
+            .child(row(t!("Source"), self.line_input(Field::Journal, false)))
             .child(row(
-                "DOI",
+                t!("DOI"),
                 div()
                     .flex()
                     .flex_1()
@@ -665,13 +683,13 @@ impl Inspector {
             ))
             // One row each, like the fields above: sharing a row squeezed the
             // values out of sight in a narrow inspector.
-            .child(row("Volume", self.line_input(Field::Volume, false)))
-            .child(row("Issue", self.line_input(Field::Issue, false)))
-            .child(row("Pages", self.line_input(Field::Pages, false)))
+            .child(row(t!("Volume"), self.line_input(Field::Volume, false)))
+            .child(row(t!("Issue"), self.line_input(Field::Issue, false)))
+            .child(row(t!("Pages"), self.line_input(Field::Pages, false)))
             .child(div().h(px(14.)))
-            .child(section_label("LIBRARY", cx))
+            .child(section_label(t!("LIBRARY"), cx))
             .child(row(
-                "Rating",
+                t!("Rating"),
                 div()
                     .flex()
                     .items_center()
@@ -695,7 +713,7 @@ impl Inspector {
                             div()
                                 .text_size(px(11.))
                                 .text_color(pal.text_tertiary)
-                                .child("Unrated"),
+                                .child(t!("Unrated")),
                         )
                     })
                     .into_any_element(),
@@ -705,7 +723,7 @@ impl Inspector {
                     .flex()
                     .items_start()
                     .py_1()
-                    .child(div().pt_1().child(label("Collections")))
+                    .child(div().pt_1().child(label(t!("Collections"))))
                     .child(
                         div()
                             .flex()
@@ -721,7 +739,7 @@ impl Inspector {
                     .flex()
                     .items_start()
                     .py_1()
-                    .child(div().pt_1().child(label("Tags")))
+                    .child(div().pt_1().child(label(t!("Tags"))))
                     .child(
                         div()
                             .flex()
@@ -732,12 +750,12 @@ impl Inspector {
                             .child(add_tag),
                     ),
             )
-            .child(row("PDF", pdf_line))
+            .child(row(t!("PDF"), pdf_line))
             .child(div().h(px(14.)))
-            .child(section_label("CONTENT", cx))
+            .child(section_label(t!("CONTENT"), cx))
             .child(disclosure(
                 "abstract-toggle",
-                "Abstract",
+                t!("Abstract"),
                 abstract_open,
                 cx.listener(|this, _, _, cx| {
                     this.abstract_open = !this.abstract_open;
@@ -758,7 +776,7 @@ impl Inspector {
             })
             .child(disclosure(
                 "notes-toggle",
-                "Notes",
+                t!("Notes"),
                 notes_open,
                 cx.listener(|this, _, _, cx| {
                     this.notes_open = !this.notes_open;
@@ -808,7 +826,7 @@ impl Inspector {
             .ghost()
             .xsmall()
             .icon(icon("rotate-cw"))
-            .label("Refresh")
+            .label(t!("Refresh"))
             .on_click(move |_, _, cx| {
                 if let Some(ws) = ws.upgrade() {
                     ws.update(cx, |ws, cx| ws.refresh_annotations(id, cx));
@@ -825,9 +843,9 @@ impl Inspector {
                 .child(text)
         };
         let body: AnyElement = if p.pdf_path.is_none() {
-            empty("No PDF attached").into_any_element()
+            empty(t!("No PDF attached")).into_any_element()
         } else if self.annotations.is_empty() {
-            empty("No annotations found in this PDF")
+            empty(t!("No annotations found in this PDF"))
                 .child(refresh)
                 .into_any_element()
         } else {
@@ -855,13 +873,13 @@ impl Inspector {
                                     div()
                                         .font_family(MONO)
                                         .text_color(pal.text)
-                                        .child(a.kind.label()),
+                                        .child(crate::i18n::t(a.kind.label())),
                                 )
                                 .child(
                                     div()
                                         .font_family(MONO)
                                         .text_color(pal.text_tertiary)
-                                        .child(format!("– Page {}", a.page_display())),
+                                        .child(tf!("– Page {page}", page = a.page_display())),
                                 ),
                         )
                         .when(!a.text.is_empty(), |d| {
@@ -932,7 +950,7 @@ impl Inspector {
             .gap_3()
             .text_color(pal.text_secondary)
             .child(icon("files").size(px(36.)).text_color(pal.text_tertiary))
-            .child(format!("{n} papers selected"))
+            .child(tf!("{n} papers selected", n = n))
             .child(
                 Rating::new("multi-rating")
                     .color(pal.star)
@@ -952,7 +970,7 @@ impl Inspector {
             .child(
                 Button::new("multi-refresh")
                     .small()
-                    .label("Refresh Metadata")
+                    .label(t!("Refresh Metadata"))
                     .on_click(move |_, window, cx| {
                         if let Some(ws) = ws.upgrade() {
                             ws.update(cx, |ws, cx| ws.refresh_metadata(ids.clone(), window, cx));
@@ -1012,46 +1030,56 @@ fn value_of(p: &Paper, f: Field) -> String {
 impl Render for Inspector {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = palette(cx);
+        if self.language != crate::i18n::revision() {
+            self.language = crate::i18n::revision();
+            for (field, state) in &self.fields {
+                let text = field.placeholder();
+                match state {
+                    FieldState::Line(s) => {
+                        s.update(cx, |s, cx| s.set_placeholder(text, window, cx))
+                    }
+                    FieldState::Area(s) => {
+                        s.update(cx, |s, cx| s.set_placeholder(text, window, cx))
+                    }
+                }
+            }
+        }
         self.sync(window, cx);
         let paper = self.paper(cx);
         let tab = self.tab;
-        let tabs =
-            div()
-                .flex()
-                .px_5()
-                .children(
-                    ["Metadata", "Annotations"]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, name)| {
-                            let active = i == tab;
-                            div()
-                                .id(("inspector-tab", i))
-                                .flex_1()
-                                .flex()
-                                .justify_center()
-                                .py_2()
-                                .cursor_pointer()
-                                .text_size(px(13.))
-                                .font_weight(if active {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .text_color(if active { pal.text } else { pal.text_secondary })
-                                .border_b_2()
-                                .border_color(if active {
-                                    pal.accent
-                                } else {
-                                    gpui::transparent_black()
-                                })
-                                .child(name)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.tab = i;
-                                    cx.notify();
-                                }))
-                        }),
-                );
+        let tabs = div().flex().px_5().children(
+            [t!("Metadata"), t!("Annotations")]
+                .into_iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    let active = i == tab;
+                    div()
+                        .id(("inspector-tab", i))
+                        .flex_1()
+                        .flex()
+                        .justify_center()
+                        .py_2()
+                        .cursor_pointer()
+                        .text_size(px(13.))
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(if active { pal.text } else { pal.text_secondary })
+                        .border_b_2()
+                        .border_color(if active {
+                            pal.accent
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .child(name)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.tab = i;
+                            cx.notify();
+                        }))
+                }),
+        );
         let body: AnyElement = match (&paper, self.target.len()) {
             (Some(p), _) if tab == 0 => self.render_metadata(p, window, cx),
             (Some(p), _) => self.render_annotations(p, cx),
@@ -1061,7 +1089,7 @@ impl Render for Inspector {
                 .flex()
                 .justify_center()
                 .text_color(pal.text_tertiary)
-                .child("No Selection")
+                .child(t!("No Selection"))
                 .into_any_element(),
         };
         div()

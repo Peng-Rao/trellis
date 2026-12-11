@@ -36,7 +36,7 @@ pub fn open(cx: &mut App) {
     }
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: Some("Trellis Settings".into()),
+            title: Some(t!("Trellis Settings").into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(14.), px(14.))),
         }),
@@ -184,11 +184,11 @@ impl SettingsView {
     fn nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let items = [
-            (Section::General, "settings", "General"),
-            (Section::Template, "file-text", "Template"),
-            (Section::Citation, "quote", "Citation & Export"),
-            (Section::Ai, "sparkles", "AI"),
-            (Section::Backup, "archive", "Backup"),
+            (Section::General, "settings", t!("General")),
+            (Section::Template, "file-text", t!("Template")),
+            (Section::Citation, "quote", t!("Citation & Export")),
+            (Section::Ai, "sparkles", t!("AI")),
+            (Section::Backup, "archive", t!("Backup")),
         ];
         div().w(px(200.)).h_full().p_2().child(
             div()
@@ -316,6 +316,47 @@ impl SettingsView {
             .into_any_element()
     }
 
+    /// The interface language: the system's, or one Trellis is translated into.
+    fn language_menu(&self, current: &str) -> AnyElement {
+        let library = self.library.clone();
+        let current = current.to_string();
+        let label = crate::i18n::LANGUAGES
+            .iter()
+            .find(|l| l.code == current)
+            .map_or(t!("System"), |l| l.name);
+        Button::new("language")
+            .small()
+            .label(label)
+            .dropdown_menu(move |mut menu, _, _| {
+                let options = std::iter::once(("system", t!("System")))
+                    .chain(crate::i18n::LANGUAGES.iter().map(|l| (l.code, l.name)));
+                for (code, name) in options {
+                    let library = library.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(name)
+                            .checked(
+                                current == code
+                                    || (code == "system"
+                                        && !crate::i18n::LANGUAGES
+                                            .iter()
+                                            .any(|l| l.code == current)),
+                            )
+                            .on_click(move |_, _, cx| {
+                                library.update(cx, |l, cx| {
+                                    l.store.settings.general.language = code.to_string();
+                                    l.save_settings(cx);
+                                });
+                                crate::i18n::set(code);
+                                cx.set_menus(crate::actions::menus());
+                                cx.refresh_windows();
+                            }),
+                    );
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
     fn general(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
         let s = self.settings(cx);
@@ -329,7 +370,7 @@ impl SettingsView {
             .organize_dir
             .as_ref()
             .map(|d| d.display().to_string())
-            .unwrap_or_else(|| "Not set".into());
+            .unwrap_or_else(|| t!("Not set").into());
         let preview = {
             let lib = &self.library.read(cx).store.lib;
             lib.papers
@@ -340,23 +381,23 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(self.heading("General", "Reading, appearance and where PDFs live.", cx))
+            .child(self.heading(t!("General"), t!("Reading, appearance and where PDFs live."), cx))
             .child(
-                self.group("Reading", cx)
+                self.group(t!("Reading"), cx)
                     .child(self.row(
-                        "PDF reader",
+                        t!("PDF reader"),
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
                             .child(div().text_size(px(12.)).text_color(p.text_secondary).child(reader))
-                            .child(Button::new("choose-reader").small().label("Choose…").on_click(cx.listener(
+                            .child(Button::new("choose-reader").small().label(t!("Choose…")).on_click(cx.listener(
                                 |_this, _, _, cx| {
                                     let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
                                         files: true,
                                         directories: false,
                                         multiple: false,
-                                        prompt: Some("Choose Reader".into()),
+                                        prompt: Some(t!("Choose Reader").into()),
                                     });
                                     cx.spawn(async move |this, cx| {
                                         if let Ok(Ok(Some(paths))) = rx.await
@@ -372,17 +413,18 @@ impl SettingsView {
                                 },
                             )))
                             .when(g.pdf_reader.is_some(), |d| {
-                                d.child(Button::new("default-reader").small().ghost().label("Use Default").on_click(
+                                d.child(Button::new("default-reader").small().ghost().label(t!("Use Default")).on_click(
                                     cx.listener(|this, _, _, cx| this.update(cx, true, |s| s.general.pdf_reader = None)),
                                 ))
                             }),
                         cx,
                     ))
+                    .child(self.row(t!("Language"), self.language_menu(&g.language), cx))
                     .child(self.row(
-                        "Appearance",
+                        t!("Appearance"),
                         self.segmented(
                             "appearance",
-                            &[(Appearance::System, "System"), (Appearance::Light, "Light"), (Appearance::Dark, "Dark")],
+                            &[(Appearance::System, t!("System")), (Appearance::Light, t!("Light")), (Appearance::Dark, t!("Dark"))],
                             g.appearance,
                             cx,
                             |s, v| s.general.appearance = v,
@@ -391,15 +433,15 @@ impl SettingsView {
                     )),
             )
             .child(
-                self.group("Organize PDFs", cx)
+                self.group(t!("Organize PDFs"), cx)
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(p.text_secondary)
-                            .child("Copy or move linked PDFs into one folder — an iCloud Drive or Dropbox folder syncs them — sorted into subfolders."),
+                            .child(t!("Copy or move linked PDFs into one folder — an iCloud Drive or Dropbox folder syncs them — sorted into subfolders.")),
                     )
                     .child(self.row(
-                        "Folder",
+                        t!("Folder"),
                         div()
                             .flex()
                             .items_center()
@@ -414,13 +456,13 @@ impl SettingsView {
                                     .text_color(p.text_secondary)
                                     .child(folder),
                             )
-                            .child(Button::new("choose-folder").small().label("Choose…").on_click(cx.listener(
+                            .child(Button::new("choose-folder").small().label(t!("Choose…")).on_click(cx.listener(
                                 |_this, _, _, cx| {
                                     let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
                                         files: false,
                                         directories: true,
                                         multiple: false,
-                                        prompt: Some("Use Folder".into()),
+                                        prompt: Some(t!("Use Folder").into()),
                                     });
                                     cx.spawn(async move |this, cx| {
                                         if let Ok(Ok(Some(paths))) = rx.await
@@ -438,10 +480,10 @@ impl SettingsView {
                         cx,
                     ))
                     .child(self.row(
-                        "Method",
+                        t!("Method"),
                         self.segmented(
                             "organize-mode",
-                            &[(OrganizeMode::Copy, "Copy"), (OrganizeMode::Move, "Move")],
+                            &[(OrganizeMode::Copy, t!("Copy")), (OrganizeMode::Move, t!("Move"))],
                             g.organize_mode,
                             cx,
                             |s, v| s.general.organize_mode = v,
@@ -449,16 +491,16 @@ impl SettingsView {
                         cx,
                     ))
                     .child(self.row(
-                        "Subfolders",
+                        t!("Subfolders"),
                         {
                             let library = self.library.clone();
                             Button::new("organize-scheme")
                                 .small()
-                                .label(g.organize_scheme.label())
+                                .label(crate::i18n::t(g.organize_scheme.label()))
                                 .dropdown_menu(move |mut menu, _, _| {
                                     for scheme in OrganizeScheme::ALL {
                                         let library = library.clone();
-                                        menu = menu.item(PopupMenuItem::new(scheme.label()).on_click(move |_, _, cx| {
+                                        menu = menu.item(PopupMenuItem::new(crate::i18n::t(scheme.label())).on_click(move |_, _, cx| {
                                             library.update(cx, |l, cx| {
                                                 l.store.settings.general.organize_scheme = scheme;
                                                 l.save_settings(cx);
@@ -471,7 +513,7 @@ impl SettingsView {
                         cx,
                     ))
                     .child(self.row(
-                        "Organize automatically on import",
+                        t!("Organize automatically on import"),
                         Switch::new("organize-on-import")
                             .checked(g.organize_on_import)
                             .on_click({
@@ -488,9 +530,9 @@ impl SettingsView {
                     )),
             )
             .child(
-                self.group("Rename PDFs", cx)
+                self.group(t!("Rename PDFs"), cx)
                     .child(self.row(
-                        "Rename automatically on import",
+                        t!("Rename automatically on import"),
                         Switch::new("rename-on-import")
                             .checked(g.rename_on_import)
                             .on_click({
@@ -505,7 +547,7 @@ impl SettingsView {
                             }),
                         cx,
                     ))
-                    .child(self.row("Name template", div().w(px(300.)).child(Input::new(&self.rename_tpl).small()), cx))
+                    .child(self.row(t!("Name template"), div().w(px(300.)).child(Input::new(&self.rename_tpl).small()), cx))
                     .child(
                         div()
                             .text_size(px(11.))
@@ -517,13 +559,13 @@ impl SettingsView {
                             div()
                                 .text_size(px(11.))
                                 .text_color(p.text_secondary)
-                                .child(format!("Example: {preview}")),
+                                .child(tf!("Example: {example}", example = preview)),
                         )
                     }),
             )
             .child(
-                self.group("Deleting", cx).child(self.row(
-                    "Also trash the PDF when deleting a paper (default)",
+                self.group(t!("Deleting"), cx).child(self.row(
+                    t!("Also trash the PDF when deleting a paper (default)"),
                     Switch::new("delete-pdf")
                         .checked(g.delete_pdf_with_paper)
                         .on_click({
@@ -565,7 +607,7 @@ impl SettingsView {
                 .ghost()
                 .xsmall()
                 .icon(icon("rotate-ccw"))
-                .tooltip("Reset to Default")
+                .tooltip(t!("Reset to Default"))
                 .on_click(move |_, window, cx| {
                     state.update(cx, |s, cx| s.set_value(default, window, cx));
                 })
@@ -575,9 +617,9 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(self.heading("Template", "Customize the export template used across Trellis.", cx))
+            .child(self.heading(t!("Template"), t!("Customize the export template used across Trellis."), cx))
             .child(
-                self.group("Template Body", cx)
+                self.group(t!("Template Body"), cx)
                     .child(
                         div()
                             .relative()
@@ -594,12 +636,12 @@ impl SettingsView {
                     ),
             )
             .child(
-                self.group("Annotation Template", cx)
+                self.group(t!("Annotation Template"), cx)
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(p.text_secondary)
-                            .child("How each PDF annotation is rendered in detailed exports."),
+                            .child(t!("How each PDF annotation is rendered in detailed exports.")),
                     )
                     .child(
                         div()
@@ -620,14 +662,14 @@ impl SettingsView {
                 d.child(div().text_size(px(12.)).text_color(gpui::red()).child(e))
             })
             .child(
-                self.group("Variables", cx)
+                self.group(t!("Variables"), cx)
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(p.text_secondary)
                             .child("{{variable}} substitutes; {{#variable}}…{{/variable}} renders only when it has a value; {{^variable}}…{{/variable}} only when it is empty."),
                     )
-                    .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).child("Metadata template"))
+                    .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).child(t!("Metadata template")))
                     .child(
                         div()
                             .font_family(MONO)
@@ -635,7 +677,7 @@ impl SettingsView {
                             .text_color(p.text_secondary)
                             .child(template::METADATA_VARIABLES.join(", ")),
                     )
-                    .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).child("Annotation template"))
+                    .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).child(t!("Annotation template")))
                     .child(
                         div()
                             .font_family(MONO)
@@ -646,7 +688,7 @@ impl SettingsView {
             )
             .when_some(preview, |d, preview| {
                 d.child(
-                    self.group("Preview", cx).child(
+                    self.group(t!("Preview"), cx).child(
                         div()
                             .font_family(MONO)
                             .text_size(px(11.))
@@ -692,7 +734,7 @@ impl SettingsView {
             let citekey = self.citekey.clone();
             Button::new("citekey-presets")
                 .small()
-                .label("Presets")
+                .label(t!("Presets"))
                 .dropdown_menu(move |mut menu, _, _| {
                     for pattern in trellis_core::citekey::PATTERNS {
                         let citekey = citekey.clone();
@@ -714,11 +756,11 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(self.heading("Citation & Export", "Citekeys, BibTeX fields and note export.", cx))
+            .child(self.heading(t!("Citation & Export"), t!("Citekeys, BibTeX fields and note export."), cx))
             .child(
-                self.group("Citekeys", cx)
+                self.group(t!("Citekeys"), cx)
                     .child(self.row(
-                        "Pattern",
+                        t!("Pattern"),
                         div()
                             .flex()
                             .gap_2()
@@ -733,10 +775,10 @@ impl SettingsView {
                             .child("{auth} {Auth} {AUTH} {year} {shortyear} {title} {Title}"),
                     )
                     .when_some(example, |d, ex| {
-                        d.child(div().text_size(px(11.)).text_color(p.text_secondary).child(format!("Example: {ex}")))
+                        d.child(div().text_size(px(11.)).text_color(p.text_secondary).child(tf!("Example: {example}", example = ex)))
                     })
                     .child(self.row(
-                        "Assign citekeys to new papers",
+                        t!("Assign citekeys to new papers"),
                         Switch::new("auto-citekey").checked(c.auto_citekey).on_click({
                             let library = self.library.clone();
                             move |v, _, cx| {
@@ -751,7 +793,7 @@ impl SettingsView {
                     )),
             )
             .child(
-                self.group("BibTeX Fields", cx).child(
+                self.group(t!("BibTeX Fields"), cx).child(
                     div()
                         .grid()
                         .grid_cols(2)
@@ -759,21 +801,21 @@ impl SettingsView {
                         .child(check("f-doi", "DOI", fields.doi, |f, v| f.doi = v))
                         .child(check("f-url", "URL", fields.url, |f, v| f.url = v))
                         .child(check("f-isbn", "ISBN", fields.isbn, |f, v| f.isbn = v))
-                        .child(check("f-eprint", "arXiv eprint", fields.eprint, |f, v| f.eprint = v))
-                        .child(check("f-abstract", "Abstract", fields.abstract_text, |f, v| f.abstract_text = v))
-                        .child(check("f-note", "Notes", fields.note, |f, v| f.note = v))
-                        .child(check("f-keywords", "Tags as keywords", fields.keywords, |f, v| f.keywords = v))
-                        .child(check("f-file", "PDF path (file)", fields.file, |f, v| f.file = v)),
+                        .child(check("f-eprint", t!("arXiv eprint"), fields.eprint, |f, v| f.eprint = v))
+                        .child(check("f-abstract", t!("Abstract"), fields.abstract_text, |f, v| f.abstract_text = v))
+                        .child(check("f-note", t!("Notes"), fields.note, |f, v| f.note = v))
+                        .child(check("f-keywords", t!("Tags as keywords"), fields.keywords, |f, v| f.keywords = v))
+                        .child(check("f-file", t!("PDF path (file)"), fields.file, |f, v| f.file = v)),
                 ),
             )
             .child(
-                self.group("Note Export", cx)
+                self.group(t!("Note Export"), cx)
                     .child(self.row(
-                        "Format",
+                        t!("Format"),
                         self.segmented(
                             "export-format",
                             &[
-                                (ExportFormat::Auto, "Automatic"),
+                                (ExportFormat::Auto, t!("Automatic")),
                                 (ExportFormat::Markdown, "Markdown"),
                                 (ExportFormat::TextBundle, "TextBundle"),
                             ],
@@ -787,10 +829,10 @@ impl SettingsView {
                         div()
                             .text_size(px(11.))
                             .text_color(p.text_tertiary)
-                            .child("Automatic writes .textbundle when a note carries annotation images, .md otherwise."),
+                            .child(t!("Automatic writes .textbundle when a note carries annotation images, .md otherwise.")),
                     )
                     .child(self.row(
-                        "Include annotations",
+                        t!("Include annotations"),
                         Switch::new("include-annotations").checked(c.include_annotations).on_click({
                             let library = self.library.clone();
                             move |v, _, cx| {
@@ -805,12 +847,12 @@ impl SettingsView {
                     )),
             )
             .child(
-                self.group("Automation", cx)
+                self.group(t!("Automation"), cx)
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(p.text_secondary)
-                            .child("Shortcuts and scripts can render papers with your template through the command-line tool, and open papers with trellis:// links."),
+                            .child(t!("Shortcuts and scripts can render papers with your template through the command-line tool, and open papers with trellis:// links.")),
                     )
                     .child(div().font_family(MONO).text_size(px(11.)).child(format!("{cli} pick --annotations")))
                     .child(div().font_family(MONO).text_size(px(11.)).child(format!("{cli} render --citekey vaswani:2017")))
@@ -844,10 +886,10 @@ impl SettingsView {
                     .xsmall()
                     .ghost()
                     .icon(icon("copy"))
-                    .tooltip("Copy")
+                    .tooltip(t!("Copy"))
                     .on_click(move |_, window, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                        notify(window, cx, "Copied");
+                        notify(window, cx, t!("Copied"));
                     }),
             )
             .into_any_element()
@@ -882,8 +924,8 @@ impl SettingsView {
             .flex_col()
             .gap_4()
             .child(self.heading(
-                "AI",
-                "Let Claude, ChatGPT, Cursor and other AI assistants search, read and cite your library.",
+                t!("AI"),
+                t!("Let Claude, ChatGPT, Cursor and other AI assistants search, read and cite your library."),
                 cx,
             ))
             .when(cli_missing, |d| {
@@ -891,16 +933,16 @@ impl SettingsView {
                     div()
                         .text_size(px(12.))
                         .text_color(gpui::red())
-                        .child(format!(
-                            "The trellis command-line tool is missing from {}. Reinstall Trellis, or build it with cargo build -p trellis-cli.",
-                            cli.parent().map(|d| d.display().to_string()).unwrap_or_default()
+                        .child(tf!(
+                            "The trellis command-line tool is missing from {folder}. Reinstall Trellis, or build it with cargo build -p trellis-cli.",
+                            folder = cli.parent().map(|d| d.display().to_string()).unwrap_or_default()
                         )),
                 )
             })
             .child(
-                self.group("Access", cx)
+                self.group(t!("Access"), cx)
                     .child(self.row(
-                        "Let assistants change the library",
+                        t!("Let assistants change the library"),
                         Switch::new("ai-allow-changes").checked(allow).on_click({
                             let library = self.library.clone();
                             move |v, _, cx| {
@@ -914,35 +956,35 @@ impl SettingsView {
                         cx,
                     ))
                     .child(self.note(
-                        "Assistants can always search, read and cite. With this on they can also write paper notes, tag and file papers, and add papers by DOI, arXiv id or ISBN. They can never delete anything.",
+                        t!("Assistants can always search, read and cite. With this on they can also write paper notes, tag and file papers, and add papers by DOI, arXiv id or ISBN. They can never delete anything."),
                         cx,
                     )),
             )
             .child(
-                self.group("Connect with MCP", cx)
+                self.group(t!("Connect with MCP"), cx)
                     .child(self.note(
-                        "Trellis serves your library to assistants over the Model Context Protocol. Add it once to each assistant you use; Trellis doesn't need to be running.",
+                        t!("Trellis serves your library to assistants over the Model Context Protocol. Add it once to each assistant you use; Trellis doesn't need to be running."),
                         cx,
                     ))
-                    .child(self.label("Claude Code — run in a terminal"))
+                    .child(self.label(t!("Claude Code — run in a terminal")))
                     .child(self.copyable("copy-claude-code", ai::claude_code_command(&cli), cx))
-                    .child(self.label("Codex — run in a terminal"))
+                    .child(self.label(t!("Codex — run in a terminal")))
                     .child(self.copyable("copy-codex", ai::codex_command(&cli), cx))
-                    .child(self.label("Claude Desktop, Cursor and other apps"))
+                    .child(self.label(t!("Claude Desktop, Cursor and other apps")))
                     .child(self.note(
-                        "Add this to the app's MCP configuration. In Claude Desktop: Settings → Developer → Edit Config, then restart Claude.",
+                        t!("Add this to the app's MCP configuration. In Claude Desktop: Settings → Developer → Edit Config, then restart Claude."),
                         cx,
                     ))
                     .child(self.copyable("copy-config", ai::mcp_config(&cli), cx)),
             )
             .child(
-                self.group("Skill", cx)
+                self.group(t!("Skill"), cx)
                     .child(self.note(
-                        "The Trellis skill teaches your agent how to work with your library: search before answering, cite with your citekeys and never invent references, give page numbers, and write literature reviews and reading notes.",
+                        t!("The Trellis skill teaches your agent how to work with your library: search before answering, cite with your citekeys and never invent references, give page numbers, and write literature reviews and reading notes."),
                         cx,
                     ))
                     .child(self.note(
-                        "Copy this prompt and send it to Claude Code, Codex or another agent. The skill is inside it; the agent saves it where it keeps skills.",
+                        t!("Copy this prompt and send it to Claude Code, Codex or another agent. The skill is inside it; the agent saves it where it keeps skills."),
                         cx,
                     ))
                     .child(
@@ -961,10 +1003,10 @@ impl SettingsView {
                                 .small()
                                 .primary()
                                 .icon(icon("copy"))
-                                .label("Copy Prompt")
+                                .label(t!("Copy Prompt"))
                                 .on_click(move |_, window, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(prompt.clone()));
-                                    notify(window, cx, "Copied the prompt. Paste it into your agent.");
+                                    notify(window, cx, t!("Copied the prompt. Paste it into your agent."));
                                 }),
                         ),
                     ),
@@ -979,47 +1021,47 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(self.heading("Backup", "Keep your library safe, or bring one in from Zotero.", cx))
+            .child(self.heading(t!("Backup"), t!("Keep your library safe, or bring one in from Zotero."), cx))
             .child(
-                self.group("Backup & Restore", cx)
+                self.group(t!("Backup & Restore"), cx)
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(p.text_secondary)
-                            .child("A backup holds the library database and settings. Linked PDFs are not included."),
+                            .child(t!("A backup holds the library database and settings. Linked PDFs are not included.")),
                     )
                     .child(
                         div()
                             .flex()
                             .gap_2()
-                            .child(Button::new("backup").small().label("Back Up Library…").on_click(cx.listener(
+                            .child(Button::new("backup").small().label(t!("Back Up Library…")).on_click(cx.listener(
                                 |this, _, window, cx| this.create_backup(window, cx),
                             )))
-                            .child(Button::new("restore").small().label("Restore from Backup…").on_click(cx.listener(
+                            .child(Button::new("restore").small().label(t!("Restore from Backup…")).on_click(cx.listener(
                                 |this, _, window, cx| this.restore_backup(window, cx),
                             ))),
                     ),
             )
             .child(
-                self.group("Import from External Sources", cx)
+                self.group(t!("Import from External Sources"), cx)
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(p.text_secondary)
-                            .child("Zotero: select the folder containing your zotero.sqlite file. Items, collections (up to three levels), tags and PDF attachments are imported."),
+                            .child(t!("Zotero: select the folder containing your zotero.sqlite file. Items, collections (up to three levels), tags and PDF attachments are imported.")),
                     )
-                    .child(Button::new("zotero").small().label("Import from Zotero…").on_click(cx.listener(
+                    .child(Button::new("zotero").small().label(t!("Import from Zotero…")).on_click(cx.listener(
                         |this, _, window, cx| this.import_zotero(window, cx),
                     ))),
             )
             .child(
-                self.group("Library Location", cx).child(
+                self.group(t!("Library Location"), cx).child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
                         .child(div().font_family(MONO).text_size(px(11.)).text_color(p.text_secondary).child(dir.display().to_string()))
-                        .child(Button::new("reveal-lib").small().ghost().label("Show in Finder").on_click(move |_, _, cx| {
+                        .child(Button::new("reveal-lib").small().ghost().label(t!("Show in Finder")).on_click(move |_, _, cx| {
                             cx.reveal_path(&dir.join("library.sqlite"))
                         })),
                 ),
@@ -1041,7 +1083,7 @@ impl SettingsView {
             this.update_in(cx, |this, window, cx| {
                 let result = trellis_core::backup::create(&this.library.read(cx).store, &path);
                 match result {
-                    Ok(m) => notify(window, cx, format!("Backed up {} papers", m.papers)),
+                    Ok(m) => notify(window, cx, tf!("Backed up {n} papers", n = m.papers)),
                     Err(e) => notify_error(window, cx, e.to_string()),
                 }
             })
@@ -1055,7 +1097,7 @@ impl SettingsView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Restore".into()),
+            prompt: Some(t!("Restore").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
@@ -1069,9 +1111,9 @@ impl SettingsView {
                 confirm(
                     window,
                     cx,
-                    "Restore this backup?",
-                    "Your current library is replaced by the backup. This cannot be undone.",
-                    "Restore",
+                    t!("Restore this backup?"),
+                    t!("Your current library is replaced by the backup. This cannot be undone."),
+                    t!("Restore"),
                     None,
                     move |_, window, cx| {
                         let result = library.update(cx, |l, cx| {
@@ -1083,7 +1125,7 @@ impl SettingsView {
                             Ok(m) => {
                                 let appearance = library.read(cx).store.settings.general.appearance;
                                 crate::theme::apply(appearance, Some(window), cx);
-                                notify(window, cx, format!("Restored {} papers", m.papers));
+                                notify(window, cx, tf!("Restored {n} papers", n = m.papers));
                             }
                             Err(e) => notify_error(window, cx, e.to_string()),
                         }
@@ -1100,7 +1142,7 @@ impl SettingsView {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Import".into()),
+            prompt: Some(t!("Import").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
@@ -1115,9 +1157,12 @@ impl SettingsView {
                     Ok(s) => notify(
                         window,
                         cx,
-                        format!(
-                            "Imported {} papers ({} with PDFs) and {} collections; skipped {} duplicates",
-                            s.added, s.with_pdf, s.collections, s.skipped
+                        tf!(
+                            "Imported {added} papers ({pdfs} with PDFs) and {collections} collections; skipped {skipped} duplicates",
+                            added = s.added,
+                            pdfs = s.with_pdf,
+                            collections = s.collections,
+                            skipped = s.skipped
                         ),
                     ),
                     Err(e) => notify_error(window, cx, e.to_string()),
@@ -1163,7 +1208,7 @@ impl Render for SettingsView {
                             .text_size(px(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.text_secondary)
-                            .child("Trellis Settings"),
+                            .child(t!("Trellis Settings")),
                     )
                     .child(
                         div()

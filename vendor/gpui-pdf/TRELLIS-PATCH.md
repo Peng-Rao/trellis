@@ -45,3 +45,10 @@ It hides on the next click or when the view scrolls.
 
 - `PdfView::page_count()` and `PdfView::current_page()`, for reading progress.
 - `impl Focusable for PdfView`, so a newly shown tab takes keyboard focus.
+
+## Translations
+
+The viewer's interface text (toolbar tooltips, the find bar, the selection
+menu, loading and error messages) is listed in `UI_STRINGS` and shown through
+`tr()`, which asks the translator the host installs with `set_translator`.
+Without one, or for a string it lacks, the English stays.

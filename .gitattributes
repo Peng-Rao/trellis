@@ -1,0 +1,6 @@
+# Files the binaries embed with include_str! keep LF line endings on every
+# platform, so what Trellis writes and what its tests expect is the same on
+# Windows (where Git would otherwise check them out with CRLF).
+skills/** text eol=lf
+app/locales/*.toml text eol=lf
+assets/help.md text eol=lf

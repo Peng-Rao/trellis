@@ -62,6 +62,8 @@ pub struct Workspace {
     pub library: Entity<Library>,
     pub table: Entity<TableState<PaperTable>>,
     search: Entity<InputState>,
+    /// The interface language the search placeholder was set in.
+    language: usize,
     pub inspector: Entity<Inspector>,
     pub filter: Filter,
     query: String,
@@ -97,7 +99,7 @@ impl Workspace {
                 .select_on_modifier_click(false)
                 .col_movable(false)
         });
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search Papers"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Search Papers")));
         let inspector = cx.new(|cx| Inspector::new(library.clone(), weak.clone(), window, cx));
 
         let subs = vec![
@@ -143,6 +145,7 @@ impl Workspace {
             library,
             table,
             search,
+            language: crate::i18n::revision(),
             inspector,
             filter: Filter::All,
             query: String::new(),
@@ -430,7 +433,7 @@ impl Workspace {
                 Some(path) => {
                     if let Some(app) = &reader {
                         if let Err(e) = open_with(app, path) {
-                            notify_error(window, cx, format!("Could not open the PDF: {e}"));
+                            notify_error(window, cx, tf!("Could not open the PDF: {e}", e = e));
                         }
                     } else {
                         self.open_reader(p.id, window, cx);
@@ -445,9 +448,12 @@ impl Workspace {
                 window,
                 cx,
                 if missing == 1 && ids.len() == 1 {
-                    "This paper has no PDF, or its PDF has moved.".to_string()
+                    t!("This paper has no PDF, or its PDF has moved.").to_string()
                 } else {
-                    format!("{missing} papers have no PDF, or their PDF has moved.")
+                    tf!(
+                        "{n} papers have no PDF, or their PDF has moved.",
+                        n = missing
+                    )
                 },
             );
         }
@@ -466,7 +472,11 @@ impl Workspace {
             // No Quick Look elsewhere: preview in a tab instead.
             #[cfg(not(target_os = "macos"))]
             Some(_) => self.open_reader(p.id, window, cx),
-            None => notify_error(window, cx, "This paper has no PDF, or its PDF has moved."),
+            None => notify_error(
+                window,
+                cx,
+                t!("This paper has no PDF, or its PDF has moved."),
+            ),
         }
     }
 
@@ -477,7 +487,7 @@ impl Workspace {
             .filter_map(|p| p.pdf_path.filter(|path| path.exists()))
             .collect();
         if paths.is_empty() {
-            notify_error(window, cx, "No PDF to reveal.");
+            notify_error(window, cx, t!("No PDF to reveal."));
         }
         for path in paths {
             cx.reveal_path(&path);
@@ -489,7 +499,7 @@ impl Workspace {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose PDF".into()),
+            prompt: Some(t!("Choose PDF").into()),
         });
         let task = cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
@@ -571,20 +581,22 @@ impl Workspace {
                 .first()
                 .map(|p| p.title.clone())
                 .unwrap_or_default();
-            format!("Delete “{t}”?")
+            tf!("Delete “{title}”?", title = t)
         } else {
-            format!("Delete {} papers?", ids.len())
+            tf!("Delete {n} papers?", n = ids.len())
         };
         let ws = cx.entity();
         confirm(
             window,
             cx,
             title,
-            "The papers are removed from your library. Linked PDFs stay on disk unless you choose otherwise.",
-            "Delete",
+            t!(
+                "The papers are removed from your library. Linked PDFs stay on disk unless you choose otherwise."
+            ),
+            t!("Delete"),
             any_pdf.then(|| {
                 (
-                    "Also move the PDF files to the Trash".into(),
+                    t!("Also move the PDF files to the Trash").into(),
                     default_delete_pdf,
                 )
             }),
@@ -612,7 +624,7 @@ impl Workspace {
                     notify_error(
                         window,
                         cx,
-                        format!("Could not trash {}: {e}", path.display()),
+                        tf!("Could not trash {file}: {e}", file = path.display(), e = e),
                     );
                 }
             }
@@ -640,7 +652,7 @@ impl Workspace {
             ) {
                 Ok(r) => parts.push(r.markdown),
                 Err(e) => {
-                    notify_error(window, cx, format!("Template error: {e}"));
+                    notify_error(window, cx, tf!("Template error: {e}", e = e));
                     return;
                 }
             }
@@ -649,7 +661,7 @@ impl Workspace {
             return;
         }
         cx.write_to_clipboard(ClipboardItem::new_string(parts.join("\n\n---\n\n")));
-        notify(window, cx, "Copied as Markdown");
+        notify(window, cx, t!("Copied as Markdown"));
     }
 
     pub fn copy_bibtex(&mut self, ids: &[PaperId], window: &mut Window, cx: &mut Context<Self>) {
@@ -658,7 +670,7 @@ impl Workspace {
         let refs: Vec<&_> = papers.iter().collect();
         let text = export::bibtex(&refs, &store.lib, &store.settings);
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        notify(window, cx, "Copied BibTeX");
+        notify(window, cx, t!("Copied BibTeX"));
     }
 
     pub fn copy_ris(&mut self, ids: &[PaperId], window: &mut Window, cx: &mut Context<Self>) {
@@ -666,7 +678,7 @@ impl Workspace {
         let store = &self.library.read(cx).store;
         let refs: Vec<&_> = papers.iter().collect();
         cx.write_to_clipboard(ClipboardItem::new_string(export::ris(&refs, &store.lib)));
-        notify(window, cx, "Copied RIS");
+        notify(window, cx, t!("Copied RIS"));
     }
 
     pub fn copy_citekeys(&mut self, ids: &[PaperId], window: &mut Window, cx: &mut Context<Self>) {
@@ -677,11 +689,11 @@ impl Workspace {
             .filter(|k| !k.is_empty())
             .collect();
         if keys.is_empty() {
-            notify_error(window, cx, "No citekey to copy.");
+            notify_error(window, cx, t!("No citekey to copy."));
             return;
         }
         cx.write_to_clipboard(ClipboardItem::new_string(keys.join(", ")));
-        notify(window, cx, "Copied citekey");
+        notify(window, cx, t!("Copied citekey"));
     }
 
     pub fn export_notes(&mut self, ids: Vec<PaperId>, _: &mut Window, cx: &mut Context<Self>) {
@@ -692,7 +704,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Export Here".into()),
+            prompt: Some(t!("Export Here").into()),
         });
         let task = cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(dirs))) = rx.await else { return };
@@ -713,15 +725,17 @@ impl Workspace {
                 }
                 ws.report(
                     if errors.is_empty() {
-                        Ok(format!(
-                            "Exported {written} note{}",
-                            if written == 1 { "" } else { "s" }
-                        ))
+                        Ok(if written == 1 {
+                            t!("Exported 1 note").to_string()
+                        } else {
+                            tf!("Exported {n} notes", n = written)
+                        })
                     } else {
-                        Err(format!(
-                            "Exported {written}; {} failed: {}",
-                            errors.len(),
-                            errors.join("; ")
+                        Err(tf!(
+                            "Exported {written}; {failed} failed: {errors}",
+                            written = written,
+                            failed = errors.len(),
+                            errors = errors.join("; ")
                         ))
                     },
                     cx,
@@ -750,13 +764,13 @@ impl Workspace {
                 let text = render(ws, &ids, cx);
                 let result = std::fs::write(&path, text)
                     .map(|_| {
-                        format!(
-                            "Exported {} paper{}",
-                            ids.len(),
-                            if ids.len() == 1 { "" } else { "s" }
-                        )
+                        if ids.len() == 1 {
+                            t!("Exported 1 paper").to_string()
+                        } else {
+                            tf!("Exported {n} papers", n = ids.len())
+                        }
                     })
-                    .map_err(|e| format!("Export failed: {e}"));
+                    .map_err(|e| tf!("Export failed: {e}", e = e));
                 ws.report(result, cx);
             })
             .ok();
@@ -830,11 +844,11 @@ impl Workspace {
             notify(
                 window,
                 cx,
-                format!(
-                    "Renamed {} PDF{}",
-                    updated.len(),
-                    if updated.len() == 1 { "" } else { "s" }
-                ),
+                if updated.len() == 1 {
+                    t!("Renamed 1 PDF").to_string()
+                } else {
+                    tf!("Renamed {n} PDFs", n = updated.len())
+                },
             );
         } else {
             notify_error(window, cx, errors.join("\n"));
@@ -848,7 +862,7 @@ impl Workspace {
             notify_error(
                 window,
                 cx,
-                "Choose an organize folder in Settings → General first.",
+                t!("Choose an organize folder in Settings → General first."),
             );
             return;
         }
@@ -871,11 +885,11 @@ impl Workspace {
             notify(
                 window,
                 cx,
-                format!(
-                    "Organized {} PDF{}",
-                    updated.len(),
-                    if updated.len() == 1 { "" } else { "s" }
-                ),
+                if updated.len() == 1 {
+                    t!("Organized 1 PDF").to_string()
+                } else {
+                    tf!("Organized {n} PDFs", n = updated.len())
+                },
             );
         } else {
             notify_error(window, cx, errors.join("\n"));
@@ -895,10 +909,10 @@ impl Workspace {
         prompt_text(
             window,
             cx,
-            "New Collection",
-            "Collection name",
+            t!("New Collection"),
+            t!("Collection name"),
             "",
-            "Create",
+            t!("Create"),
             move |name, _, cx| {
                 ws.update(cx, |ws, cx| {
                     let created = ws.library.update(cx, |l, cx| {
@@ -937,10 +951,10 @@ impl Workspace {
         prompt_text(
             window,
             cx,
-            "Rename Collection",
-            "Collection name",
+            t!("Rename Collection"),
+            t!("Collection name"),
             name,
-            "Rename",
+            t!("Rename"),
             move |name, _, cx| {
                 ws.update(cx, |ws, cx| {
                     ws.library.update(cx, |l, cx| {
@@ -992,9 +1006,9 @@ impl Workspace {
         confirm(
             window,
             cx,
-            format!("Delete the collection “{name}”?"),
-            "Its subcollections are deleted too. The papers stay in your library.",
-            "Delete",
+            tf!("Delete the collection “{name}”?", name = name),
+            t!("Its subcollections are deleted too. The papers stay in your library."),
+            t!("Delete"),
             None,
             move |_, _, cx| {
                 ws.update(cx, |ws, cx| {
@@ -1019,10 +1033,10 @@ impl Workspace {
         prompt_text(
             window,
             cx,
-            "New Tag",
-            "Tag name",
+            t!("New Tag"),
+            t!("Tag name"),
             "",
-            "Create",
+            t!("Create"),
             move |name, _, cx| {
                 ws.update(cx, |ws, cx| {
                     ws.library.update(cx, |l, cx| {
@@ -1052,10 +1066,10 @@ impl Workspace {
         prompt_text(
             window,
             cx,
-            "Rename Tag",
-            "Tag name",
+            t!("Rename Tag"),
+            t!("Tag name"),
             name,
-            "Rename",
+            t!("Rename"),
             move |name, _, cx| {
                 ws.update(cx, |ws, cx| {
                     ws.library.update(cx, |l, cx| {
@@ -1085,9 +1099,9 @@ impl Workspace {
         confirm(
             window,
             cx,
-            format!("Delete the tag “{name}”?"),
-            "It is removed from every paper. The papers stay in your library.",
-            "Delete",
+            tf!("Delete the tag “{name}”?", name = name),
+            t!("It is removed from every paper. The papers stay in your library."),
+            t!("Delete"),
             None,
             move |_, _, cx| {
                 ws.update(cx, |ws, cx| {
@@ -1303,10 +1317,15 @@ impl Workspace {
         let p = palette(cx);
         let lib = self.library.read(cx).store.lib.clone();
         let smart = [
-            ("all", "library", "All Papers", Filter::All),
-            ("unfiled", "inbox", "Unfiled", Filter::Unfiled),
-            ("nodoi", "file-search", "Missing DOI", Filter::MissingDoi),
-            ("nopdf", "paperclip", "Missing PDF", Filter::MissingPdf),
+            ("all", "library", t!("All Papers"), Filter::All),
+            ("unfiled", "inbox", t!("Unfiled"), Filter::Unfiled),
+            (
+                "nodoi",
+                "file-search",
+                t!("Missing DOI"),
+                Filter::MissingDoi,
+            ),
+            ("nopdf", "paperclip", t!("Missing PDF"), Filter::MissingPdf),
         ];
         let mut library_rows = Vec::new();
         for (id, ic, label, filter) in smart {
@@ -1432,7 +1451,7 @@ impl Workspace {
                         .flex_1()
                         .overflow_y_scroll()
                         .pb_2()
-                        .child(self.section_header("Library", None, cx))
+                        .child(self.section_header(t!("Library"), None, cx))
                         .children(library_rows)
                         .child(
                             div()
@@ -1440,7 +1459,7 @@ impl Workspace {
                                 .items_center()
                                 .justify_between()
                                 .pr_3()
-                                .child(self.section_header("Collections", None, cx))
+                                .child(self.section_header(t!("Collections"), None, cx))
                                 .child(div().pt_3().child(add_button(
                                     "add-collection",
                                     cx,
@@ -1468,7 +1487,7 @@ impl Workspace {
                                 .items_center()
                                 .justify_between()
                                 .pr_3()
-                                .child(self.section_header("Tags", None, cx))
+                                .child(self.section_header(t!("Tags"), None, cx))
                                 .child(div().pt_3().child(add_button(
                                     "add-tag",
                                     cx,
@@ -1521,10 +1540,10 @@ impl Workspace {
     pub(crate) fn view_title(&self, cx: &App) -> String {
         let lib = &self.library.read(cx).store.lib;
         match self.filter {
-            Filter::All => "All Papers".into(),
-            Filter::Unfiled => "Unfiled".into(),
-            Filter::MissingDoi => "Missing DOI".into(),
-            Filter::MissingPdf => "Missing PDF".into(),
+            Filter::All => t!("All Papers").into(),
+            Filter::Unfiled => t!("Unfiled").into(),
+            Filter::MissingDoi => t!("Missing DOI").into(),
+            Filter::MissingPdf => t!("Missing PDF").into(),
             Filter::Collection(c) => lib
                 .collection(c)
                 .map(|c| c.name.clone())
@@ -1601,7 +1620,7 @@ impl Workspace {
                     .min_h_0()
                     .context_menu(move |menu, _, cx| {
                         // Right-clicking the header or empty space offers columns.
-                        let mut menu = menu.item(PopupMenuItem::label("Columns"));
+                        let mut menu = menu.item(PopupMenuItem::label(t!("Columns")));
                         for col in Col::ALL.into_iter().filter(|c| *c != Col::Title) {
                             let ws = ws.clone();
                             menu = menu.item(
@@ -1668,7 +1687,7 @@ impl Workspace {
                     .small()
                     .rounded(px(999.))
                     .icon(icon("plus"))
-                    .tooltip("Add Reference")
+                    .tooltip(t!("Add Reference"))
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
                         crate::dialogs::add_reference_menu(menu, ws.clone(), window, cx)
                     }),
@@ -1679,7 +1698,7 @@ impl Workspace {
                     .small()
                     .rounded(px(999.))
                     .icon(icon("share"))
-                    .tooltip("Export")
+                    .tooltip(t!("Export"))
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
                         crate::dialogs::share_menu(menu, ws2.clone(), window, cx)
                     }),
@@ -1690,7 +1709,7 @@ impl Workspace {
                     .small()
                     .rounded(px(999.))
                     .icon(icon("panel-right"))
-                    .tooltip("Toggle Inspector")
+                    .tooltip(t!("Toggle Inspector"))
                     .on_click(cx.listener(|ws, _, window, cx| ws.toggle_inspector(window, cx))),
             )
     }
@@ -1751,9 +1770,9 @@ fn trash(path: &std::path::Path) -> std::io::Result<()> {
     if status.success() {
         Ok(())
     } else {
-        Err(std::io::Error::other(
-            "Finder refused to move it to the Trash",
-        ))
+        Err(std::io::Error::other(t!(
+            "Finder refused to move it to the Trash"
+        )))
     }
 }
 
@@ -1766,6 +1785,12 @@ pub fn parse_hex(hex: &str) -> Option<gpui::Hsla> {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
+        if self.language != crate::i18n::revision() {
+            self.language = crate::i18n::revision();
+            self.search.update(cx, |s, cx| {
+                s.set_placeholder(t!("Search Papers"), window, cx)
+            });
+        }
         self.pdf_style.update(&p);
         let strip = self.render_tab_strip(cx).into_any_element();
         let body = match self.active_reader_tab() {

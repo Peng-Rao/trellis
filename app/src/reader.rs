@@ -79,7 +79,7 @@ impl Workspace {
         let lib = &self.library.read(cx).store.lib;
         let Some(paper) = lib.paper(id) else { return };
         let Some(path) = paper.pdf_path.clone().filter(|p| p.is_file()) else {
-            notify_error(window, cx, "The PDF file is missing.");
+            notify_error(window, cx, t!("The PDF file is missing."));
             return;
         };
         let title: SharedString = if paper.title.trim().is_empty() {
@@ -355,7 +355,7 @@ impl Workspace {
                     .ghost()
                     .xsmall()
                     .icon(icon("x"))
-                    .tooltip("Close Tab")
+                    .tooltip(t!("Close Tab"))
                     .on_click(cx.listener(move |ws, _, window, cx| {
                         cx.stop_propagation();
                         ws.close_reader(id, window, cx);
@@ -394,8 +394,13 @@ impl Workspace {
         // frame; the saved progress catches up on the next poll.
         let live = reading_position(tab.view.read(cx)).filter(|_| tab.position.is_some());
         let label = match live.or(tab.position) {
-            Some(pos) => format!("Page {} of {} · {}%", pos.page, pos.total, pos.percent()),
-            None => "Opening…".into(),
+            Some(pos) => tf!(
+                "Page {page} of {total} · {percent}%",
+                page = pos.page,
+                total = pos.total,
+                percent = pos.percent()
+            ),
+            None => t!("Opening…").into(),
         };
         div()
             .size_full()
@@ -422,7 +427,7 @@ impl Workspace {
                             .ghost()
                             .xsmall()
                             .icon(icon("list-tree"))
-                            .tooltip("Toggle Outline")
+                            .tooltip(t!("Toggle Outline"))
                             .disabled(!tab.view.read(cx).has_outline())
                             .on_click(move |_, _, cx| view.update(cx, |v, cx| v.toggle_toc(cx)))
                     })

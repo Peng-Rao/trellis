@@ -29,7 +29,7 @@ pub struct Picker {
 
 impl Picker {
     fn new(store: Store, annotations: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search papers"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Search papers")));
         let subs =
             vec![cx.subscribe_in(
                 &query,
@@ -190,7 +190,7 @@ pub fn run(store: Store, annotations: bool, cx: &mut App) {
     ]);
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: Some("Choose a Paper".into()),
+            title: Some(t!("Choose a Paper").into()),
             appears_transparent: true,
             traffic_light_position: Some(gpui::point(px(10.), px(9.))),
         }),

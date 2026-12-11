@@ -3,6 +3,8 @@
 
 extern crate gpui_kit as gpui;
 
+#[macro_use]
+mod i18n;
 mod actions;
 mod dialogs;
 mod highlights;
@@ -82,6 +84,8 @@ fn main() {
         theme::load_system_fonts(cx);
         let appearance = store.settings.general.appearance;
         theme::apply(appearance, None, cx);
+        i18n::set(&store.settings.general.language);
+        gpui_pdf::set_translator(i18n::lookup);
         if pick {
             picker::run(store, pick_annotations, cx);
             return;
@@ -251,16 +255,15 @@ fn show_about(cx: &mut App) {
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child("Trellis"),
                         )
-                        .child(
-                            div()
-                                .text_color(p.text_secondary)
-                                .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
-                        )
+                        .child(div().text_color(p.text_secondary).child(tf!(
+                            "Version {version}",
+                            version = env!("CARGO_PKG_VERSION")
+                        )))
                         .child(
                             div()
                                 .text_size(px(12.))
                                 .text_color(p.text_secondary)
-                                .child("A lightweight reference manager, in Rust and GPUI."),
+                                .child(t!("A lightweight reference manager, in Rust and GPUI.")),
                         ),
                 )
             });
@@ -271,7 +274,7 @@ fn show_about(cx: &mut App) {
 fn open_help(cx: &mut App) {
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: Some("Trellis Help".into()),
+            title: Some(t!("Trellis Help").into()),
             appears_transparent: false,
             traffic_light_position: None,
         }),

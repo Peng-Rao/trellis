@@ -131,7 +131,7 @@ pub fn prompt_text(
                     .gap_2()
                     .child(
                         Button::new("cancel")
-                            .label("Cancel")
+                            .label(t!("Cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
@@ -197,7 +197,7 @@ pub fn confirm(
                     .gap_2()
                     .child(
                         Button::new("cancel")
-                            .label("Cancel")
+                            .label(t!("Cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(

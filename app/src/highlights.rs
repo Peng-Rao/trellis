@@ -173,7 +173,7 @@ impl Workspace {
         };
         let note = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("Add a note…")
+                .placeholder(t!("Add a note…"))
                 .auto_grow(3, 12)
         });
         note.update(cx, |n, cx| n.set_value(highlight.note.clone(), window, cx));
@@ -198,7 +198,8 @@ impl Workspace {
                     .border_color(if selected { p.text } else { p.separator })
                     .cursor_pointer()
                     .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(*name).build(window, cx)
+                        gpui_component::tooltip::Tooltip::new(crate::i18n::t(name))
+                            .build(window, cx)
                     })
                     .on_click(move |_, window, _| {
                         *chosen.borrow_mut() = hex.to_string();
@@ -236,7 +237,10 @@ impl Workspace {
                 }
             };
             dialog
-                .title(format!("Highlight · page {}", highlight.page_index + 1))
+                .title(tf!(
+                    "Highlight · page {page}",
+                    page = highlight.page_index + 1
+                ))
                 .w(px(460.))
                 .child(
                     div()
@@ -275,19 +279,19 @@ impl Workspace {
                         .child(
                             Button::new("delete-highlight")
                                 .danger()
-                                .label("Delete")
+                                .label(t!("Delete"))
                                 .on_click(delete),
                         )
                         .child(div().flex_1())
                         .child(
                             Button::new("cancel-highlight")
-                                .label("Cancel")
+                                .label(t!("Cancel"))
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(
                             Button::new("save-highlight")
                                 .primary()
-                                .label("Save")
+                                .label(t!("Save"))
                                 .on_click(save),
                         ),
                 )

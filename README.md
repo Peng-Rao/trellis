@@ -29,6 +29,7 @@ Trellis keeps your PDFs where they already are and fills in their metadata. Pape
 - **Highlights and notes.** Select text to highlight it in one of eight colours or attach a note. Annotations from Preview, Acrobat, Zotero or any other reader are read too.
 - **Notes the way you want them.** Templates turn a paper and its annotations into Markdown or a TextBundle. BibTeX, RIS and a command-line tool cover the rest.
 - **Works with your AI assistant.** Claude, ChatGPT/Codex, Cursor and other assistants can search, read, cite and organize your library over MCP, and a Trellis skill teaches your agent how to use it well.
+- **In your language.** English, 简体中文, 繁體中文, 日本語, Deutsch, Français and Español, following your system's language or the one you pick.
 - **Small and fast.** A native Rust app with no web view and no background service, and a single SQLite file for the library.
 
 ## Design principles
@@ -129,6 +130,12 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 - `trellis mcp` serves the library to AI assistants over the Model Context Protocol. They can search, read PDFs and cite, and, if you allow it, write notes, tag and file papers and add new ones. They can never delete anything.
 - A Trellis skill teaches your agent to answer from your library, cite with your citekeys and give page numbers. Settings → AI gives you a prompt to send the agent, which installs it.
 - Settings → AI sets both up for Claude Code, Codex, Claude Desktop, Cursor and others. See [AI assistants](#ai-assistants).
+
+### 12. Languages
+
+- The whole interface, the PDF viewer included, is translated into Simplified Chinese, Traditional Chinese, Japanese, German, French and Spanish.
+- Trellis follows the system's preferred language. Choose another under Settings → General → Language; the change applies at once, no restart needed.
+- Papers, notes and exports stay as you wrote them; the help page is in English.
 
 ## Typical workflows
 
@@ -327,5 +334,9 @@ cargo test --workspace                          # unit tests; no network needed
 cargo test -p trellis-core -- --ignored         # live metadata lookups
 script/icon.sh                                  # re-render AppIcon.icns from assets/icon.svg
 ```
+
+### Translations
+
+Every interface string is written in English and wrapped in `t!("…")`, or `tf!("… {n} …", n = …)` when it has values in it. The English text is the key in each `app/locales/<code>.toml`. `cargo test -p trellis-app` fails if a language is missing a string the code uses, keeps one it no longer uses, or drops a `{placeholder}`. To add a language, add its file and an entry in `LANGUAGES` in `app/src/i18n.rs`.
 
 CI runs Clippy, the tests and a release package on macOS, Linux and Windows for every push and pull request (plus the formatting check on Linux), and uploads each platform's package as an artifact.

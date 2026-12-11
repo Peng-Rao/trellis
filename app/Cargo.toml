@@ -20,6 +20,9 @@ blocking.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 futures = "0.3"
+toml.workspace = true
+# The system's preferred languages, for the interface language.
+sys-locale = "0.3"
 gpui-pdf = { version = "=0.8.3", features = ["search"] }
 
 # Embeds the icon in the Windows executable (see build.rs).

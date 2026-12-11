@@ -25,10 +25,10 @@ impl Render for PdfRead {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let (status, percent) = match self.stage {
-            PdfStage::Opening => ("Reading PDF".into(), None),
-            PdfStage::Metadata => ("Fetching metadata".into(), None),
+            PdfStage::Opening => (t!("Reading PDF").to_string(), None),
+            PdfStage::Metadata => (t!("Fetching metadata").to_string(), None),
             PdfStage::Pages { done, total } => (
-                format!("{done}/{total} pages"),
+                tf!("{done}/{total} pages", done = done, total = total),
                 Some(if total == 0 {
                     100.
                 } else {
@@ -65,7 +65,7 @@ impl Render for PdfRead {
                 Progress::new("pdf-read")
                     .xsmall()
                     .color(p.accent)
-                    .accessibility_label(format!("Processing {}", self.filename))
+                    .accessibility_label(tf!("Processing {file}", file = self.filename))
                     .value(percent.unwrap_or_default())
                     .loading(percent.is_none()),
             )

@@ -47,6 +47,55 @@ use gpui::{MouseMoveEvent, deferred};
 mod engine;
 pub use engine::{Document, set_pdfium_search_paths};
 
+/// Trellis patch: the viewer's interface text, in English, for the host to
+/// translate (see [`set_translator`]).
+pub const UI_STRINGS: &[&str] = &[
+    "Add Note",
+    "Copy",
+    "Page {page}",
+    "{n} pages",
+    "Go to page (⌘⌥G)",
+    "Table of contents",
+    "Previous page (PageUp)",
+    "Next page (PageDown)",
+    "Zoom out (⌘−)",
+    "Reset zoom (⌘0)",
+    "Zoom in (⌘+)",
+    "Zoom in (Ctrl+=)",
+    "Fit width",
+    "Fit page",
+    "Highlight — pick a color (⌘⇧H)",
+    "Area highlight — drag a box over a region",
+    "Find (⌘F)",
+    "Find…",
+    "Previous match (⇧⏎ / ⌘⇧G)",
+    "Next match (⏎ / ⌘G)",
+    "Close (Esc)",
+    "Scroll to top (Home)",
+    "This PDF couldn’t be opened",
+    "Open in system viewer",
+    "Loading PDF…",
+    "Couldn’t read the file: {e}",
+    "Couldn’t open the PDF: {e}",
+];
+
+static TRANSLATOR: std::sync::OnceLock<fn(&str) -> Option<&'static str>> =
+    std::sync::OnceLock::new();
+
+/// Trellis patch: gives the viewer the host's translation of each of
+/// [`UI_STRINGS`]; `None` keeps the English.
+pub fn set_translator(translate: fn(&str) -> Option<&'static str>) {
+    let _ = TRANSLATOR.set(translate);
+}
+
+/// The host's translation of `text`, which is one of [`UI_STRINGS`].
+fn tr(text: &str) -> SharedString {
+    match TRANSLATOR.get().and_then(|f| f(text)) {
+        Some(t) => t.into(),
+        None => text.to_string().into(),
+    }
+}
+
 #[cfg(feature = "markup")]
 mod text;
 #[cfg(feature = "markup")]
@@ -613,7 +662,7 @@ impl PdfView {
                 Err(e) => {
                     log::error!("read pdf: {e}");
                     let _ = this.update(cx, |this, cx| {
-                        this.fail_load(format!("Couldn’t read the file: {e}"), cx);
+                        this.fail_load(tr("Couldn’t read the file: {e}").replace("{e}", &e.to_string()), cx);
                     });
                     return;
                 }
@@ -630,7 +679,7 @@ impl PdfView {
                     }
                     Err(LoadError::Other(e)) => {
                         log::error!("parse pdf: {e}");
-                        this.fail_load(format!("Couldn’t open the PDF: {e}"), cx);
+                        this.fail_load(tr("Couldn’t open the PDF: {e}").replace("{e}", &e.to_string()), cx);
                     }
                 }
             });
@@ -808,7 +857,7 @@ impl PdfView {
                     // prompt for the error pane.
                     log::error!("unlock pdf: {e}");
                     this.locked = false;
-                    this.fail_load(format!("Couldn’t open the PDF: {e}"), cx);
+                    this.fail_load(tr("Couldn’t open the PDF: {e}").replace("{e}", &e.to_string()), cx);
                     cx.emit(PdfEvent::LockChanged);
                 }
             });
@@ -928,7 +977,7 @@ impl PdfView {
                     this.annotate_selection(handler, label.clone(), window, cx);
                 }))
         });
-        let item = |id: &'static str, label: &'static str| {
+        let item = |id: &'static str, label: SharedString| {
             div()
                 .id(id)
                 .px(px(8.0))
@@ -957,13 +1006,13 @@ impl PdfView {
                 div()
                     .flex()
                     .gap(px(2.0))
-                    .child(item("pdf-sel-note", "Add Note").on_click(cx.listener(
+                    .child(item("pdf-sel-note", tr("Add Note")).on_click(cx.listener(
                         move |this, _, window, cx| {
                             let handler = this.on_note.clone();
                             this.annotate_selection(handler, first.clone(), window, cx);
                         },
                     )))
-                    .child(item("pdf-sel-copy", "Copy").on_click(cx.listener(
+                    .child(item("pdf-sel-copy", tr("Copy")).on_click(cx.listener(
                         |this, _, _window, cx| {
                             if let Some((_, sel)) = this.current_selection() {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(sel.quote));
@@ -1767,7 +1816,7 @@ impl PdfView {
     ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
         let style_fn = self.style.clone();
         let text: SharedString = if show {
-            platform_keys(&text.into()).into()
+            platform_keys(&tr(&text.into())).into()
         } else {
             SharedString::default()
         };
@@ -1868,7 +1917,7 @@ impl Render for PdfView {
                     .child(
                         div()
                             .text_color(style.placeholder_fg)
-                            .child(format!("Page {}", i + 1)),
+                            .child(tr("Page {page}").replace("{page}", &(i + 1).to_string())),
                     ),
             };
             // Markup: overlay a translucent, clickable box on each line of every
@@ -2065,7 +2114,7 @@ impl Render for PdfView {
             .child(
                 div()
                     .text_color(style.header_muted)
-                    .child(format!("· {total} pages")),
+                    .child(format!("· {}", tr("{n} pages").replace("{n}", &total.to_string()))),
             )
             .child(div().flex_1())
             .child(
@@ -2533,7 +2582,7 @@ impl Render for PdfView {
             } else {
                 field
                     .child(caret())
-                    .child(div().text_color(style.header_muted).child("Find…"))
+                    .child(div().text_color(style.header_muted).child(tr("Find…")))
             };
             popovers.push(
                 div()
@@ -2805,7 +2854,7 @@ fn load_failed(
         .child(
             div()
                 .text_color(style.placeholder_fg)
-                .child("This PDF couldn’t be opened"),
+                .child(tr("This PDF couldn’t be opened")),
         )
         .child(
             div()
@@ -2829,7 +2878,7 @@ fn load_failed(
                 .text_color(style.header_fg)
                 .cursor_pointer()
                 .hover(|s| s.bg(style.placeholder_bg))
-                .child("Open in system viewer")
+                .child(tr("Open in system viewer"))
                 .on_click(move |_, window, cx| handler(window, cx))
         }))
 }
@@ -2841,7 +2890,7 @@ fn loading(style: PdfStyle) -> impl IntoElement {
         .items_center()
         .justify_center()
         .bg(style.bg)
-        .child(div().text_color(style.placeholder_fg).child("Loading PDF…"))
+        .child(div().text_color(style.placeholder_fg).child(tr("Loading PDF…")))
 }
 
 /// `c` at full opacity: floating surfaces (tooltips, the popover stack, the

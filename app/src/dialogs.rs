@@ -76,34 +76,34 @@ pub fn add_reference_menu(
                 div()
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Add Reference"),
+                    .child(t!("Add Reference")),
             )
             .child(
                 div()
                     .text_size(px(11.))
                     .text_color(p.text_secondary)
-                    .child("Import files or create a paper from an identifier."),
+                    .child(t!("Import files or create a paper from an identifier.")),
             )
     }))
     .separator()
     .item(rich_item(
         "file-text",
-        "Import Files…",
-        "PDFs, folders of PDFs, .bib or .ris files",
+        t!("Import Files…"),
+        t!("PDFs, folders of PDFs, .bib or .ris files"),
         &ws,
         |ws, window, cx| ws.import_files_prompt(window, cx),
     ))
     .item(rich_item(
         "search",
-        "Add via DOI…",
-        "Fetch metadata from a DOI, arXiv id or ISBN",
+        t!("Add via DOI…"),
+        t!("Fetch metadata from a DOI, arXiv id or ISBN"),
         &ws,
         add_by_doi,
     ))
     .item(rich_item(
         "pencil",
-        "Manual Add…",
-        "Create a paper by typing its details",
+        t!("Manual Add…"),
+        t!("Create a paper by typing its details"),
         &ws,
         manual_add,
     ))
@@ -124,10 +124,10 @@ pub fn share_menu(
         }
     };
     let n = targets.len();
-    let scope = if n == 1 {
-        "1 paper".to_string()
+    let heading = if n == 1 {
+        t!("Export 1 paper").to_string()
     } else {
-        format!("{n} papers")
+        tf!("Export {n} papers", n = n)
     };
     let entry = |label: &'static str,
                  ws: &Entity<Workspace>,
@@ -146,30 +146,30 @@ pub fn share_menu(
                 ws.update(cx, |ws, cx| f(ws, targets.clone(), window, cx))
             })
     };
-    menu.item(PopupMenuItem::label(format!("Export {scope}")))
+    menu.item(PopupMenuItem::label(heading))
         .item(entry(
-            "Markdown / TextBundle…",
+            t!("Markdown / TextBundle…"),
             &ws,
             &targets,
             |ws, ids, w, cx| ws.export_notes(ids, w, cx),
         ))
-        .item(entry("BibTeX…", &ws, &targets, |ws, ids, w, cx| {
+        .item(entry(t!("BibTeX…"), &ws, &targets, |ws, ids, w, cx| {
             ws.export_bibtex(ids, w, cx)
         }))
-        .item(entry("RIS…", &ws, &targets, |ws, ids, w, cx| {
+        .item(entry(t!("RIS…"), &ws, &targets, |ws, ids, w, cx| {
             ws.export_ris(ids, w, cx)
         }))
         .separator()
         .item(entry(
-            "Copy as Markdown",
+            t!("Copy as Markdown"),
             &ws,
             &targets,
             |ws, ids, w, cx| ws.copy_markdown(&ids, w, cx),
         ))
-        .item(entry("Copy BibTeX", &ws, &targets, |ws, ids, w, cx| {
+        .item(entry(t!("Copy BibTeX"), &ws, &targets, |ws, ids, w, cx| {
             ws.copy_bibtex(&ids, w, cx)
         }))
-        .item(entry("Copy RIS", &ws, &targets, |ws, ids, w, cx| {
+        .item(entry(t!("Copy RIS"), &ws, &targets, |ws, ids, w, cx| {
             ws.copy_ris(&ids, w, cx)
         }))
 }
@@ -179,10 +179,10 @@ pub fn add_by_doi(_: &mut Workspace, window: &mut Window, cx: &mut Context<Works
     prompt_text(
         window,
         cx,
-        "Add via DOI",
-        "10.48550/arXiv.1706.03762, 1706.03762 or an ISBN",
+        t!("Add via DOI"),
+        t!("10.48550/arXiv.1706.03762, 1706.03762 or an ISBN"),
         "",
-        "Add",
+        t!("Add"),
         move |text, window, cx| {
             ws.update(cx, |ws, cx| {
                 crate::jobs::add_identifier(text, ws, window, cx)
@@ -204,11 +204,15 @@ pub fn manual_add(_: &mut Workspace, window: &mut Window, cx: &mut Context<Works
         cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
     };
     let f = Rc::new(ManualFields {
-        title: mk("Title (required)", window, cx),
-        authors: mk("Authors, e.g. Vaswani, Ashish; Shazeer, Noam", window, cx),
-        year: mk("Year", window, cx),
-        source: mk("Journal or venue", window, cx),
-        doi: mk("DOI", window, cx),
+        title: mk(t!("Title (required)"), window, cx),
+        authors: mk(
+            t!("Authors, e.g. Vaswani, Ashish; Shazeer, Noam"),
+            window,
+            cx,
+        ),
+        year: mk(t!("Year"), window, cx),
+        source: mk(t!("Journal or venue"), window, cx),
+        doi: mk(t!("DOI"), window, cx),
     });
     f.title.update(cx, |s, cx| s.focus(window, cx));
     let ws = cx.entity();
@@ -230,7 +234,7 @@ pub fn manual_add(_: &mut Workspace, window: &mut Window, cx: &mut Context<Works
         let f2 = f.clone();
         let ws = ws.clone();
         dialog
-            .title("Manual Add")
+            .title(t!("Manual Add"))
             .w(px(460.))
             .child(
                 div()
@@ -238,16 +242,16 @@ pub fn manual_add(_: &mut Workspace, window: &mut Window, cx: &mut Context<Works
                     .flex_col()
                     .gap_3()
                     .py_2()
-                    .child(field("Title", &f.title))
-                    .child(field("Authors", &f.authors))
+                    .child(field(t!("Title"), &f.title))
+                    .child(field(t!("Authors"), &f.authors))
                     .child(
                         div()
                             .flex()
                             .gap_3()
-                            .child(div().w(px(90.)).child(field("Year", &f.year)))
-                            .child(div().flex_1().child(field("Source", &f.source))),
+                            .child(div().w(px(90.)).child(field(t!("Year"), &f.year)))
+                            .child(div().flex_1().child(field(t!("Source"), &f.source))),
                     )
-                    .child(field("DOI", &f.doi)),
+                    .child(field(t!("DOI"), &f.doi)),
             )
             .footer(
                 div()
@@ -256,10 +260,10 @@ pub fn manual_add(_: &mut Workspace, window: &mut Window, cx: &mut Context<Works
                     .gap_2()
                     .child(
                         Button::new("cancel")
-                            .label("Cancel")
+                            .label(t!("Cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
-                    .child(Button::new("add").primary().label("Add").on_click(
+                    .child(Button::new("add").primary().label(t!("Add")).on_click(
                         move |_, window, cx| {
                             let read = |e: &Entity<InputState>, cx: &App| {
                                 e.read(cx).value().trim().to_string()
@@ -289,7 +293,7 @@ pub fn manual_add(_: &mut Workspace, window: &mut Window, cx: &mut Context<Works
                                         outcome,
                                         trellis_core::store::AddOutcome::Skipped(_)
                                     ) {
-                                        notify(window, cx, "Already in your library");
+                                        notify(window, cx, t!("Already in your library"));
                                     }
                                 }
                             });
@@ -328,7 +332,7 @@ pub fn duplicate_dialog(
         let (s1, s2) = (send.clone(), send.clone());
         let tx_close = tx.clone();
         dialog
-            .title("Duplicate Paper")
+            .title(t!("Duplicate Paper"))
             .w(px(440.))
             .on_close(move |_, _, _| {
                 if let Some(tx) = tx_close.borrow_mut().take() {
@@ -344,11 +348,11 @@ pub fn duplicate_dialog(
                     .child(
                         div()
                             .text_color(p.text_secondary)
-                            .child(format!("“{title}” is already in your library.")),
+                            .child(tf!("“{title}” is already in your library.", title = title)),
                     )
                     .child(
                         Checkbox::new("apply-all")
-                            .label("Apply to all duplicates in this import")
+                            .label(t!("Apply to all duplicates in this import"))
                             .checked(checked)
                             .on_click(move |v, _, cx| {
                                 all2.update(cx, |a, cx| {
@@ -365,13 +369,13 @@ pub fn duplicate_dialog(
                     .gap_2()
                     .child(
                         Button::new("skip")
-                            .label("Skip")
+                            .label(t!("Skip"))
                             .on_click(move |_, window, cx| s1(Duplicate::Skip, window, cx)),
                     )
                     .child(
                         Button::new("replace")
                             .primary()
-                            .label("Replace")
+                            .label(t!("Replace"))
                             .on_click(move |_, window, cx| s2(Duplicate::Replace, window, cx)),
                     ),
             )
