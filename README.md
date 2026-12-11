@@ -28,7 +28,7 @@ Trellis keeps your PDFs where they already are and fills in their metadata. Pape
 - **A reader built in.** PDFs open in tabs, remember your page and show how far you've read.
 - **Highlights and notes.** Select text to highlight it in one of eight colours or attach a note. Annotations from Preview, Acrobat, Zotero or any other reader are read too.
 - **Notes the way you want them.** Templates turn a paper and its annotations into Markdown or a TextBundle. BibTeX, RIS and a command-line tool cover the rest.
-- **Works with your AI assistant.** Claude, ChatGPT/Codex, Cursor and other assistants can search, read, cite and organize your library over MCP, and a Trellis skill teaches Claude how to use it well.
+- **Works with your AI assistant.** Claude, ChatGPT/Codex, Cursor and other assistants can search, read, cite and organize your library over MCP, and a Trellis skill teaches your agent how to use it well.
 - **Small and fast.** A native Rust app with no web view and no background service, and a single SQLite file for the library.
 
 ## Design principles
@@ -127,7 +127,7 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 ### 11. AI assistants
 
 - `trellis mcp` serves the library to AI assistants over the Model Context Protocol. They can search, read PDFs and cite, and, if you allow it, write notes, tag and file papers and add new ones. They can never delete anything.
-- A Trellis skill teaches Claude to answer from your library, cite with your citekeys and give page numbers.
+- A Trellis skill teaches your agent to answer from your library, cite with your citekeys and give page numbers. Settings → AI gives you a prompt to send the agent, which installs it.
 - Settings → AI sets both up for Claude Code, Codex, Claude Desktop, Cursor and others. See [AI assistants](#ai-assistants).
 
 ## Typical workflows
@@ -284,7 +284,7 @@ On Linux the command is `/usr/bin/trellis`; on Windows it is `C:\Program Files\T
 
 Nothing can be deleted. To let assistants only read, turn off **Let assistants change the library** in Settings → AI, or start the server with `trellis mcp --read-only`.
 
-**The Trellis skill.** A [skill](skills/trellis/SKILL.md) teaches Claude how to work with your library: search before answering, cite with your citekeys and never invent references, give page numbers for claims, and write literature reviews and reading notes. In Settings → AI, **Install** puts it in `~/.claude/skills/` for Claude Code. **Save Skill ZIP…** saves it for the Claude apps, which take it under Settings → Capabilities → Skills.
+**The Trellis skill.** A [skill](skills/trellis/SKILL.md) teaches your agent how to work with your library: search before answering, cite with your citekeys and never invent references, give page numbers for claims, and write literature reviews and reading notes. In Settings → AI, **Copy Prompt** copies a message with the skill inside it. Send it to Claude Code, Codex or another agent, and the agent saves the skill where it keeps skills.
 
 ## Configuration
 
@@ -308,7 +308,7 @@ crates/pdfium trellis-pdfium Loads PDFium once per process and serializes calls 
 crates/cli    trellis-cli    The `trellis` command-line tool and MCP server (`trellis mcp`)
 app           trellis-app    The GPUI application (gpui-component widgets)
 vendor/gpui-pdf              The PDF viewer in the tabs: gpui-pdf, patched to render with PDFium
-skills/trellis               The Trellis skill for Claude (the app embeds and installs it)
+skills/trellis               The Trellis skill (the app puts it in the prompt it gives you)
 ```
 
 - `gpui-kit` and `gpui-component` are pinned to exact versions, because GPUI is pre-1.0 and changes between minor releases.

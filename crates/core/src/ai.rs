@@ -1,7 +1,7 @@
 //! Connecting AI assistants: the `trellis mcp` server's configuration for
-//! their apps, and the Trellis skill that teaches them to use the library.
+//! their apps, and a prompt that has an agent install the Trellis skill, which
+//! teaches it to use the library.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The skill as it lives in the repository, with every platform's default CLI
@@ -32,47 +32,28 @@ pub fn skill_for(cli: &Path) -> String {
     }
 }
 
-/// Where Claude Code looks for the user's own skills.
-pub fn claude_code_skill_dir() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".claude").join("skills").join("trellis"))
-}
+/// A message the user sends their AI agent so it installs the skill itself,
+/// wherever that agent keeps skills. The skill travels inside it, so nothing
+/// is downloaded.
+pub fn skill_prompt(cli: &Path) -> String {
+    format!(
+        "Please install the Trellis skill below for me. Trellis is my reference manager, and \
+the skill tells you how to work with my library of papers.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SkillStatus {
-    NotInstalled,
-    /// Installed, but from another version of Trellis or edited since.
-    Different,
-    Current,
-}
+1. Save the text between the SKILL.md markers, exactly as it is, as a skill named \
+\"trellis\" in your user-level skills folder: ~/.claude/skills/trellis/SKILL.md for Claude \
+Code, ~/.codex/skills/trellis/SKILL.md for Codex, or wherever you keep skills. If you don't \
+support skills, add it to your global instructions instead. Replace any older version.
+2. Check whether you can see the Trellis MCP tools (search_papers, read_paper, …). If you \
+can't, tell me: I can connect them in Trellis → Settings → AI.
+3. Tell me where you saved the skill.
 
-pub fn skill_status(dir: &Path, cli: &Path) -> SkillStatus {
-    match std::fs::read_to_string(dir.join("SKILL.md")) {
-        Err(_) => SkillStatus::NotInstalled,
-        Ok(text) if text == skill_for(cli) => SkillStatus::Current,
-        Ok(_) => SkillStatus::Different,
-    }
-}
-
-/// Writes the skill into `dir` (the skill's own folder), replacing it.
-pub fn install_skill(dir: &Path, cli: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let path = dir.join("SKILL.md");
-    let tmp = dir.join("SKILL.md.tmp");
-    std::fs::write(&tmp, skill_for(cli))?;
-    std::fs::rename(tmp, path)
-}
-
-/// The skill as a ZIP holding a `trellis/` folder: what Claude's apps take
-/// under Settings → Capabilities → Skills.
-pub fn write_skill_zip(path: &Path, cli: &Path) -> std::io::Result<()> {
-    let file = std::fs::File::create(path)?;
-    let mut zip = zip::ZipWriter::new(file);
-    let opts = zip::write::SimpleFileOptions::default();
-    zip.start_file("trellis/SKILL.md", opts)
-        .map_err(std::io::Error::other)?;
-    zip.write_all(skill_for(cli).as_bytes())?;
-    zip.finish().map_err(std::io::Error::other)?;
-    Ok(())
+<<<SKILL.md
+{}
+SKILL.md>>>
+",
+        skill_for(cli).trim_end()
+    )
 }
 
 /// The `mcpServers` entry that Claude Desktop, Cursor, Windsurf and most other
@@ -131,25 +112,15 @@ mod tests {
     }
 
     #[test]
-    fn installs_and_reports_the_skill() {
-        let dir = tempfile::tempdir().unwrap();
-        let skill = dir.path().join("trellis");
+    fn the_prompt_carries_the_whole_skill() {
         let cli = Path::new("/opt/trellis/trellis");
-        assert_eq!(skill_status(&skill, cli), SkillStatus::NotInstalled);
-        install_skill(&skill, cli).unwrap();
-        assert_eq!(skill_status(&skill, cli), SkillStatus::Current);
-        assert_eq!(
-            skill_status(&skill, Path::new("/elsewhere/trellis")),
-            SkillStatus::Different
-        );
-
-        let zip_path = dir.path().join("trellis.zip");
-        write_skill_zip(&zip_path, cli).unwrap();
-        let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path).unwrap()).unwrap();
-        let mut text = String::new();
-        std::io::Read::read_to_string(&mut archive.by_name("trellis/SKILL.md").unwrap(), &mut text)
-            .unwrap();
-        assert_eq!(text, skill_for(cli));
+        let prompt = skill_prompt(cli);
+        assert!(prompt.starts_with("Please install the Trellis skill"));
+        assert!(prompt.contains(&format!(
+            "<<<SKILL.md\n{}\nSKILL.md>>>",
+            skill_for(cli).trim_end()
+        )));
+        assert!(prompt.contains("`/opt/trellis/trellis` on this computer"));
     }
 
     #[test]

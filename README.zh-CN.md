@@ -28,7 +28,7 @@ Trellis 让 PDF 留在它们原本所在的位置，并自动补全元数据。�
 - **内置阅读器。** PDF 在标签页中打开，记住你读到的页码，并显示阅读进度。
 - **高亮与笔记。** 选中文字后可以用八种颜色之一高亮，或附上一条笔记。在预览、Acrobat、Zotero 或其他阅读器里做的标注也会被读取。
 - **笔记由你决定格式。** 模板把论文及其标注转成 Markdown 或 TextBundle；BibTeX、RIS 和命令行工具负责其余的事。
-- **与你的 AI 助手协作。** Claude、ChatGPT/Codex、Cursor 等助手可以通过 MCP 搜索、阅读、引用和整理你的文献库，Trellis 技能会教 Claude 用好它。
+- **与你的 AI 助手协作。** Claude、ChatGPT/Codex、Cursor 等助手可以通过 MCP 搜索、阅读、引用和整理你的文献库，Trellis 技能会教你的智能体用好它。
 - **小而快。** 原生 Rust 应用，没有网页视图，没有后台服务，整个文献库就是一个 SQLite 文件。
 
 ## 设计理念
@@ -127,7 +127,7 @@ Trellis 专注于日常的阅读和引用，舍弃了大多数人从不使用的
 ### 11. AI 助手
 
 - `trellis mcp` 通过模型上下文协议（MCP）把文献库提供给 AI 助手。它们可以搜索、阅读 PDF 和引用；在你允许时，还可以写笔记、加标签、归类和添加新论文。它们永远无法删除任何内容。
-- Trellis 技能教 Claude 依据你的文献库回答问题，使用你的引用键，并给出页码。
+- Trellis 技能教你的智能体依据你的文献库回答问题，使用你的引用键，并给出页码。设置 → AI 提供一条提示词，发给智能体即可完成安装。
 - 设置 → AI 可以为 Claude Code、Codex、Claude Desktop、Cursor 等一键完成设置。详见 [AI 助手](#ai-助手)。
 
 ## 典型工作流
@@ -284,7 +284,7 @@ codex mcp add trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp   
 
 任何内容都不会被删除。如果只想让助手读取，可以在 设置 → AI 中关闭 **Let assistants change the library**（允许助手修改文献库），或者用 `trellis mcp --read-only` 启动服务。
 
-**Trellis 技能（Skill）。** 一个[技能](skills/trellis/SKILL.md)会教 Claude 如何使用你的文献库：先搜索再回答，使用你的引用键且绝不编造文献，为观点标注页码，并撰写文献综述和阅读笔记。在 设置 → AI 中，**Install**（安装）会把它放到 `~/.claude/skills/` 供 Claude Code 使用；**Save Skill ZIP…**（保存技能 ZIP）则保存一个文件，可在 Claude 应用的 设置 → 功能 → 技能 中上传。
+**Trellis 技能（Skill）。** 一个[技能](skills/trellis/SKILL.md)会教你的智能体如何使用你的文献库：先搜索再回答，使用你的引用键且绝不编造文献，为观点标注页码，并撰写文献综述和阅读笔记。在 设置 → AI 中点击 **Copy Prompt**（复制提示词），会复制一条包含该技能的消息。把它发给 Claude Code、Codex 或其他智能体，智能体就会把技能保存到它存放技能的位置。
 
 ## 配置
 
@@ -308,7 +308,7 @@ crates/pdfium trellis-pdfium 每个进程只加载一次 PDFium，并串行化�
 crates/cli    trellis-cli    `trellis` 命令行工具和 MCP 服务器（`trellis mcp`）
 app           trellis-app    GPUI 应用（使用 gpui-component 组件）
 vendor/gpui-pdf              标签页中的 PDF 阅读器：修改为使用 PDFium 渲染的 gpui-pdf
-skills/trellis               供 Claude 使用的 Trellis 技能（应用内置并负责安装）
+skills/trellis               Trellis 技能（应用会把它放进提供给你的提示词中）
 ```
 
 - `gpui-kit` 和 `gpui-component` 固定在确切版本，因为 GPUI 尚未到 1.0，小版本之间也会有变化。

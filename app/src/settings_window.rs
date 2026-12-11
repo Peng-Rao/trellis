@@ -12,8 +12,8 @@ use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
-use gpui_component::{Disableable, Root, Sizable};
-use trellis_core::ai::{self, SkillStatus};
+use gpui_component::{Root, Sizable};
+use trellis_core::ai;
 use trellis_core::settings::{Appearance, ExportFormat, OrganizeMode, OrganizeScheme, Settings};
 use trellis_core::template;
 
@@ -874,15 +874,8 @@ impl SettingsView {
         let p = palette(cx);
         let cli = cli_path();
         let allow = self.settings(cx).ai.allow_changes;
-        let skill_dir = ai::claude_code_skill_dir();
-        let status = skill_dir
-            .as_ref()
-            .map_or(SkillStatus::NotInstalled, |d| ai::skill_status(d, &cli));
-        let (status_text, install_label) = match status {
-            SkillStatus::NotInstalled => ("Not installed", "Install"),
-            SkillStatus::Different => ("Installed from another version", "Update"),
-            SkillStatus::Current => ("Installed", "Reinstall"),
-        };
+        let prompt = ai::skill_prompt(&cli);
+        let prompt_preview = format!("{}\n…", prompt.split("\n\n").next().unwrap_or_default());
         let cli_missing = !cli.exists();
         div()
             .flex()
@@ -945,78 +938,38 @@ impl SettingsView {
             .child(
                 self.group("Skill", cx)
                     .child(self.note(
-                        "The Trellis skill teaches Claude how to work with your library: search before answering, cite with your citekeys, ground summaries in page numbers, and write literature reviews and reading notes.",
-                        cx,
-                    ))
-                    .child(self.row(
-                        "Claude Code",
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(p.text_secondary)
-                                    .child(status_text),
-                            )
-                            .child(
-                                Button::new("install-skill")
-                                    .small()
-                                    .label(install_label)
-                                    .disabled(skill_dir.is_none())
-                                    .on_click(cx.listener({
-                                        let cli = cli.clone();
-                                        move |_, _, window, cx| {
-                                            let Some(dir) = ai::claude_code_skill_dir() else {
-                                                return;
-                                            };
-                                            match ai::install_skill(&dir, &cli) {
-                                                Ok(()) => notify(
-                                                    window,
-                                                    cx,
-                                                    format!("Installed the skill in {}", dir.display()),
-                                                ),
-                                                Err(e) => notify_error(
-                                                    window,
-                                                    cx,
-                                                    format!("Couldn’t install the skill: {e}"),
-                                                ),
-                                            }
-                                            cx.notify();
-                                        }
-                                    })),
-                            ),
-                        cx,
-                    ))
-                    .child(self.row(
-                        "Claude app",
-                        Button::new("save-skill")
-                            .small()
-                            .label("Save Skill ZIP…")
-                            .on_click(cx.listener(|this, _, window, cx| this.save_skill_zip(window, cx))),
+                        "The Trellis skill teaches your agent how to work with your library: search before answering, cite with your citekeys and never invent references, give page numbers, and write literature reviews and reading notes.",
                         cx,
                     ))
                     .child(self.note(
-                        "For Claude on the web, desktop and mobile: upload the ZIP in Claude → Settings → Capabilities → Skills.",
+                        "Copy this prompt and send it to Claude Code, Codex or another agent. The skill is inside it; the agent saves it where it keeps skills.",
                         cx,
-                    )),
+                    ))
+                    .child(
+                        div()
+                            .p_2()
+                            .rounded(px(7.))
+                            .bg(p.chip)
+                            .font_family(MONO)
+                            .text_size(px(11.))
+                            .text_color(p.text_secondary)
+                            .child(prompt_preview),
+                    )
+                    .child(
+                        div().flex().child(
+                            Button::new("copy-skill-prompt")
+                                .small()
+                                .primary()
+                                .icon(icon("copy"))
+                                .label("Copy Prompt")
+                                .on_click(move |_, window, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(prompt.clone()));
+                                    notify(window, cx, "Copied the prompt. Paste it into your agent.");
+                                }),
+                        ),
+                    ),
             )
             .into_any_element()
-    }
-
-    fn save_skill_zip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dir = dirs_downloads();
-        let rx = cx.prompt_for_new_path(&dir, Some("trellis-skill.zip"));
-        cx.spawn_in(window, async move |_, cx| {
-            let Ok(Ok(Some(path))) = rx.await else { return };
-            cx.update(|window, cx| match ai::write_skill_zip(&path, &cli_path()) {
-                Ok(()) => cx.reveal_path(&path),
-                Err(e) => notify_error(window, cx, format!("Couldn’t save the skill: {e}")),
-            })
-            .ok();
-        })
-        .detach();
     }
 
     fn backup(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1224,14 +1177,4 @@ impl Render for SettingsView {
                     ),
             )
     }
-}
-
-/// Downloads, else home: where a saved skill is easy to find again.
-fn dirs_downloads() -> std::path::PathBuf {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(std::path::PathBuf::from)
-        .unwrap_or_default();
-    let downloads = home.join("Downloads");
-    if downloads.is_dir() { downloads } else { home }
 }
