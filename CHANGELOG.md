@@ -3,7 +3,9 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-11
+
+Trellis now works with AI assistants and speaks seven languages.
 
 ### Added
 - AI assistants can use your library. `trellis mcp` is a Model Context Protocol server for Claude, ChatGPT/Codex, Cursor and others. Assistants can search papers, read their PDFs page by page, see highlights and notes, and export BibTeX, RIS or Markdown. If you allow it, they can also write notes, tag and file papers, and add papers by DOI, arXiv id or ISBN. They can never delete anything.
@@ -14,8 +16,17 @@ All notable changes to Trellis are recorded here. Versions follow
 - The interface is available in Simplified Chinese, Traditional Chinese, Japanese, German, French and Spanish, besides English. Trellis follows the system language; Settings → General → Language picks another, and the switch is immediate. The PDF viewer is translated too.
 
 ### Fixed
-- The Windows build's tests failed on the skill file's line endings; embedded text files now keep LF line endings on every platform.
 - Table headers are padded, and Volume, Issue and Pages each get their own row in the inspector.
+
+### Download
+
+| Platform | Installer | Archive |
+| --- | --- | --- |
+| macOS 14+ (Apple silicon) | `Trellis-0.2.0-macos-arm64.dmg`: open it and drag Trellis to Applications | `Trellis-0.2.0-macos-arm64.zip` |
+| Linux x64 (Debian, Ubuntu) | `trellis_0.2.0_amd64.deb`: `sudo apt install ./trellis_0.2.0_amd64.deb` | `Trellis-0.2.0-linux-x64.tar.gz` |
+| Windows 10/11 x64 | `Trellis-0.2.0-windows-x64-setup.exe` | `Trellis-0.2.0-windows-x64.zip` |
+
+The builds are not code-signed yet: on macOS, right-click Trellis and choose **Open** the first time; on Windows, choose **More info → Run anyway** in SmartScreen. `SHA256SUMS.txt` lists every file's checksum.
 
 ## [0.1.1] - 2026-12-10
 
