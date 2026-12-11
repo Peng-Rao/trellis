@@ -168,6 +168,27 @@ pub struct Interface {
     pub sort_ascending: bool,
     pub sidebar_visible: bool,
     pub inspector_visible: bool,
+    /// The main window as it was last left.
+    pub window: Option<WindowState>,
+    pub sidebar_width: Option<f32>,
+    pub inspector_width: Option<f32>,
+}
+
+/// Where the main window was and how big, in points from the top left of its
+/// display, and which display.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WindowState {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub maximized: bool,
+    #[serde(default)]
+    pub fullscreen: bool,
+    /// The display's UUID; a missing display falls back to the main one.
+    #[serde(default)]
+    pub display: Option<String>,
 }
 
 impl Default for Interface {
@@ -179,6 +200,9 @@ impl Default for Interface {
             sort_ascending: true,
             sidebar_visible: true,
             inspector_visible: true,
+            window: None,
+            sidebar_width: None,
+            inspector_width: None,
         }
     }
 }

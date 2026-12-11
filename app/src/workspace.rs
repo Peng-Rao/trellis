@@ -15,7 +15,9 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem};
 use gpui_component::table::{DataTable, TableEvent, TableState};
-use gpui_component::{ElementExt, ResizableState, Sizable, Size, h_resizable, resizable_panel};
+use gpui_component::{
+    ElementExt, ResizablePanelEvent, ResizableState, Sizable, Size, h_resizable, resizable_panel,
+};
 use trellis_core::export;
 use trellis_core::library::{Filter, Sort, SortKey};
 use trellis_core::model::{CollectionId, PaperId, TagId};
@@ -58,6 +60,11 @@ impl Render for DragLabel {
     }
 }
 
+const SIDEBAR_WIDTH: f32 = 260.;
+const SIDEBAR_RANGE: (f32, f32) = (200., 380.);
+const INSPECTOR_WIDTH: f32 = 320.;
+const INSPECTOR_RANGE: (f32, f32) = (260., 520.);
+
 pub struct Workspace {
     pub library: Entity<Library>,
     pub table: Entity<TableState<PaperTable>>,
@@ -78,6 +85,11 @@ pub struct Workspace {
     pub(crate) pdf_style: SharedPdfStyle,
     /// Kept here so panel widths survive while a PDF tab hides the library.
     layout: Entity<ResizableState>,
+    /// The panel widths the window opened with.
+    sidebar_width: Pixels,
+    inspector_width: Pixels,
+    /// Saves the window's place once it stops moving.
+    save_window: Option<Task<()>>,
     collapsed: HashSet<CollectionId>,
     expected_select: Option<usize>,
     pub tasks: Vec<Task<()>>,
@@ -101,6 +113,7 @@ impl Workspace {
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Search Papers")));
         let inspector = cx.new(|cx| Inspector::new(library.clone(), weak.clone(), window, cx));
+        let layout = cx.new(|_| ResizableState::default());
 
         let subs = vec![
             cx.subscribe_in(&table, window, Self::on_table_event),
@@ -117,6 +130,10 @@ impl Workspace {
             cx.subscribe_in(&library, window, |_, _, ev: &LibraryError, window, cx| {
                 notify_error(window, cx, ev.0.clone());
             }),
+            cx.subscribe(&layout, |ws, _, _: &ResizablePanelEvent, cx| {
+                ws.remember_panels(cx)
+            }),
+            cx.observe_window_bounds(window, |ws, window, cx| ws.remember_window(window, cx)),
         ];
 
         let interface = library.read(cx).store.settings.interface.clone();
@@ -157,7 +174,16 @@ impl Workspace {
             reader_tabs: Vec::new(),
             active_reader: None,
             pdf_style: SharedPdfStyle::default(),
-            layout: cx.new(|_| ResizableState::default()),
+            layout,
+            sidebar_width: px(interface
+                .sidebar_width
+                .unwrap_or(SIDEBAR_WIDTH)
+                .clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1)),
+            inspector_width: px(interface
+                .inspector_width
+                .unwrap_or(INSPECTOR_WIDTH)
+                .clamp(INSPECTOR_RANGE.0, INSPECTOR_RANGE.1)),
+            save_window: None,
             collapsed: HashSet::new(),
             expected_select: None,
             tasks: Vec::new(),
@@ -369,6 +395,51 @@ impl Workspace {
             Filter::Tag(t) => (vec![], vec![t]),
             _ => (vec![], vec![]),
         }
+    }
+
+    /// Saves the panel widths after a drag.
+    fn remember_panels(&mut self, cx: &mut Context<Self>) {
+        let sizes = self.layout.read(cx).sizes().clone();
+        let width = |visible: bool, ix: usize| {
+            visible
+                .then(|| sizes.get(ix))
+                .flatten()
+                .map(|w| w.as_f32())
+                .filter(|w| *w > 0.)
+        };
+        let (sidebar, inspector) = (
+            width(self.sidebar_visible, 0),
+            width(self.inspector_visible, 2),
+        );
+        self.library.update(cx, |l, cx| {
+            let i = &mut l.store.settings.interface;
+            let before = (i.sidebar_width, i.inspector_width);
+            i.sidebar_width = sidebar.or(i.sidebar_width);
+            i.inspector_width = inspector.or(i.inspector_width);
+            if (i.sidebar_width, i.inspector_width) != before {
+                l.save_settings(cx);
+            }
+        });
+    }
+
+    /// Saves where the window is, half a second after it stops moving.
+    fn remember_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = crate::window_state::capture(window, cx);
+        self.save_window = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(500))
+                .await;
+            this.update(cx, |ws, cx| {
+                ws.library.update(cx, |l, cx| {
+                    let i = &mut l.store.settings.interface;
+                    if i.window.as_ref() != Some(&state) {
+                        i.window = Some(state);
+                        l.save_settings(cx);
+                    }
+                })
+            })
+            .ok();
+        }));
     }
 
     fn save_interface(&mut self, cx: &mut Context<Self>) {
@@ -1971,8 +2042,8 @@ impl Workspace {
                     .with_state(&self.layout)
                     .child(
                         resizable_panel()
-                            .size(px(260.))
-                            .size_range(px(200.)..px(380.))
+                            .size(self.sidebar_width)
+                            .size_range(px(SIDEBAR_RANGE.0)..px(SIDEBAR_RANGE.1))
                             .visible(self.sidebar_visible)
                             .child(sidebar),
                     )
@@ -1983,8 +2054,8 @@ impl Workspace {
                     )
                     .child(
                         resizable_panel()
-                            .size(px(320.))
-                            .size_range(px(260.)..px(520.))
+                            .size(self.inspector_width)
+                            .size_range(px(INSPECTOR_RANGE.0)..px(INSPECTOR_RANGE.1))
                             .visible(self.inspector_visible)
                             .child(self.inspector.clone()),
                     ),

@@ -27,6 +27,7 @@ mod sync;
 mod table;
 mod theme;
 mod util;
+mod window_state;
 mod workspace;
 
 use std::path::PathBuf;
@@ -177,6 +178,10 @@ fn percent_decode(s: &str) -> String {
 }
 
 fn open_main_window(library: Entity<Library>, cx: &mut App) {
+    let (window_bounds, display_id) = window_state::restore(
+        library.read(cx).store.settings.interface.window.as_ref(),
+        cx,
+    );
     let options = WindowOptions {
         // On macOS the tabs share the title bar with the traffic lights; Linux
         // and Windows keep their own title bar above the tabs.
@@ -186,14 +191,11 @@ fn open_main_window(library: Entity<Library>, cx: &mut App) {
             // Centred in the tab title bar (`reader::TITLE_BAR_H`).
             traffic_light_position: Some(point(px(16.), px(13.))),
         }),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(1280.), px(800.)),
-            cx,
-        ))),
+        window_bounds: Some(window_bounds),
+        display_id,
         window_min_size: Some(Size {
-            width: px(820.),
-            height: px(480.),
+            width: px(window_state::MIN_SIZE.0),
+            height: px(window_state::MIN_SIZE.1),
         }),
         ..Default::default()
     };
