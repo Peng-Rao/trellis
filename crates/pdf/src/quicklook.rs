@@ -4,10 +4,17 @@
 //! a GPUI window does not take part in. Setting the data source directly works
 //! for an app that owns the panel while it is open; the panel only re-asks the
 //! chain when key windows change, so the source is set again on every toggle.
+//!
+//! Opening the panel, or pointing it at another file, loads the preview in a
+//! nested run loop that also runs the main dispatch queue. GPUI runs its tasks
+//! from that queue and panics if one starts while the app is already borrowed,
+//! as it is inside a key handler. So `show` only queues the work on the main
+//! queue, where it runs after the handler has returned.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
+use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -85,7 +92,13 @@ pub fn toggle(path: &Path) {
     }
 }
 
+/// Shows `path` in the panel once the current event has been handled.
 pub fn show(path: &Path) {
+    let path = path.to_path_buf();
+    DispatchQueue::main().exec_async(move || show_now(&path));
+}
+
+fn show_now(path: &Path) {
     let Some((mtm, panel)) = panel() else {
         return;
     };

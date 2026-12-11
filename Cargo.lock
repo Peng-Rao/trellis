@@ -1327,6 +1327,7 @@ checksum = "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
 dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
+ "libc",
  "objc2 0.6.5",
 ]
 
@@ -6909,6 +6910,7 @@ dependencies = [
 name = "trellis-pdf"
 version = "0.2.1"
 dependencies = [
+ "dispatch2",
  "image",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
