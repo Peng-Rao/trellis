@@ -191,6 +191,16 @@ pub struct Settings {
     pub citation: Citation,
     pub interface: Interface,
     pub ai: Ai,
+    pub sync: Sync,
+}
+
+/// Syncing the library between computers through a shared folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sync {
+    pub enabled: bool,
+    /// `None` uses `Trellis` in iCloud Drive.
+    pub folder: Option<PathBuf>,
 }
 
 /// What AI assistants connected through `trellis mcp` may do.

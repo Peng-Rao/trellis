@@ -36,6 +36,7 @@ strsim = "0.11"
 quick-xml = "0.41"
 dirs = "6"
 deunicode = "1"
+flate2 = "1"
 
 # GPUI lays out and shapes text on the CPU every frame, so an unoptimized gpui
 # drops frames the moment the paper table scrolls. Dependencies are optimized

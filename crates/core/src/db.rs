@@ -44,7 +44,7 @@ impl From<serde_json::Error> for Error {
     }
 }
 
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS papers (
@@ -130,7 +130,9 @@ CREATE TABLE IF NOT EXISTS highlights (
     occurrence INTEGER NOT NULL DEFAULT 0,
     color TEXT NOT NULL,
     note TEXT NOT NULL DEFAULT '',
-    created INTEGER NOT NULL
+    created INTEGER NOT NULL,
+    -- Names the highlight across computers; `id` is only this database's.
+    uid TEXT
 );
 CREATE INDEX IF NOT EXISTS highlights_paper ON highlights(paper_id, page_index);
 "#;
@@ -179,7 +181,12 @@ impl Database {
             )));
         }
         conn.execute_batch(SCHEMA)?;
-        conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        crate::sync::install(&conn)?;
+        // Only when it changes: a write would make the app reload the library
+        // whenever the background sync opens the database.
+        if version != SCHEMA_VERSION {
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
         Ok(Self { conn })
     }
 
@@ -568,8 +575,9 @@ impl Database {
     /// Stores a new highlight and returns its id.
     pub fn insert_highlight(&self, h: &Highlight) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO highlights (paper_id, page_index, quote, occurrence, color, note, created) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO highlights \
+             (paper_id, page_index, quote, occurrence, color, note, created, uid) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 h.paper_id.to_string(),
                 h.page_index,
@@ -577,7 +585,8 @@ impl Database {
                 h.occurrence,
                 h.color,
                 h.note,
-                h.created
+                h.created,
+                Uuid::new_v4().to_string()
             ],
         )?;
         Ok(self.conn.last_insert_rowid())

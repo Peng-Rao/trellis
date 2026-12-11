@@ -3,6 +3,14 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+- Sync through iCloud Drive. Turn it on in Settings → Sync and every Mac that does keeps the same library: papers, notes, tags, collections, highlights and reading positions. PDFs are copied into the sync folder so every Mac can open them. When the same paper changes on two Macs, the later change wins. Any folder a sync service mirrors works instead of iCloud Drive.
+
+### Fixed
+- Pressing Space to preview a paper with Quick Look no longer crashes Trellis.
+
 ## [0.2.1] - 2026-12-11
 
 ### Fixed

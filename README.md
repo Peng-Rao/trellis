@@ -137,6 +137,12 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 - Trellis follows the system's preferred language. Choose another under Settings → General → Language; the change applies at once, no restart needed.
 - Papers, notes and exports stay as you wrote them; the help page is in English.
 
+### 13. Sync across your Macs
+
+- Turn on Settings → Sync and the library stays the same on every Mac that does: papers, notes, tags, collections, highlights and reading positions, through iCloud Drive. No account or server beyond iCloud.
+- PDFs are copied into the sync folder, so a paper you add on one Mac opens on the others. PDFs you keep elsewhere stay where they are.
+- When the same paper is edited on two Macs, the later change wins. Any folder a sync service mirrors (Dropbox, Syncthing, a network share) works instead of iCloud Drive. See [Sync](#sync).
+
 ## Typical workflows
 
 ### From a PDF to notes
@@ -208,6 +214,19 @@ export TRELLIS_DATA_DIR=/tmp/trellis-dev
 cargo run -p trellis-cli -- seed-demo
 cargo run -p trellis-app
 ```
+
+### Sync
+
+Settings → Sync syncs through `Trellis` in iCloud Drive, or a folder you choose. The database itself never goes into that folder: sync services corrupt SQLite files they copy while open. Instead each Mac writes its changes into its own folder, and reads the others':
+
+```text
+Trellis/devices/<device>/log-<from>-<to>.json.gz   changes since the last sync
+Trellis/devices/<device>/snapshot-<to>.json.gz     the whole library, now and then
+Trellis/devices/<device>/device.json               the Mac's name and last sync
+Trellis/files/<paper>.pdf                          the PDFs
+```
+
+Changes made with the `trellis` tool or by AI assistants sync too. Settings stay on each Mac. On Windows, iCloud for Windows' `iCloudDrive` folder works the same way; on Linux, choose a folder another sync service mirrors.
 
 ## Keyboard shortcuts
 

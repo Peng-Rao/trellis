@@ -51,7 +51,7 @@ impl Library {
         entity
     }
 
-    fn reload_if_changed(&mut self, cx: &mut Context<Self>) {
+    pub fn reload_if_changed(&mut self, cx: &mut Context<Self>) {
         let Ok(version) = self.store.db().data_version() else {
             return;
         };

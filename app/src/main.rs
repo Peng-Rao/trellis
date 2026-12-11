@@ -23,6 +23,7 @@ mod pdf_progress;
 mod picker;
 mod reader;
 mod settings_window;
+mod sync;
 mod table;
 mod theme;
 mod util;
@@ -106,6 +107,7 @@ fn main() {
         cx.on_action(|_: &ShowHelp, cx| open_help(cx));
 
         let library = Library::install(store, cx);
+        sync::SyncState::install(&library, cx);
         open_main_window(library, cx);
 
         cx.activate(true);

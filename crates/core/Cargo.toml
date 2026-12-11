@@ -21,6 +21,7 @@ strsim.workspace = true
 quick-xml.workspace = true
 dirs.workspace = true
 deunicode.workspace = true
+flate2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

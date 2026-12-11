@@ -1,4 +1,4 @@
-//! The Settings window: General, Template, Citation & Export, AI, Backup.
+//! The Settings window: General, Template, Citation & Export, AI, Sync, Backup.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -18,6 +18,7 @@ use trellis_core::settings::{Appearance, ExportFormat, OrganizeMode, OrganizeSch
 use trellis_core::template;
 
 use crate::library::Library;
+use crate::sync::SyncState;
 use crate::theme::{MONO, palette};
 use crate::util::{confirm, icon, notify, notify_error};
 
@@ -64,6 +65,7 @@ enum Section {
     Template,
     Citation,
     Ai,
+    Sync,
     Backup,
 }
 
@@ -133,6 +135,7 @@ impl SettingsView {
                 }
             }),
             cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe(&SyncState::global(cx), |_, _, cx| cx.notify()),
         ];
         Self {
             library,
@@ -188,6 +191,7 @@ impl SettingsView {
             (Section::Template, "file-text", t!("Template")),
             (Section::Citation, "quote", t!("Citation & Export")),
             (Section::Ai, "sparkles", t!("AI")),
+            (Section::Sync, "cloud-sync", t!("Sync")),
             (Section::Backup, "archive", t!("Backup")),
         ];
         div().w(px(200.)).h_full().p_2().child(
@@ -1014,6 +1018,165 @@ impl SettingsView {
             .into_any_element()
     }
 
+    fn sync(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx);
+        let settings = self.settings(cx);
+        let enabled = settings.sync.enabled;
+        let custom = settings.sync.folder.is_some();
+        let folder = crate::sync::folder(&settings);
+        let state = SyncState::global(cx);
+        let (status, failed, running, devices) = {
+            let st = state.read(cx);
+            let (status, failed) = if !enabled {
+                (String::new(), false)
+            } else if st.running {
+                (t!("Syncing…").to_string(), false)
+            } else if let Some(e) = &st.error {
+                (e.clone(), true)
+            } else if let Some(at) = st.last {
+                (tf!("Last synced {time}", time = at.format("%H:%M")), false)
+            } else {
+                (t!("Not synced yet").to_string(), false)
+            };
+            (status, failed, st.running, st.devices.clone())
+        };
+        let start = {
+            let state = state.clone();
+            move |cx: &mut App| state.update(cx, |s, cx| s.start(cx))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(self.heading(
+                t!("Sync"),
+                t!("Keep your library the same on every Mac you use, through iCloud Drive."),
+                cx,
+            ))
+            .child(
+                self.group(t!("iCloud Drive"), cx)
+                    .child(self.row(
+                        t!("Sync this library"),
+                        Switch::new("sync-enabled").checked(enabled).on_click({
+                            let library = self.library.clone();
+                            let start = start.clone();
+                            move |v, _, cx| {
+                                let v = *v;
+                                library.update(cx, |l, cx| {
+                                    l.store.settings.sync.enabled = v;
+                                    l.save_settings(cx);
+                                });
+                                if v {
+                                    start(cx);
+                                }
+                            }
+                        }),
+                        cx,
+                    ))
+                    .child(self.note(
+                        t!("Papers, notes, tags, collections, highlights and reading positions sync. PDFs are copied into the sync folder so every Mac can open them. Settings stay on each Mac."),
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .font_family(MONO)
+                                    .text_size(px(11.))
+                                    .text_color(p.text_secondary)
+                                    .child(folder.as_ref().map_or("—".to_string(), |f| f.display().to_string())),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .gap_2()
+                                    .when(custom, |d| {
+                                        d.child(Button::new("sync-icloud").small().ghost().label(t!("Use iCloud Drive")).on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.update(cx, true, |s| s.sync.folder = None);
+                                            }),
+                                        ))
+                                    })
+                                    .when_some(folder.clone().filter(|f| f.exists()), |d, f| {
+                                        d.child(Button::new("sync-reveal").small().ghost().label(t!("Show in Finder")).on_click(
+                                            move |_, _, cx| cx.reveal_path(&f),
+                                        ))
+                                    })
+                                    .child(Button::new("sync-folder").small().label(t!("Choose…")).on_click(cx.listener(
+                                        |_this, _, _, cx| {
+                                            let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+                                                files: false,
+                                                directories: true,
+                                                multiple: false,
+                                                prompt: Some(t!("Use Folder").into()),
+                                            });
+                                            cx.spawn(async move |this, cx| {
+                                                if let Ok(Ok(Some(paths))) = rx.await
+                                                    && let Some(dir) = paths.into_iter().next()
+                                                {
+                                                    this.update(cx, |this, cx| {
+                                                        this.update(cx, true, |s| s.sync.folder = Some(dir));
+                                                    })
+                                                    .ok();
+                                                }
+                                            })
+                                            .detach();
+                                        },
+                                    ))),
+                            ),
+                    )
+                    .when(enabled, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(if failed { gpui::red() } else { p.text_secondary })
+                                        .child(status),
+                                )
+                                .child(
+                                    Button::new("sync-now")
+                                        .small()
+                                        .label(t!("Sync Now"))
+                                        .loading(running)
+                                        .on_click(move |_, _, cx| start(cx)),
+                                ),
+                        )
+                    }),
+            )
+            .when(enabled && !devices.is_empty(), |d| {
+                d.child(self.group(t!("Devices"), cx).children(devices.into_iter().map(|dev| {
+                    let when = chrono::DateTime::from_timestamp_millis(dev.last_sync)
+                        .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+                        .unwrap_or_default();
+                    let name = if dev.this {
+                        tf!("{name} (this Mac)", name = dev.name)
+                    } else {
+                        dev.name
+                    };
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_size(px(13.))
+                        .child(icon("laptop").size(px(15.)).text_color(p.text_secondary))
+                        .child(div().flex_1().child(name))
+                        .child(div().text_size(px(12.)).text_color(p.text_secondary).child(when))
+                })))
+            })
+            .into_any_element()
+    }
+
     fn backup(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
         let dir = self.library.read(cx).store.dir.clone();
@@ -1182,6 +1345,7 @@ impl Render for SettingsView {
             Section::Template => self.template(window, cx),
             Section::Citation => self.citation(cx),
             Section::Ai => self.ai(cx),
+            Section::Sync => self.sync(cx),
             Section::Backup => self.backup(cx),
         };
         div()

@@ -523,6 +523,9 @@ impl Store {
         std::fs::copy(new_db, &path)
             .map_err(|e| Error::Invalid(format!("cannot restore the library: {e}")))?;
         self.db = Database::open(&path)?;
+        // The backup may be another computer's, and is older than what the
+        // sync folder holds: sync it as a new computer.
+        crate::sync::forget_device(&self.db)?;
         self.reload()
     }
 }
