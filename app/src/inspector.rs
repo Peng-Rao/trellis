@@ -255,7 +255,12 @@ impl Inspector {
             Field::Pages => p.pages = v,
             Field::Citekey => p.citekey = v.replace(char::is_whitespace, ""),
             Field::Abstract => p.abstract_text = v,
-            Field::Note => p.note = value.trim_end().to_string(),
+            Field::Note => {
+                self.library.update(cx, |l, cx| {
+                    l.mutate(cx, |s| s.set_note(p.id, value.trim_end(), false));
+                });
+                return;
+            }
         }
         self.library.update(cx, |l, cx| {
             l.mutate(cx, |s| s.update(&p));

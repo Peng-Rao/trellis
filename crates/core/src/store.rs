@@ -225,15 +225,19 @@ impl Store {
     }
 
     pub fn set_rating(&mut self, ids: &[PaperId], rating: u8) -> Result<()> {
-        let papers: Vec<Paper> = ids
-            .iter()
-            .filter_map(|id| self.lib.paper(*id).cloned())
-            .map(|mut p| {
-                p.rating = rating.min(5);
-                p
-            })
-            .collect();
-        self.update_many(&papers)
+        // A second connection (MCP or sync) may have edited the paper since
+        // the last reload. Never write the cached paper back for a rating.
+        self.db.transaction(|db| {
+            let mut stmt = db
+                .connection()
+                .prepare("UPDATE papers SET rating = ?1, date_modified = ?2 WHERE id = ?3")?;
+            let now = chrono::Utc::now().timestamp();
+            for id in ids {
+                stmt.execute(rusqlite::params![rating.min(5), now, id.to_string()])?;
+            }
+            Ok(())
+        })?;
+        self.reload()
     }
 
     /// Deletes papers, and their linked PDFs too when asked.
@@ -253,14 +257,34 @@ impl Store {
         Ok(failures)
     }
 
+    /// Update only the note. MCP may append while the desktop is editing
+    /// another field, so read the previous value inside the same statement.
+    pub fn set_note(&mut self, id: PaperId, note: &str, append: bool) -> Result<()> {
+        self.db.connection().execute(
+            "UPDATE papers SET note = CASE WHEN ?1 AND trim(note, ?2) != ''
+             THEN rtrim(note, ?2) || char(10, 10) || ?3 ELSE ?3 END,
+             date_modified = ?4 WHERE id = ?5",
+            rusqlite::params![
+                append,
+                " \t\n\r",
+                note,
+                chrono::Utc::now().timestamp(),
+                id.to_string()
+            ],
+        )?;
+        self.reload()
+    }
+
     pub fn set_pdf(&mut self, id: PaperId, path: Option<PathBuf>) -> Result<()> {
-        let Some(mut p) = self.lib.paper(id).cloned() else {
-            return Ok(());
-        };
-        p.pdf_path = path;
-        p.pdf_mtime = None;
-        self.db.update_paper(&p)?;
-        if p.pdf_path.is_none() {
+        self.db.connection().execute(
+            "UPDATE papers SET pdf_path = ?1, pdf_mtime = NULL, date_modified = ?2 WHERE id = ?3",
+            rusqlite::params![
+                path.as_deref().map(|p| p.to_string_lossy()),
+                chrono::Utc::now().timestamp(),
+                id.to_string()
+            ],
+        )?;
+        if path.is_none() {
             self.db.replace_annotations(id, &[])?;
         }
         self.reload()
@@ -523,9 +547,6 @@ impl Store {
         std::fs::copy(new_db, &path)
             .map_err(|e| Error::Invalid(format!("cannot restore the library: {e}")))?;
         self.db = Database::open(&path)?;
-        // The backup may be another computer's, and is older than what the
-        // sync folder holds: sync it as a new computer.
-        crate::sync::forget_device(&self.db)?;
         self.reload()
     }
 }
@@ -543,6 +564,34 @@ fn subtree_height(lib: &Library, id: CollectionId) -> usize {
 mod tests {
     use super::*;
     use crate::model::Author;
+
+    #[test]
+    fn rating_and_pdf_changes_preserve_concurrent_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let mut paper = Paper::new("One");
+        store.db().insert_paper(&paper).unwrap();
+        store.reload().unwrap();
+        let other = Store::open(dir.path()).unwrap();
+        paper.note = "New note".into();
+        other.db().update_paper(&paper).unwrap();
+        store.set_rating(&[paper.id], 9).unwrap();
+        let saved = store.lib.paper(paper.id).unwrap();
+        assert_eq!(saved.note, "New note");
+        assert_eq!(saved.rating, 5);
+        let mut paper = other.db().paper(paper.id).unwrap().unwrap();
+        paper.title = "New title".into();
+        other.db().update_paper(&paper).unwrap();
+        store
+            .set_pdf(paper.id, Some(dir.path().join("one.pdf")))
+            .unwrap();
+        assert_eq!(store.lib.paper(paper.id).unwrap().title, "New title");
+        store.set_note(paper.id, "More", true).unwrap();
+        let saved = store.lib.paper(paper.id).unwrap();
+        assert_eq!(saved.note, "New note\n\nMore");
+        assert_eq!(saved.rating, 5);
+        assert!(saved.pdf_path.is_some());
+    }
 
     fn incoming(title: &str) -> Incoming {
         let mut p = Paper::new(title);

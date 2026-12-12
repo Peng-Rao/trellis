@@ -788,19 +788,16 @@ fn export_citations(args: &Value) -> Result<String, String> {
 
 fn set_note(args: &Value) -> Result<String, String> {
     let mut store = writer()?;
-    let mut p = resolve(&store.lib, string_arg(args, "paper")?)?.clone();
+    let p = resolve(&store.lib, string_arg(args, "paper")?)?.clone();
     let note = args
         .get("note")
         .and_then(Value::as_str)
         .ok_or("“note” is required")?
         .trim();
     let replace = opt_string(args, "mode") == Some("replace");
-    p.note = if replace || p.note.trim().is_empty() {
-        note.to_string()
-    } else {
-        format!("{}\n\n{note}", p.note.trim_end())
-    };
-    store.update(&p).map_err(|e| e.to_string())?;
+    store
+        .set_note(p.id, note, !replace)
+        .map_err(|e| e.to_string())?;
     Ok(format!(
         "{} the note on “{}”.",
         if replace { "Replaced" } else { "Saved" },

@@ -1275,10 +1275,14 @@ impl SettingsView {
                     window,
                     cx,
                     t!("Restore this backup?"),
-                    t!("Your current library is replaced by the backup. This cannot be undone."),
+                    t!("The backup will replace your library. This cannot be undone. Sync will pause. When you resume sync, records deleted before the restore can return on other devices."),
                     t!("Restore"),
                     None,
                     move |_, window, cx| {
+                        if SyncState::global(cx).read(cx).running {
+                            notify_error(window, cx, t!("Wait for sync to finish before restoring a backup."));
+                            return;
+                        }
                         let result = library.update(cx, |l, cx| {
                             let r = trellis_core::backup::restore(&mut l.store, &path);
                             cx.notify();

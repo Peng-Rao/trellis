@@ -101,17 +101,29 @@ pub fn restore(store: &mut Store, src: &Path) -> Result<Manifest> {
         if ok != "ok" {
             return Err(Error::Invalid(format!("Backup database is damaged: {ok}")));
         }
-        Library::load(&db).map(|_| ())
+        Library::load(&db)?;
+        crate::sync::prepare_restore(&db)
     });
-    let result = check.and_then(|_| store.replace_database(&tmp));
+    let result = check.and_then(|_| {
+        // Persist the pause before replacing the library, even for an older
+        // archive without settings. Never adopt another Mac's sync folder.
+        if store.settings.sync.enabled {
+            let mut paused = store.settings.clone();
+            paused.sync.enabled = false;
+            paused.save(&store.dir).map_err(zip_err)?;
+            store.settings = paused;
+        }
+        store.replace_database(&tmp)
+    });
     let _ = std::fs::remove_file(&tmp);
     for ext in ["sqlite-wal", "sqlite-shm"] {
         let _ = std::fs::remove_file(tmp.with_extension(ext));
     }
     result?;
-    if let Some(s) = settings {
+    if let Some(mut s) = settings {
+        s.sync = store.settings.sync.clone();
         store.settings = s;
-        let _ = store.save_settings();
+        store.save_settings().map_err(zip_err)?;
     }
     Ok(manifest)
 }

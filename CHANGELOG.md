@@ -12,6 +12,9 @@ All notable changes to Trellis are recorded here. Versions follow
 - Trellis opens where you left it: the window's size and position, whether it was maximized or full screen, and the widths of the sidebar and inspector. If its display is no longer connected, the window opens centred on the main one.
 
 ### Fixed
+- Changing a rating, editing a note or linking a PDF preserves other fields edited concurrently by another process.
+- Restoring a backup pauses sync. When you turn sync back on, earlier deletions no longer remove restored records.
+- Deleting a paper no longer makes background sync erase its PDF copy. The Trash option still moves the linked file to the Trash.
 - Pressing Space to preview a paper with Quick Look no longer crashes Trellis.
 
 ## [0.2.1] - 2026-12-11

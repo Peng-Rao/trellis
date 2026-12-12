@@ -292,6 +292,25 @@ pub fn forget_device(db: &Database) -> Result<()> {
     Ok(())
 }
 
+/// A restored library rejoins as a new device. Remember when the user
+/// restored it, including for logs that arrive after the first sync.
+pub(crate) fn prepare_restore(db: &Database) -> Result<()> {
+    forget_device(db)?;
+    // Only rows present in the backup are being restored. Older edits
+    // first received from peers later must still accept their deletions.
+    let last: i64 =
+        db.connection()
+            .query_row("SELECT COALESCE(MAX(seq), 0) FROM sync_meta", [], |r| {
+                r.get(0)
+            })?;
+    set_state(db.connection(), "restored_seq", &last.to_string())?;
+    set_state(
+        db.connection(),
+        "restored_at",
+        &chrono::Utc::now().timestamp_millis().to_string(),
+    )
+}
+
 /// This database's name in the sync folder, made on first use.
 fn device_id(conn: &Connection) -> Result<String> {
     let machine = machine_id();
@@ -486,10 +505,27 @@ fn apply(conn: &Connection, cols: &mut Columns, rec: &Record) -> Result<Outcome>
         // From a newer Trellis: nothing here to put it in.
         return Ok(Outcome::Skipped);
     };
-    if let Some((updated, origin, _)) = local_stamp(conn, k.name, &rec.key)?
-        && (updated, origin.as_str()) >= rec.stamp()
-    {
-        return Ok(Outcome::Skipped);
+    if let Some((updated, origin, deleted)) = local_stamp(conn, k.name, &rec.key)? {
+        if (updated, origin.as_str()) >= rec.stamp() {
+            return Ok(Outcome::Skipped);
+        }
+        // Re-publish a restored row only when an older deletion conflicts
+        // with it. Unrelated newer edits still merge normally.
+        if rec.deleted
+            && !deleted
+            && let Some(at) = state(conn, "restored_at")?.and_then(|v| v.parse::<i64>().ok())
+            && rec.updated <= at
+        {
+            let restored = conn.execute(
+                "UPDATE sync_meta SET updated = ?1, origin = (SELECT value FROM sync_state WHERE key = 'device'),
+                 seq = (SELECT MAX(seq) + 1 FROM sync_meta) WHERE kind = ?2 AND key = ?3
+                 AND seq <= (SELECT CAST(value AS INTEGER) FROM sync_state WHERE key = 'restored_seq')",
+                params![at + 1, k.name, rec.key],
+            )?;
+            if restored > 0 {
+                return Ok(Outcome::Skipped);
+            }
+        }
     }
     let mut parts: Vec<String> = rec.key.split('|').map(str::to_string).collect();
     if parts.len() != k.keys.len() {
@@ -1060,18 +1096,9 @@ fn sync_pdfs(conn: &Connection, files_dir: &Path) -> Result<(usize, usize)> {
             None => {}
         }
     }
-    // PDFs of papers deleted anywhere.
-    let mut stmt =
-        conn.prepare("SELECT key FROM sync_meta WHERE kind = 'paper' AND deleted = 1")?;
-    let gone: Vec<String> = stmt
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    for id in gone {
-        let name = format!("{id}.pdf");
-        if have.contains(&name) && !placeholders.contains(&name) {
-            let _ = std::fs::remove_file(files_dir.join(name));
-        }
-    }
+    // A paper deletion carries no permission to delete files. A synced
+    // copy may itself be the linked PDF on another computer. Only the
+    // explicit Trash action on the deleting computer removes files.
     Ok((sent, received))
 }
 
@@ -1297,6 +1324,24 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_paper_keeps_its_synced_pdf_on_both_devices() {
+        let (root, mut a, mut b, folder) = pair();
+        let id = add(&mut a, "Keep PDF");
+        let original = root.path().join("original.pdf");
+        std::fs::write(&original, b"content").unwrap();
+        a.set_pdf(id, Some(original.clone())).unwrap();
+        sync(&mut a, &folder);
+        sync(&mut b, &folder);
+        let copy = b.lib.paper(id).unwrap().pdf_path.clone().unwrap();
+        b.delete(&[id], false).unwrap();
+        sync(&mut b, &folder);
+        sync(&mut a, &folder);
+        assert!(a.lib.paper(id).is_none());
+        assert_eq!(std::fs::read(original).unwrap(), b"content");
+        assert_eq!(std::fs::read(copy).unwrap(), b"content");
+    }
+
+    #[test]
     fn logs_fold_into_a_snapshot_that_late_computers_read() {
         let (_root, mut a, mut b, folder) = pair();
         let mut ids = Vec::new();
@@ -1337,6 +1382,45 @@ mod tests {
             b.db().data_version().unwrap(),
         );
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn restore_pauses_sync_and_survives_old_deletions_when_resumed() {
+        let (root, mut a, mut b, folder) = pair();
+        let id = add(&mut a, "Restored");
+        let kept = add(&mut a, "Also kept");
+        let tag = a.ensure_tag("tag").unwrap();
+        a.add_tag(&[id], tag).unwrap();
+        a.settings.sync.enabled = true;
+        a.settings.sync.folder = Some(folder.clone());
+        a.save_settings().unwrap();
+        sync(&mut a, &folder);
+        sync(&mut b, &folder);
+        let zip = root.path().join("backup.zip");
+        crate::backup::create(&a, &zip).unwrap();
+        b.delete(&[id], false).unwrap();
+        b.set_note(kept, "Later edit", false).unwrap();
+        sync(&mut b, &folder);
+        sync(&mut a, &folder);
+        assert!(a.lib.paper(id).is_none());
+        crate::backup::restore(&mut a, &zip).unwrap();
+        assert!(!a.settings.sync.enabled);
+        let mut a = store(&a.dir);
+        assert!(!a.settings.sync.enabled);
+        assert_eq!(a.settings.sync.folder.as_ref(), Some(&folder));
+        assert!(a.lib.paper(id).is_some());
+        a.settings.sync.enabled = true;
+        sync(&mut a, &folder);
+        sync(&mut b, &folder);
+        assert!(a.lib.paper(id).is_some());
+        assert_eq!(a.lib.paper(kept).unwrap().note, "Later edit");
+        assert!(b.lib.paper(id).is_some());
+        assert!(b.lib.paper_tags[&id].contains(&tag));
+        // A subsequent deletion is still a normal synced edit.
+        b.delete(&[id], false).unwrap();
+        sync(&mut b, &folder);
+        sync(&mut a, &folder);
+        assert!(a.lib.paper(id).is_none());
     }
 
     #[test]
