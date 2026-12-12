@@ -34,7 +34,13 @@ struct Processed {
 fn process_pdf(path: PathBuf, progress: PdfReporter) -> Processed {
     let probe = trellis_pdf::probe(&path, 2).unwrap_or_default();
     let mut paper = import::baseline_paper(&path, &probe);
-    let lookup = import::lookup_from_probe(&probe);
+    let mut lookup = import::lookup_from_probe(&probe);
+    if lookup.isbn.is_none()
+        && let Some(isbn) = book_isbn(&path)
+    {
+        paper.isbn = isbn.clone();
+        lookup.isbn = Some(isbn);
+    }
     if !lookup.is_empty() {
         let _ = progress.unbounded_send(PdfStage::Metadata);
         if let Some(record) = metadata::resolve(&lookup) {
@@ -51,6 +57,24 @@ fn process_pdf(path: PathBuf, progress: PdfReporter) -> Processed {
         annotations,
         mtime: trellis_pdf::mtime(&path),
     }
+}
+
+/// Below this many pages a PDF is taken for an article, not a book.
+const BOOK_PAGES: usize = 40;
+/// A book's ISBN is on its copyright page, a few pages after the cover.
+const ISBN_PAGES: usize = 12;
+
+/// The ISBN on a book's front pages, past the two the probe read.
+fn book_isbn(path: &Path) -> Option<String> {
+    let pages = trellis_pdf::text(path, 0, 0).ok()?.page_count;
+    if pages < BOOK_PAGES {
+        return None;
+    }
+    let front = trellis_pdf::text(path, 2, ISBN_PAGES - 2).ok()?;
+    front
+        .pages
+        .iter()
+        .find_map(|p| trellis_core::identifiers::find_isbn(&p.text))
 }
 
 fn read_annotations(path: &Path, progress: &PdfReporter) -> Result<Vec<Annotation>, String> {
@@ -526,6 +550,7 @@ pub fn add_identifier(
             .then(|| text.chars().filter(|c| c.is_ascii_alphanumeric()).collect()),
         title: None,
         author: None,
+        text: None,
     };
     if lookup.is_empty() {
         notify_error(

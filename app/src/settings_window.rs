@@ -12,14 +12,15 @@ use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
-use gpui_component::{Root, Sizable};
+use gpui_component::{Disableable, Root, Sizable};
 use trellis_core::ai;
 use trellis_core::settings::{Appearance, ExportFormat, OrganizeMode, OrganizeScheme, Settings};
+use trellis_core::settings::{DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
 use trellis_core::template;
 
 use crate::library::Library;
 use crate::sync::SyncState;
-use crate::theme::{MONO, palette};
+use crate::theme::{MONO, palette, scaled};
 use crate::util::{confirm, icon, notify, notify_error};
 
 struct SettingsWindow(WindowHandle<Root>);
@@ -237,13 +238,13 @@ impl SettingsView {
             .pb_2()
             .child(
                 div()
-                    .text_size(px(17.))
+                    .text_size(scaled(17.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title.to_string()),
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(scaled(12.))
                     .text_color(p.text_secondary)
                     .child(subtitle.to_string()),
             )
@@ -262,7 +263,7 @@ impl SettingsView {
             .border_color(p.separator)
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(scaled(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title.to_string()),
             )
@@ -277,7 +278,7 @@ impl SettingsView {
             .gap_4()
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(scaled(13.))
                     .text_color(p.text)
                     .child(label.to_string()),
             )
@@ -307,14 +308,13 @@ impl SettingsView {
                     .px_3()
                     .py(px(3.))
                     .rounded(px(5.))
-                    .text_size(px(12.))
+                    .text_size(scaled(12.))
                     .cursor_pointer()
                     .when(active, |d| d.bg(p.content).shadow_sm())
                     .child(*label)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.update(cx, true, |s| on(s, value));
-                        let appearance = this.settings(cx).general.appearance;
-                        crate::theme::apply(appearance, Some(window), cx);
+                        crate::theme::reapply(window, cx);
                     }))
             }))
             .into_any_element()
@@ -361,6 +361,32 @@ impl SettingsView {
             .into_any_element()
     }
 
+    fn font_size_control(&self, size: u8, cx: &mut Context<Self>) -> AnyElement {
+        let button = |id: &'static str, target: u8| {
+            Button::new(id)
+                .small()
+                .disabled(size == target)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.update(cx, true, |s| s.general.font_size = target);
+                    crate::theme::reapply(window, cx);
+                }))
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(button("font-smaller", (size - 1).max(MIN_FONT_SIZE)).label("−"))
+            .child(div().w(px(36.)).text_center().child(size.to_string()))
+            .child(button("font-larger", (size + 1).min(MAX_FONT_SIZE)).label("+"))
+            .child(
+                button("font-default", DEFAULT_FONT_SIZE)
+                    .ghost()
+                    .icon(icon("rotate-ccw"))
+                    .tooltip(t!("Reset to Default")),
+            )
+            .into_any_element()
+    }
+
     fn general(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
         let s = self.settings(cx);
@@ -394,7 +420,7 @@ impl SettingsView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().text_size(px(12.)).text_color(p.text_secondary).child(reader))
+                            .child(div().text_size(scaled(12.)).text_color(p.text_secondary).child(reader))
                             .child(Button::new("choose-reader").small().label(t!("Choose…")).on_click(cx.listener(
                                 |_this, _, _, cx| {
                                     let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
@@ -434,13 +460,14 @@ impl SettingsView {
                             |s, v| s.general.appearance = v,
                         ),
                         cx,
-                    )),
+                    ))
+                    .child(self.row(t!("Font size"), self.font_size_control(g.font_size, cx), cx)),
             )
             .child(
                 self.group(t!("Organize PDFs"), cx)
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(scaled(12.))
                             .text_color(p.text_secondary)
                             .child(t!("Copy or move linked PDFs into one folder — an iCloud Drive or Dropbox folder syncs them — sorted into subfolders.")),
                     )
@@ -456,7 +483,7 @@ impl SettingsView {
                                     .overflow_hidden()
                                     .text_ellipsis()
                                     .whitespace_nowrap()
-                                    .text_size(px(12.))
+                                    .text_size(scaled(12.))
                                     .text_color(p.text_secondary)
                                     .child(folder),
                             )
@@ -554,14 +581,14 @@ impl SettingsView {
                     .child(self.row(t!("Name template"), div().w(px(300.)).child(Input::new(&self.rename_tpl).small()), cx))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(scaled(11.))
                             .text_color(p.text_tertiary)
                             .child("{auth} {year} {title} {fulltitle} {citekey} {journal}"),
                     )
                     .when_some(preview, |d, preview| {
                         d.child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(scaled(11.))
                                 .text_color(p.text_secondary)
                                 .child(tf!("Example: {example}", example = preview)),
                         )
@@ -628,7 +655,7 @@ impl SettingsView {
                         div()
                             .relative()
                             .font_family(MONO)
-                            .text_size(px(12.))
+                            .text_size(scaled(12.))
                             .child(Textarea::new(&self.meta_tpl))
                             .child(
                                 div()
@@ -643,7 +670,7 @@ impl SettingsView {
                 self.group(t!("Annotation Template"), cx)
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(scaled(12.))
                             .text_color(p.text_secondary)
                             .child(t!("How each PDF annotation is rendered in detailed exports.")),
                     )
@@ -651,7 +678,7 @@ impl SettingsView {
                         div()
                             .relative()
                             .font_family(MONO)
-                            .text_size(px(12.))
+                            .text_size(scaled(12.))
                             .child(Textarea::new(&self.ann_tpl))
                             .child(
                                 div()
@@ -663,29 +690,29 @@ impl SettingsView {
                     ),
             )
             .when_some(self.template_error.clone(), |d, e| {
-                d.child(div().text_size(px(12.)).text_color(gpui::red()).child(e))
+                d.child(div().text_size(scaled(12.)).text_color(gpui::red()).child(e))
             })
             .child(
                 self.group(t!("Variables"), cx)
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(scaled(12.))
                             .text_color(p.text_secondary)
                             .child("{{variable}} substitutes; {{#variable}}…{{/variable}} renders only when it has a value; {{^variable}}…{{/variable}} only when it is empty."),
                     )
-                    .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).child(t!("Metadata template")))
+                    .child(div().text_size(scaled(11.)).font_weight(FontWeight::SEMIBOLD).child(t!("Metadata template")))
                     .child(
                         div()
                             .font_family(MONO)
-                            .text_size(px(11.))
+                            .text_size(scaled(11.))
                             .text_color(p.text_secondary)
                             .child(template::METADATA_VARIABLES.join(", ")),
                     )
-                    .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).child(t!("Annotation template")))
+                    .child(div().text_size(scaled(11.)).font_weight(FontWeight::SEMIBOLD).child(t!("Annotation template")))
                     .child(
                         div()
                             .font_family(MONO)
-                            .text_size(px(11.))
+                            .text_size(scaled(11.))
                             .text_color(p.text_secondary)
                             .child(template::ANNOTATION_VARIABLES.join(", ")),
                     ),
@@ -695,7 +722,7 @@ impl SettingsView {
                     self.group(t!("Preview"), cx).child(
                         div()
                             .font_family(MONO)
-                            .text_size(px(11.))
+                            .text_size(scaled(11.))
                             .text_color(p.text_secondary)
                             .whitespace_normal()
                             .child(preview),
@@ -774,12 +801,12 @@ impl SettingsView {
                     ))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(scaled(11.))
                             .text_color(p.text_tertiary)
                             .child("{auth} {Auth} {AUTH} {year} {shortyear} {title} {Title}"),
                     )
                     .when_some(example, |d, ex| {
-                        d.child(div().text_size(px(11.)).text_color(p.text_secondary).child(tf!("Example: {example}", example = ex)))
+                        d.child(div().text_size(scaled(11.)).text_color(p.text_secondary).child(tf!("Example: {example}", example = ex)))
                     })
                     .child(self.row(
                         t!("Assign citekeys to new papers"),
@@ -831,7 +858,7 @@ impl SettingsView {
                     ))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(scaled(11.))
                             .text_color(p.text_tertiary)
                             .child(t!("Automatic writes .textbundle when a note carries annotation images, .md otherwise.")),
                     )
@@ -854,13 +881,13 @@ impl SettingsView {
                 self.group(t!("Automation"), cx)
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(scaled(12.))
                             .text_color(p.text_secondary)
                             .child(t!("Shortcuts and scripts can render papers with your template through the command-line tool, and open papers with trellis:// links.")),
                     )
-                    .child(div().font_family(MONO).text_size(px(11.)).child(format!("{cli} pick --annotations")))
-                    .child(div().font_family(MONO).text_size(px(11.)).child(format!("{cli} render --citekey vaswani:2017")))
-                    .child(div().font_family(MONO).text_size(px(11.)).child("open trellis://paper/<id>")),
+                    .child(div().font_family(MONO).text_size(scaled(11.)).child(format!("{cli} pick --annotations")))
+                    .child(div().font_family(MONO).text_size(scaled(11.)).child(format!("{cli} render --citekey vaswani:2017")))
+                    .child(div().font_family(MONO).text_size(scaled(11.)).child("open trellis://paper/<id>")),
             )
             .into_any_element()
     }
@@ -881,7 +908,7 @@ impl SettingsView {
                     .flex_1()
                     .min_w_0()
                     .font_family(MONO)
-                    .text_size(px(11.))
+                    .text_size(scaled(11.))
                     .whitespace_normal()
                     .child(text),
             )
@@ -901,7 +928,7 @@ impl SettingsView {
 
     fn note(&self, text: &'static str, cx: &App) -> AnyElement {
         div()
-            .text_size(px(12.))
+            .text_size(scaled(12.))
             .text_color(palette(cx).text_secondary)
             .child(text)
             .into_any_element()
@@ -910,7 +937,7 @@ impl SettingsView {
     fn label(&self, text: &'static str) -> AnyElement {
         div()
             .pt_1()
-            .text_size(px(12.))
+            .text_size(scaled(12.))
             .font_weight(FontWeight::MEDIUM)
             .child(text)
             .into_any_element()
@@ -935,7 +962,7 @@ impl SettingsView {
             .when(cli_missing, |d| {
                 d.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(scaled(12.))
                         .text_color(gpui::red())
                         .child(tf!(
                             "The trellis command-line tool is missing from {folder}. Reinstall Trellis, or build it with cargo build -p trellis-cli.",
@@ -997,7 +1024,7 @@ impl SettingsView {
                             .rounded(px(7.))
                             .bg(p.chip)
                             .font_family(MONO)
-                            .text_size(px(11.))
+                            .text_size(scaled(11.))
                             .text_color(p.text_secondary)
                             .child(prompt_preview),
                     )
@@ -1087,7 +1114,7 @@ impl SettingsView {
                                 div()
                                     .min_w_0()
                                     .font_family(MONO)
-                                    .text_size(px(11.))
+                                    .text_size(scaled(11.))
                                     .text_color(p.text_secondary)
                                     .child(folder.as_ref().map_or("—".to_string(), |f| f.display().to_string())),
                             )
@@ -1140,7 +1167,7 @@ impl SettingsView {
                                 .gap_3()
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(scaled(12.))
                                         .text_color(if failed { gpui::red() } else { p.text_secondary })
                                         .child(status),
                                 )
@@ -1168,10 +1195,10 @@ impl SettingsView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .text_size(px(13.))
+                        .text_size(scaled(13.))
                         .child(icon("laptop").size(px(15.)).text_color(p.text_secondary))
                         .child(div().flex_1().child(name))
-                        .child(div().text_size(px(12.)).text_color(p.text_secondary).child(when))
+                        .child(div().text_size(scaled(12.)).text_color(p.text_secondary).child(when))
                 })))
             })
             .into_any_element()
@@ -1189,7 +1216,7 @@ impl SettingsView {
                 self.group(t!("Backup & Restore"), cx)
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(scaled(12.))
                             .text_color(p.text_secondary)
                             .child(t!("A backup holds the library database and settings. Linked PDFs are not included.")),
                     )
@@ -1209,7 +1236,7 @@ impl SettingsView {
                 self.group(t!("Import from External Sources"), cx)
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(scaled(12.))
                             .text_color(p.text_secondary)
                             .child(t!("Zotero: select the folder containing your zotero.sqlite file. Items, collections (up to three levels), tags and PDF attachments are imported.")),
                     )
@@ -1223,7 +1250,7 @@ impl SettingsView {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(div().font_family(MONO).text_size(px(11.)).text_color(p.text_secondary).child(dir.display().to_string()))
+                        .child(div().font_family(MONO).text_size(scaled(11.)).text_color(p.text_secondary).child(dir.display().to_string()))
                         .child(Button::new("reveal-lib").small().ghost().label(t!("Show in Finder")).on_click(move |_, _, cx| {
                             cx.reveal_path(&dir.join("library.sqlite"))
                         })),
@@ -1290,8 +1317,7 @@ impl SettingsView {
                         });
                         match result {
                             Ok(m) => {
-                                let appearance = library.read(cx).store.settings.general.appearance;
-                                crate::theme::apply(appearance, Some(window), cx);
+                                crate::theme::reapply(window, cx);
                                 notify(window, cx, tf!("Restored {n} papers", n = m.papers));
                             }
                             Err(e) => notify_error(window, cx, e.to_string()),
@@ -1357,7 +1383,7 @@ impl Render for SettingsView {
             .flex()
             .bg(p.window)
             .text_color(p.text)
-            .text_size(px(13.))
+            .text_size(scaled(13.))
             .child(self.nav(cx))
             .child(
                 div()
@@ -1373,7 +1399,7 @@ impl Render for SettingsView {
                             .items_center()
                             .px_6()
                             .window_control_area(gpui::WindowControlArea::Drag)
-                            .text_size(px(13.))
+                            .text_size(scaled(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.text_secondary)
                             .child(t!("Trellis Settings")),

@@ -2,7 +2,12 @@
 
 use gpui::{App, Global, Hsla, Rgba, Window, WindowAppearance, rgb, rgba};
 use gpui_component::{Theme, ThemeMode};
-use trellis_core::settings::Appearance;
+use trellis_core::settings::{Appearance, DEFAULT_FONT_SIZE, General};
+
+/// Express design dimensions relative to the window's current base font.
+pub fn scaled(design_px: f32) -> gpui::Rems {
+    gpui::rems(design_px / f32::from(DEFAULT_FONT_SIZE))
+}
 
 #[cfg(target_os = "macos")]
 pub const SERIF: &str = ".New York";
@@ -124,13 +129,9 @@ impl Palette {
 
 /// Re-applies the user's appearance, e.g. after the system switched light/dark.
 pub fn reapply(window: &mut Window, cx: &mut App) {
-    let appearance = crate::library::Library::global(cx)
-        .read(cx)
-        .store
-        .settings
-        .general
-        .appearance;
-    apply(appearance, Some(window), cx);
+    let library = crate::library::Library::global(cx);
+    let general = library.read(cx).store.settings.general.clone();
+    apply(&general, Some(window), cx);
 }
 
 pub fn palette(cx: &App) -> Palette {
@@ -149,8 +150,8 @@ fn is_dark(appearance: Appearance, system: WindowAppearance) -> bool {
 }
 
 /// Applies the appearance to both Trellis's palette and the component theme.
-pub fn apply(appearance: Appearance, window: Option<&mut Window>, cx: &mut App) {
-    let dark = is_dark(appearance, cx.window_appearance());
+pub fn apply(general: &General, window: Option<&mut Window>, cx: &mut App) {
+    let dark = is_dark(general.appearance, cx.window_appearance());
     let p = if dark {
         Palette::dark()
     } else {
@@ -167,7 +168,7 @@ pub fn apply(appearance: Appearance, window: Option<&mut Window>, cx: &mut App) 
         cx,
     );
     let theme = Theme::global_mut(cx);
-    theme.font_size = gpui::px(13.);
+    theme.font_size = gpui::px(f32::from(general.font_size));
     theme.shadow = true;
     // Components read either the resolved colors or the tokens, so both are set.
     macro_rules! set {

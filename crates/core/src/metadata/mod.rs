@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::identifiers::{arxiv_from_doi, normalize_doi};
 use crate::model::{Author, Paper, PaperType};
-use crate::text_clean::{clean_title, strip_markup, title_similarity};
+use crate::text_clean::{clean_title, normalize_for_match, strip_markup, title_similarity};
 
 /// What is known about a paper before asking the services.
 #[derive(Debug, Clone, Default)]
@@ -24,6 +24,9 @@ pub struct Lookup {
     pub title: Option<String>,
     /// The first author's family name, when known, to confirm a title match.
     pub author: Option<String>,
+    /// Text from the PDF's first pages, where a matched work's authors should
+    /// appear.
+    pub text: Option<String>,
 }
 
 impl Lookup {
@@ -202,29 +205,63 @@ pub fn resolve(lookup: &Lookup) -> Option<Record> {
         lookup.doi = Some(doi);
     }
 
-    let by_identifier = if let Some(doi) = lookup.doi.clone().filter(|_| lookup.arxiv.is_none()) {
-        resolve_doi(&agent, &doi)
-    } else if let Some(id) = lookup.arxiv.clone() {
-        resolve_arxiv(&agent, &id)
-    } else if let Some(isbn) = lookup.isbn.clone() {
-        resolve_isbn(&agent, &isbn)
-    } else {
-        None
-    };
-
     let hint_title = lookup
         .title
         .as_deref()
         .filter(|t| t.split_whitespace().count() >= 3);
-    match (by_identifier, hint_title) {
-        (Some(r), Some(t)) if title_similarity(&r.title, t) < IDENTIFIER_TITLE_GUARD => {
-            tracing::debug!("identifier record rejected: title does not match the PDF");
-            resolve_title(&agent, t, lookup.author.as_deref())
-        }
-        (Some(r), _) => Some(r),
-        (None, Some(t)) => resolve_title(&agent, t, lookup.author.as_deref()),
-        (None, None) => None,
+    // An identifier read from the PDF's text can belong to a cited work, so
+    // its record must fit the PDF's own title; the next identifier gets a turn.
+    let mut identifiers = Vec::new();
+    if let Some(id) = lookup.arxiv.clone() {
+        identifiers.push(Identifier::Arxiv(id));
+    } else if let Some(doi) = lookup.doi.clone() {
+        identifiers.push(Identifier::Doi(doi));
     }
+    if let Some(isbn) = lookup.isbn.clone() {
+        identifiers.push(Identifier::Isbn(isbn));
+    }
+    for id in identifiers {
+        let record = match &id {
+            Identifier::Arxiv(id) => resolve_arxiv(&agent, id),
+            Identifier::Doi(doi) => resolve_doi(&agent, doi),
+            Identifier::Isbn(isbn) => resolve_isbn(&agent, isbn),
+        };
+        match (record, hint_title) {
+            (Some(r), Some(t)) if !titles_fit(&r.title, t) => {
+                tracing::debug!("{id:?}: its record's title does not fit the PDF's");
+            }
+            (Some(r), _) => return Some(r),
+            (None, _) => {}
+        }
+    }
+    hint_title.and_then(|t| resolve_title(&agent, t, &lookup))
+}
+
+#[derive(Debug)]
+enum Identifier {
+    Arxiv(String),
+    Doi(String),
+    Isbn(String),
+}
+
+/// Whether a record's title can be the PDF's: alike, or extending it, as a
+/// book's full title extends the short one on its cover.
+fn titles_fit(record: &str, pdf: &str) -> bool {
+    if title_similarity(record, pdf) >= IDENTIFIER_TITLE_GUARD {
+        return true;
+    }
+    let (record, pdf) = (words(record), words(pdf));
+    pdf.split_whitespace().count() >= 2 && format!(" {record} ").contains(&format!(" {pdf} "))
+}
+
+/// Lowercase words without accents or punctuation, one space apart.
+fn words(text: &str) -> String {
+    deunicode::deunicode(text)
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn merge(records: Vec<Option<Record>>) -> Option<Record> {
@@ -286,18 +323,37 @@ fn resolve_isbn(agent: &ureq::Agent, isbn: &str) -> Option<Record> {
     Some(r)
 }
 
-fn author_matches(r: &Record, author: Option<&str>) -> bool {
-    let Some(author) = author.map(crate::text_clean::normalize_for_match) else {
+/// Whether something besides the title says a record found by title is this
+/// work: its author is the PDF's, or is named on the PDF's first pages. A
+/// short title alone is shared by too many works: "Practice Makes Perfect" is
+/// a book series and a magazine column.
+fn corroborated(r: &Record, title: &str, lookup: &Lookup) -> bool {
+    let families: Vec<String> = r
+        .authors
+        .iter()
+        .map(|a| words(&a.family))
+        .filter(|f| f.len() >= 2)
+        .collect();
+    let author = lookup
+        .author
+        .as_deref()
+        .map(normalize_for_match)
+        .filter(|a| !a.is_empty());
+    if let Some(author) = &author
+        && families.iter().any(|f| normalize_for_match(f) == *author)
+    {
         return true;
-    };
-    author.is_empty()
-        || r.authors.is_empty()
-        || r.authors
-            .iter()
-            .any(|a| crate::text_clean::normalize_for_match(&a.family) == author)
+    }
+    if let Some(text) = lookup.text.as_deref().filter(|t| !t.trim().is_empty()) {
+        let text = format!(" {} ", words(text));
+        return families.iter().any(|f| text.contains(&format!(" {f} ")));
+    }
+    // Nothing to check against: trust only a long title, and never one whose
+    // authors contradict the paper's.
+    author.is_none() && title.split_whitespace().count() >= 6
 }
 
-fn resolve_title(agent: &ureq::Agent, title: &str, author: Option<&str>) -> Option<Record> {
+fn resolve_title(agent: &ureq::Agent, title: &str, lookup: &Lookup) -> Option<Record> {
     let (cr, oa) = std::thread::scope(|sc| {
         let cr = sc.spawn(|| crossref::search(agent, title));
         let oa = sc.spawn(|| openalex::search(agent, title));
@@ -309,9 +365,8 @@ fn resolve_title(agent: &ureq::Agent, title: &str, author: Option<&str>) -> Opti
     let best = cr
         .into_iter()
         .chain(oa)
-        .filter(|r| author_matches(r, author))
         .map(|r| (title_similarity(&r.title, title), r))
-        .filter(|(score, _)| *score >= TITLE_MATCH)
+        .filter(|(score, r)| *score >= TITLE_MATCH && corroborated(r, title, lookup))
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, r)| r)?;
     // A matched DOI gets the full treatment, which also finds the abstract.
@@ -336,6 +391,7 @@ pub fn lookup_for(p: &Paper) -> Lookup {
         isbn: some(&p.isbn),
         title: some(&p.title),
         author: p.authors.first().map(|a| a.family.clone()),
+        text: None,
     }
 }
 
@@ -381,6 +437,65 @@ mod tests {
         assert_eq!((p.title.as_str(), p.year), ("Old", Some(2020)));
         r.apply(&mut p, true);
         assert_eq!(p.title, "New");
+    }
+
+    #[test]
+    fn a_book_title_fits_its_short_cover_title() {
+        assert!(titles_fit(
+            "Practice Makes Perfect: English Conversation, Premium Third Edition",
+            "Practice Makes Perfect"
+        ));
+        assert!(titles_fit(
+            "Attention is all you need",
+            "Attention Is All You Need."
+        ));
+        assert!(!titles_fit(
+            "Practice Makes Perfect",
+            "Attention Is All You Need"
+        ));
+        // One shared word is not a fit.
+        assert!(!titles_fit("Perfect", "Practice Makes Perfect"));
+    }
+
+    #[test]
+    fn a_title_match_needs_its_authors_on_the_page() {
+        let column = Record {
+            title: "Practice Makes Perfect".into(),
+            ..Default::default()
+        };
+        let book = Record {
+            title: "Practice Makes Perfect".into(),
+            authors: vec![Author::new("Yates", "Jean")],
+            ..Default::default()
+        };
+        let pdf = Lookup {
+            title: Some("Practice Makes Perfect".into()),
+            text: Some("Practice Makes Perfect\nEnglish Conversation\nJean Yates\nNew York".into()),
+            ..Default::default()
+        };
+        let title = "Practice Makes Perfect";
+        assert!(!corroborated(&column, title, &pdf), "no authors to confirm");
+        assert!(corroborated(&book, title, &pdf));
+        let elsewhere = Lookup {
+            text: Some("A column by someone else".into()),
+            ..pdf.clone()
+        };
+        assert!(!corroborated(&book, title, &elsewhere));
+
+        // A refresh has the paper's author but no text.
+        let refresh = Lookup {
+            author: Some("Yates".into()),
+            ..Default::default()
+        };
+        assert!(corroborated(&book, title, &refresh));
+        // With nothing to check, only a long title is trusted.
+        let bare = Lookup::default();
+        assert!(!corroborated(&book, title, &bare));
+        assert!(corroborated(
+            &book,
+            "A Mathematical Theory of Communication in Noisy Channels",
+            &bare
+        ));
     }
 
     #[test]

@@ -14,7 +14,7 @@ use trellis_core::import::Incoming;
 use trellis_core::model::{Author, Paper};
 use trellis_core::store::Duplicate;
 
-use crate::theme::palette;
+use crate::theme::{palette, scaled};
 use crate::util::{icon, notify, prompt_text};
 use crate::workspace::Workspace;
 
@@ -45,13 +45,13 @@ fn rich_item(
                     .flex_col()
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(scaled(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .child(title),
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(scaled(11.))
                             .text_color(p.text_secondary)
                             .child(subtitle),
                     ),
@@ -74,13 +74,13 @@ pub fn add_reference_menu(
             .py_1()
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(scaled(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t!("Add Reference")),
             )
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(scaled(11.))
                     .text_color(p.text_secondary)
                     .child(t!("Import files or create a paper from an identifier.")),
             )
@@ -225,7 +225,7 @@ pub fn manual_add(_: &mut Workspace, window: &mut Window, cx: &mut Context<Works
                 .gap_1()
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(scaled(11.))
                         .text_color(p.text_secondary)
                         .child(label),
                 )

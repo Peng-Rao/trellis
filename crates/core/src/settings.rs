@@ -73,12 +73,24 @@ impl OrganizeScheme {
     }
 }
 
+pub const MIN_FONT_SIZE: u8 = 11;
+pub const DEFAULT_FONT_SIZE: u8 = 13;
+pub const MAX_FONT_SIZE: u8 = 17;
+
+fn read_font_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let size = i64::deserialize(d)?;
+    Ok(size.clamp(MIN_FONT_SIZE.into(), MAX_FONT_SIZE.into()) as u8)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
     /// An application bundle path; `None` opens PDFs with the system default.
     pub pdf_reader: Option<PathBuf>,
     pub appearance: Appearance,
+    /// Base interface size in logical pixels, independent of PDF zoom.
+    #[serde(deserialize_with = "read_font_size")]
+    pub font_size: u8,
     pub organize_enabled: bool,
     pub organize_on_import: bool,
     pub organize_dir: Option<PathBuf>,
@@ -96,6 +108,7 @@ impl Default for General {
         Self {
             pdf_reader: None,
             appearance: Appearance::System,
+            font_size: DEFAULT_FONT_SIZE,
             organize_enabled: false,
             organize_on_import: false,
             organize_dir: None,
@@ -280,6 +293,7 @@ mod tests {
     fn round_trips_and_tolerates_missing_fields() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = Settings::default();
+        s.general.font_size = 16;
         s.general.organize_scheme = OrganizeScheme::Collection;
         s.save(dir.path()).unwrap();
         assert_eq!(Settings::load(dir.path()), s);
@@ -290,6 +304,19 @@ mod tests {
         .unwrap();
         let loaded = Settings::load(dir.path());
         assert_eq!(loaded.general.appearance, Appearance::Dark);
+        assert_eq!(loaded.general.font_size, DEFAULT_FONT_SIZE);
         assert_eq!(loaded.templates, Templates::default());
+    }
+
+    #[test]
+    fn font_size_is_bounded_without_discarding_other_settings() {
+        for (size, expected) in [(-1, MIN_FONT_SIZE), (500, MAX_FONT_SIZE)] {
+            let settings: Settings = toml::from_str(&format!(
+                "[general]\nfont_size = {size}\nappearance = \"dark\""
+            ))
+            .unwrap();
+            assert_eq!(settings.general.font_size, expected);
+            assert_eq!(settings.general.appearance, Appearance::Dark);
+        }
     }
 }

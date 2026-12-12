@@ -16,7 +16,7 @@ use gpui_component::rating::Rating;
 use trellis_core::model::{Annotation, Author, Paper, PaperId, PaperType};
 
 use crate::library::Library;
-use crate::theme::{MONO, SERIF, palette};
+use crate::theme::{MONO, SERIF, palette, scaled};
 use crate::util::{icon, section_label, type_color, type_icon};
 use crate::workspace::{Workspace, parse_hex};
 
@@ -30,6 +30,7 @@ enum Field {
     Volume,
     Issue,
     Pages,
+    Isbn,
     Citekey,
     Abstract,
     Note,
@@ -124,6 +125,7 @@ impl Inspector {
             (Field::Volume, false, 1),
             (Field::Issue, false, 1),
             (Field::Pages, false, 1),
+            (Field::Isbn, false, 1),
             (Field::Citekey, false, 1),
             (Field::Abstract, true, 40),
             (Field::Note, true, 40),
@@ -253,6 +255,7 @@ impl Inspector {
             Field::Volume => p.volume = v,
             Field::Issue => p.issue = v,
             Field::Pages => p.pages = v,
+            Field::Isbn => p.isbn = v.replace(char::is_whitespace, ""),
             Field::Citekey => p.citekey = v.replace(char::is_whitespace, ""),
             Field::Abstract => p.abstract_text = v,
             Field::Note => {
@@ -315,8 +318,8 @@ impl Inspector {
                     .appearance(false)
                     .small()
                     .px_0()
-                    .text_size(px(13.))
-                    .when(mono, |i| i.font_family(MONO).text_size(px(12.))),
+                    .text_size(scaled(13.))
+                    .when(mono, |i| i.font_family(MONO).text_size(scaled(12.))),
             )
             .into_any_element()
     }
@@ -353,7 +356,7 @@ impl Inspector {
             div()
                 .w(px(74.))
                 .flex_none()
-                .text_size(px(11.))
+                .text_size(scaled(11.))
                 .text_color(pal.text_secondary)
                 .child(text)
         };
@@ -405,10 +408,10 @@ impl Inspector {
                 .items_center()
                 .gap_1()
                 .px_2()
-                .h(px(22.))
+                .h(scaled(22.))
                 .rounded(px(6.))
                 .bg(pal.chip)
-                .text_size(px(12.))
+                .text_size(scaled(12.))
                 .when_some(color, |d, c| {
                     d.child(div().size(px(7.)).rounded_full().bg(c))
                 })
@@ -550,7 +553,7 @@ impl Inspector {
                     .flex_1()
                     .overflow_hidden()
                     .cursor_pointer()
-                    .text_size(px(12.))
+                    .text_size(scaled(12.))
                     .text_color(if exists {
                         pal.accent_text
                     } else {
@@ -603,6 +606,15 @@ impl Inspector {
                     }
                 })
         };
+        // Books and their chapters are found by ISBN; other papers rarely have one.
+        let show_isbn = !p.isbn.is_empty()
+            || matches!(
+                p.paper_type,
+                PaperType::Book
+                    | PaperType::InBook
+                    | PaperType::InCollection
+                    | PaperType::Proceedings
+            );
         let open_doi = (!p.doi.is_empty()).then(|| {
             let doi = p.doi.clone();
             Button::new("open-doi")
@@ -649,15 +661,15 @@ impl Inspector {
             .child(
                 self.area_input(Field::Title)
                     .font_family(SERIF)
-                    .text_size(px(18.))
+                    .text_size(scaled(18.))
                     .font_weight(FontWeight::BOLD)
-                    .line_height(px(24.))
+                    .line_height(scaled(24.))
                     .text_color(pal.text),
             )
             .child(
                 self.area_input(Field::Authors)
-                    .text_size(px(12.5))
-                    .line_height(px(19.))
+                    .text_size(scaled(12.5))
+                    .line_height(scaled(19.))
                     .text_color(pal.text_secondary),
             )
             .child(
@@ -691,6 +703,9 @@ impl Inspector {
             .child(row(t!("Volume"), self.line_input(Field::Volume, false)))
             .child(row(t!("Issue"), self.line_input(Field::Issue, false)))
             .child(row(t!("Pages"), self.line_input(Field::Pages, false)))
+            .when(show_isbn, |d| {
+                d.child(row(t!("ISBN"), self.line_input(Field::Isbn, true)))
+            })
             .child(div().h(px(14.)))
             .child(section_label(t!("LIBRARY"), cx))
             .child(row(
@@ -716,7 +731,7 @@ impl Inspector {
                     .when(rating == 0, |d| {
                         d.child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(scaled(11.))
                                 .text_color(pal.text_tertiary)
                                 .child(t!("Unrated")),
                         )
@@ -773,8 +788,8 @@ impl Inspector {
                     div().pl_3().child(
                         self.area_input(Field::Abstract)
                             .font_family(SERIF)
-                            .text_size(px(13.5))
-                            .line_height(px(22.))
+                            .text_size(scaled(13.5))
+                            .line_height(scaled(22.))
                             .text_color(pal.text),
                     ),
                 )
@@ -793,8 +808,8 @@ impl Inspector {
                 d.child(
                     div().pl_3().child(
                         self.area_input(Field::Note)
-                            .text_size(px(13.))
-                            .line_height(px(20.)),
+                            .text_size(scaled(13.))
+                            .line_height(scaled(20.)),
                     ),
                 )
             })
@@ -816,14 +831,14 @@ impl Inspector {
             .child(
                 div()
                     .font_family(SERIF)
-                    .text_size(px(17.))
+                    .text_size(scaled(17.))
                     .font_weight(FontWeight::BOLD)
-                    .line_height(px(23.))
+                    .line_height(scaled(23.))
                     .child(p.title.clone()),
             )
             .child(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(scaled(12.5))
                     .text_color(pal.text_secondary)
                     .child(p.authors_full()),
             );
@@ -872,7 +887,7 @@ impl Inspector {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .text_size(px(12.))
+                                .text_size(scaled(12.))
                                 .child(div().size(px(8.)).rounded_full().bg(color))
                                 .child(
                                     div()
@@ -891,8 +906,8 @@ impl Inspector {
                             d.child(
                                 div()
                                     .font_family(SERIF)
-                                    .text_size(px(13.5))
-                                    .line_height(px(22.))
+                                    .text_size(scaled(13.5))
+                                    .line_height(scaled(22.))
                                     .child(a.text.clone()),
                             )
                         })
@@ -916,8 +931,8 @@ impl Inspector {
                             d.child(
                                 div()
                                     .pl_3()
-                                    .text_size(px(13.))
-                                    .line_height(px(20.))
+                                    .text_size(scaled(13.))
+                                    .line_height(scaled(20.))
                                     .text_color(pal.text)
                                     .child(a.comment.clone()),
                             )
@@ -1001,7 +1016,7 @@ fn disclosure(
         .gap_1()
         .py_1()
         .cursor_pointer()
-        .text_size(px(13.))
+        .text_size(scaled(13.))
         .font_weight(FontWeight::MEDIUM)
         .child(
             icon(if open {
@@ -1026,6 +1041,7 @@ fn value_of(p: &Paper, f: Field) -> String {
         Field::Volume => p.volume.clone(),
         Field::Issue => p.issue.clone(),
         Field::Pages => p.pages.clone(),
+        Field::Isbn => p.isbn.clone(),
         Field::Citekey => p.citekey.clone(),
         Field::Abstract => p.abstract_text.clone(),
         Field::Note => p.note.clone(),
@@ -1065,7 +1081,7 @@ impl Render for Inspector {
                         .justify_center()
                         .py_2()
                         .cursor_pointer()
-                        .text_size(px(13.))
+                        .text_size(scaled(13.))
                         .font_weight(if active {
                             FontWeight::SEMIBOLD
                         } else {

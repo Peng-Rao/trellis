@@ -12,7 +12,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::notification::Notification;
 use gpui_component::{Icon, WindowExt};
 
-use crate::theme::palette;
+use crate::theme::{palette, scaled};
 
 /// A Lucide icon by name (the full set is bundled).
 /// The icon that stands for a paper's type, in the table and the inspector.
@@ -218,7 +218,7 @@ pub fn confirm(
 pub fn section_label(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     let p = palette(cx);
     div()
-        .text_size(px(11.))
+        .text_size(scaled(11.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(p.text_secondary)
         .child(text.into())

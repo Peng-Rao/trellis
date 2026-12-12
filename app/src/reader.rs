@@ -18,7 +18,7 @@ use gpui_component::{Disableable, Sizable};
 use gpui_pdf::{PdfStyle, PdfView};
 use trellis_core::model::{PaperId, ReadingPosition};
 
-use crate::theme::{Palette, palette};
+use crate::theme::{Palette, palette, scaled};
 use crate::util::{self, icon, notify_error};
 use crate::workspace::Workspace;
 
@@ -461,7 +461,7 @@ fn tab_shell(
         .pr_1()
         .rounded(px(6.))
         .overflow_hidden()
-        .text_size(px(12.5))
+        .text_size(scaled(12.5))
         .cursor_pointer()
         .map(|d| {
             if active {

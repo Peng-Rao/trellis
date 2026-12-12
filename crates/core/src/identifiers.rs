@@ -14,8 +14,10 @@ static ARXIV_OLD: LazyLock<Regex> = LazyLock::new(|| {
 });
 static ARXIV_DOI: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^10\.48550/arxiv\.(.+)$").unwrap());
-static ISBN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)ISBN(?:-1[03])?:?\s*([0-9][0-9\- ]{8,16}[0-9X])").unwrap());
+/// "ISBN 978-0-07-182525-9", "ISBN-13: 978…", "ISBN 13: 978…", "e-ISBN 0-07-…".
+static ISBN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)ISBN(?:-1[03]|\s1[03]\s*:)?\s*:?\s*([0-9][0-9\- ]{8,16}[0-9X])").unwrap()
+});
 
 /// Lowercased DOI without resolver prefixes or trailing punctuation.
 pub fn normalize_doi(doi: &str) -> String {
@@ -141,6 +143,14 @@ mod tests {
     fn validates_isbn() {
         assert_eq!(
             find_isbn("ISBN 978-0-262-03384-8").as_deref(),
+            Some("9780262033848")
+        );
+        assert_eq!(
+            find_isbn("ISBN 13: 978-0-262-03384-8 (pbk.)").as_deref(),
+            Some("9780262033848")
+        );
+        assert_eq!(
+            find_isbn("MHID 0-07-000000-0\ne-ISBN: 978-0-262-03384-8").as_deref(),
             Some("9780262033848")
         );
         assert!(valid_isbn("0306406152"));

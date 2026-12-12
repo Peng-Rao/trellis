@@ -135,6 +135,7 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 - The whole interface, the PDF viewer included, is translated into Simplified Chinese, Traditional Chinese, Japanese, German, French and Spanish.
 - Trellis follows the system's preferred language. Choose another under Settings → General → Language; the change applies at once, no restart needed.
+- Under Settings → General → Font size, use − and + to adjust interface text from 11 to 17. The reset button restores 13. PDF zoom stays independent.
 - Papers, notes and exports stay as you wrote them; the help page is in English.
 
 ### 13. Sync across your Macs

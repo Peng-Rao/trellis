@@ -28,7 +28,7 @@ use crate::library::{Library, LibraryError};
 use crate::pdf_progress::PdfRead;
 use crate::reader::{ReaderTab, SharedPdfStyle};
 use crate::table::{Col, DraggedPapers, PaperTable, Row};
-use crate::theme::palette;
+use crate::theme::{palette, scaled};
 use crate::util::{confirm, icon, notify, notify_error, prompt_text, section_label};
 
 pub struct Progress {
@@ -1232,7 +1232,7 @@ impl Workspace {
             .when(count > 0, |d| {
                 d.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(scaled(11.))
                         .text_color(p.text_tertiary)
                         .child(count.to_string()),
                 )
@@ -1585,7 +1585,7 @@ impl Workspace {
                             .gap_1()
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(scaled(11.))
                                     .text_color(p.text_secondary)
                                     .child(format!("{} {}/{}", prog.label, prog.done, prog.total)),
                             )
@@ -1656,14 +1656,14 @@ impl Workspace {
                     })
                     .child(
                         div()
-                            .text_size(px(15.))
+                            .text_size(scaled(15.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text)
                             .child(self.view_title(cx)),
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(scaled(11.))
                             .text_color(p.text_tertiary)
                             .child(format!("{count}")),
                     ),
@@ -1879,7 +1879,7 @@ impl Render for Workspace {
             .flex_col()
             .bg(p.window)
             .text_color(p.text)
-            .text_size(px(13.))
+            .text_size(scaled(13.))
             .on_action(
                 cx.listener(|ws, _: &CloseTab, window, cx| ws.close_active_reader(window, cx)),
             )

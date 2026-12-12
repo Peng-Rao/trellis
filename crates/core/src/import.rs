@@ -123,6 +123,7 @@ pub fn lookup_from_probe(probe: &PdfProbe) -> Lookup {
             .and_then(|a| a.split_whitespace().last())
             .map(str::to_string)
             .filter(|a| !a.is_empty()),
+        text: Some(probe.text.clone()),
     }
 }
 

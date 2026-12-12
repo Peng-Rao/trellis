@@ -91,8 +91,7 @@ fn main() {
     app.run(move |cx: &mut App| {
         gpui::init(cx);
         theme::load_system_fonts(cx);
-        let appearance = store.settings.general.appearance;
-        theme::apply(appearance, None, cx);
+        theme::apply(&store.settings.general, None, cx);
         i18n::set(&store.settings.general.language);
         gpui_pdf::set_translator(i18n::lookup);
         if pick {
@@ -262,7 +261,7 @@ fn show_about(cx: &mut App) {
                         .child(util::icon("library").size(px(48.)).text_color(p.accent))
                         .child(
                             div()
-                                .text_size(px(18.))
+                                .text_size(theme::scaled(18.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child("Trellis"),
                         )
@@ -272,7 +271,7 @@ fn show_about(cx: &mut App) {
                         )))
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(theme::scaled(12.))
                                 .text_color(p.text_secondary)
                                 .child(t!("A lightweight reference manager, in Rust and GPUI.")),
                         ),

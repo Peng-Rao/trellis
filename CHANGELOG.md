@@ -6,6 +6,8 @@ All notable changes to Trellis are recorded here. Versions follow
 ## [Unreleased]
 
 ### Added
+- Adjust the interface font size in Settings → General. Changes take effect immediately and persist across launches.
+- Books are recognised by their ISBN. Importing a long PDF reads the ISBN from its copyright page and looks the book up in Open Library and Google Books. Books and chapters show an ISBN field in the inspector.
 - Sync through iCloud Drive. Turn it on in Settings → Sync and every Mac that does keeps the same library: papers, notes, tags, collections, highlights and reading positions. PDFs are copied into the sync folder so every Mac can open them. When the same paper changes on two Macs, the later change wins. Any folder a sync service mirrors works instead of iCloud Drive.
 
 ### Changed
@@ -15,6 +17,7 @@ All notable changes to Trellis are recorded here. Versions follow
 - Changing a rating, editing a note or linking a PDF preserves other fields edited concurrently by another process.
 - Restoring a backup pauses sync. When you turn sync back on, earlier deletions no longer remove restored records.
 - Deleting a paper no longer makes background sync erase its PDF copy. The Trash option still moves the linked file to the Trash.
+- A PDF is no longer matched to an unrelated work that only shares its title. A match found by title alone now needs one of its authors to be the PDF's author or to appear on the PDF's first pages; a book whose cover said "Practice Makes Perfect" had been given a magazine column's record.
 - Pressing Space to preview a paper with Quick Look no longer crashes Trellis.
 
 ## [0.2.1] - 2026-12-11

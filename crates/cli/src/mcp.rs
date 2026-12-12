@@ -895,6 +895,7 @@ fn lookup_for(text: &str) -> metadata::Lookup {
         isbn,
         title: None,
         author: None,
+        text: None,
     }
 }
 

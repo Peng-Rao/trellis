@@ -13,7 +13,7 @@ use trellis_core::library::{Filter, Sort};
 use trellis_core::model::PaperId;
 use trellis_core::store::Store;
 
-use crate::theme::palette;
+use crate::theme::{palette, scaled};
 
 gpui::actions!(picker, [PickerUp, PickerDown, PickerChoose, PickerCancel]);
 
@@ -125,7 +125,7 @@ impl Render for Picker {
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(scaled(11.))
                             .text_color(if active {
                                 p.on_selection
                             } else {
@@ -161,7 +161,7 @@ impl Render for Picker {
             .flex_col()
             .bg(p.window)
             .text_color(p.text)
-            .text_size(px(13.))
+            .text_size(scaled(13.))
             .child(
                 div()
                     .h(px(28.))
