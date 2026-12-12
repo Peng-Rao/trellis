@@ -3,7 +3,7 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.2.2] - 2026-12-12
 
 ### Added
 - Adjust the interface font size in Settings → General. Changes take effect immediately and persist across launches.
@@ -19,6 +19,19 @@ All notable changes to Trellis are recorded here. Versions follow
 - Deleting a paper no longer makes background sync erase its PDF copy. The Trash option still moves the linked file to the Trash.
 - A PDF is no longer matched to an unrelated work that only shares its title. A match found by title alone now needs one of its authors to be the PDF's author or to appear on the PDF's first pages; a book whose cover said "Practice Makes Perfect" had been given a magazine column's record.
 - Pressing Space to preview a paper with Quick Look no longer crashes Trellis.
+
+### Upgrading
+- 0.2.2 updates the library's format when it first opens it, and earlier versions of Trellis can no longer open the library afterwards; their `trellis` command-line tool can still read it. Install 0.2.2 on every Mac that syncs.
+
+### Download
+
+| Platform | Installer | Archive |
+| --- | --- | --- |
+| macOS 14+ (Apple silicon) | `Trellis-0.2.2-macos-arm64.dmg`: open it and drag Trellis to Applications | `Trellis-0.2.2-macos-arm64.zip` |
+| Linux x64 (Debian, Ubuntu) | `trellis_0.2.2_amd64.deb`: `sudo apt install ./trellis_0.2.2_amd64.deb` | `Trellis-0.2.2-linux-x64.tar.gz` |
+| Windows 10/11 x64 | `Trellis-0.2.2-windows-x64-setup.exe` | `Trellis-0.2.2-windows-x64.zip` |
+
+The builds are not code-signed yet: on macOS, right-click Trellis and choose **Open** the first time; on Windows, choose **More info → Run anyway** in SmartScreen. `SHA256SUMS.txt` lists every file's checksum.
 
 ## [0.2.1] - 2026-12-11
 

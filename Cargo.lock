@@ -6855,7 +6855,7 @@ dependencies = [
 
 [[package]]
 name = "trellis-app"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "blocking",
  "chrono",
@@ -6876,7 +6876,7 @@ dependencies = [
 
 [[package]]
 name = "trellis-cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde_json",
  "trellis-core",
@@ -6886,7 +6886,7 @@ dependencies = [
 
 [[package]]
 name = "trellis-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "chrono",
  "deunicode",
@@ -6909,7 +6909,7 @@ dependencies = [
 
 [[package]]
 name = "trellis-pdf"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "dispatch2",
  "image",
@@ -6927,7 +6927,7 @@ dependencies = [
 
 [[package]]
 name = "trellis-pdfium"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "pdfium-render",
 ]
