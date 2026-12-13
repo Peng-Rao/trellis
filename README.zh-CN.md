@@ -316,8 +316,7 @@ codex mcp add trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp   
 ```
 crates/core   trellis-core   数据模型、SQLite 存储、搜索/排序、BibTeX 与 RIS、元数据服务、
                              模板、导出、文件整理、Zotero 导入、备份（不依赖 GPUI）
-crates/pdf    trellis-pdf    文本、标注、区域渲染：macOS 上使用 PDFKit（及快速查看），
-                             Linux 和 Windows 上使用 PDFium
+crates/pdf    trellis-pdf    文本、标注、区域渲染均通过 PDFium；macOS 上另有快速查看
 crates/pdfium trellis-pdfium 每个进程只加载一次 PDFium，并串行化对它的调用
 crates/cli    trellis-cli    `trellis` 命令行工具和 MCP 服务器（`trellis mcp`）
 app           trellis-app    GPUI 应用（使用 gpui-component 组件）
@@ -329,6 +328,7 @@ skills/trellis               Trellis 技能（应用会把它放进提供给你�
 - 网络和 PDF 相关工作都在 `blocking` 线程池中运行，从不占用 GPUI 的执行器。
 - PDFium 在运行时加载：macOS 上从 `Trellis.app/Contents/Frameworks` 加载，Linux 和 Windows 上从 `TrellisApp` 所在文件夹加载。`script/fetch-pdfium.sh` 会把适用于你平台的固定版本下载到 `vendor/pdfium`；打包脚本会自动运行它，开发构建也从那里加载。
 - 每次修改都先写入 SQLite，然后从数据库重建内存中的文献库。
+- `trellis-core`、`trellis-cli`、`trellis-pdfium` 和修改过的阅读器禁止使用 `unsafe`；其余代码也拒绝 `unsafe`，只有三个模块例外，因为它们调用的 API 没有安全绑定：`app/src/memory.rs`（把释放的内存还给系统）、`crates/pdf/src/annot_colors.rs`（通过 PDFium 的 C API 读取标注颜色）和 `crates/pdf/src/quicklook.rs`（快速查看）。其中每个 unsafe 块都带有 `SAFETY:` 注释，并由 clippy 检查。
 - 应用的可执行文件名为 `TrellisApp` 而不是 `Trellis`：macOS 文件系统不区分大小写，`Trellis` 和命令行工具 `trellis` 无法放在同一个文件夹中。
 
 ## 开发

@@ -10,6 +10,11 @@
 //! from that queue and panics if one starts while the app is already borrowed,
 //! as it is inside a key handler. So `show` only queues the work on the main
 //! queue, where it runs after the handler has returned.
+//!
+//! One of the three places in Trellis that use `unsafe`: Quick Look has only
+//! an Objective-C API, and objc2 marks calls into it, and classes defined for
+//! it, unsafe.
+#![allow(unsafe_code)]
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -26,6 +31,9 @@ struct Ivars {
     paths: RefCell<Vec<PathBuf>>,
 }
 
+// SAFETY: a plain NSObject subclass used only on the main thread
+// (`MainThreadOnly`), whose two methods have the signatures
+// `QLPreviewPanelDataSource` declares and touch nothing but its own ivars.
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -61,16 +69,21 @@ define_class!(
 impl Source {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars::default());
+        // SAFETY: NSObject's designated initializer, called once on a freshly
+        // allocated instance whose ivars are set.
         unsafe { msg_send![super(this), init] }
     }
 }
 
 thread_local! {
+    /// The panel does not retain its data source, so this keeps it alive for
+    /// as long as the main thread runs.
     static SOURCE: RefCell<Option<Retained<Source>>> = const { RefCell::new(None) };
 }
 
 fn panel() -> Option<(MainThreadMarker, Retained<QLPreviewPanel>)> {
     let mtm = MainThreadMarker::new()?;
+    // SAFETY: called on the main thread, which `mtm` proves.
     let panel = unsafe { QLPreviewPanel::sharedPreviewPanel(mtm) }?;
     Some((mtm, panel))
 }
@@ -79,6 +92,7 @@ pub fn is_visible() -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };
+    // SAFETY: called on the main thread, which `mtm` proves.
     let exists = unsafe { QLPreviewPanel::sharedPreviewPanelExists(mtm) };
     exists && panel().is_some_and(|(_, p)| p.isVisible())
 }
@@ -106,6 +120,9 @@ fn show_now(path: &Path) {
         let mut cell = cell.borrow_mut();
         let source = cell.get_or_insert_with(|| Source::new(mtm));
         *source.ivars().paths.borrow_mut() = vec![path.to_path_buf()];
+        // SAFETY: on the main thread; the data source outlives the panel's
+        // use of it (see `SOURCE`), and its paths are no longer borrowed when
+        // the panel asks for them.
         unsafe {
             panel.setDataSource(Some(ProtocolObject::from_ref(&**source)));
             panel.reloadData();

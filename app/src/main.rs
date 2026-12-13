@@ -1,16 +1,17 @@
 // A GUI app: release builds have no console.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// `unsafe` lives only in `memory`.
+#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
 extern crate gpui_kit as gpui;
 
 #[macro_use]
 mod i18n;
-#[cfg(target_os = "macos")]
-mod large_alloc;
+mod memory;
 
 #[cfg(target_os = "macos")]
 #[global_allocator]
-static ALLOCATOR: large_alloc::Allocator = large_alloc::Allocator;
+static ALLOCATOR: memory::Allocator = memory::Allocator;
 
 mod actions;
 mod dialogs;

@@ -86,7 +86,7 @@ pub fn read_reference_file(source: &Source) -> std::io::Result<Vec<Incoming>> {
     })
 }
 
-/// What PDFKit could read from a file before any network lookup.
+/// What PDFium could read from a file before any network lookup.
 #[derive(Debug, Clone, Default)]
 pub struct PdfProbe {
     pub title: String,

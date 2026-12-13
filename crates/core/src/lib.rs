@@ -1,5 +1,6 @@
 //! Everything Trellis does that is not drawing: the library store, import
 //! parsers, metadata lookup, templates and export.
+#![forbid(unsafe_code)]
 
 pub mod ai;
 pub mod backup;

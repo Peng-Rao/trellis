@@ -3,6 +3,15 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Changed
+- macOS reads PDFs through PDFium, as Linux and Windows do, instead of Apple's PDFKit. PDFKit sometimes read no title, author or highlighted text where PDFium does.
+- Trellis's code is safe Rust but for three small modules that call operating-system and PDFium APIs no safe binding covers; the compiler refuses `unsafe` anywhere else.
+
+### Fixed
+- Highlights imported on Linux and Windows keep their colour. Most came in black: PDFium reports an annotation's own colour only once its appearance stream is set aside.
+
 ## [0.2.2] - 2026-12-12
 
 ### Added

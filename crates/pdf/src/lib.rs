@@ -1,12 +1,13 @@
 //! PDF reading: document info and first-page text for metadata detection,
-//! annotation extraction, and rendering of annotated regions. macOS reads PDFs
-//! through Apple's PDFKit and previews them with Quick Look; Linux and Windows
-//! read them through PDFium, which Trellis ships beside the app.
+//! annotation extraction, and rendering of annotated regions, all through
+//! PDFium, which Trellis ships beside the app and its viewer also uses. On
+//! macOS, Quick Look previews files.
+//!
+//! `unsafe` is denied here but for two modules that call C and Objective-C
+//! APIs no safe binding covers: `annot_colors` and `quicklook`.
+#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
-#[cfg(target_os = "macos")]
-mod macos;
-// Built everywhere so its tests also run on macOS.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod annot_colors;
 mod pdfium;
 #[cfg(target_os = "macos")]
 pub mod quicklook;
@@ -16,13 +17,10 @@ use std::path::Path;
 use trellis_core::import::PdfProbe;
 use trellis_core::model::Annotation;
 
-#[cfg(target_os = "macos")]
-use macos as backend;
-#[cfg(not(target_os = "macos"))]
 use pdfium as backend;
 
-/// Runs `read` and turns a panic inside it into an error. PDFKit, PDFium and
-/// their Rust bindings meet every kind of PDF; one that trips them must fail
+/// Runs `read` and turns a panic inside it into an error. PDFium and its Rust
+/// bindings meet every kind of PDF; one that trips them must fail
 /// that file, not take the app down.
 fn guarded<T>(path: &Path, read: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).unwrap_or_else(|panic| {
@@ -179,16 +177,6 @@ mod tests {
         assert_eq!(all.pages[0].index, 0);
         assert!(all.pages[0].text.contains("doi:10.1145/359340.359342"));
         assert!(text(&path, 5, 1).unwrap().pages.is_empty());
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn pdfkit_reads_info_annotations_and_region_images() {
-        check(
-            super::macos::probe,
-            |p, f| super::macos::annotations(p, f),
-            super::macos::text,
-        );
     }
 
     #[test]

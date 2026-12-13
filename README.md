@@ -329,8 +329,8 @@ All other preferences live in the Settings window and are saved to `settings.tom
 ```
 crates/core   trellis-core   Model, SQLite store, search/sort, BibTeX & RIS, metadata services,
                              templates, export, file organizing, Zotero import, backup (no GPUI)
-crates/pdf    trellis-pdf    Text, annotations, region rendering: PDFKit on macOS (plus Quick
-                             Look), PDFium on Linux and Windows
+crates/pdf    trellis-pdf    Text, annotations, region rendering through PDFium; Quick Look on
+                             macOS
 crates/pdfium trellis-pdfium Loads PDFium once per process and serializes calls into it
 crates/cli    trellis-cli    The `trellis` command-line tool and MCP server (`trellis mcp`)
 app           trellis-app    The GPUI application (gpui-component widgets)
@@ -342,6 +342,7 @@ skills/trellis               The Trellis skill (the app puts it in the prompt it
 - Network and PDF work runs on the `blocking` thread pool and never on GPUI's executor.
 - PDFium is loaded at runtime: from `Trellis.app/Contents/Frameworks` on macOS, from beside `TrellisApp` on Linux and Windows. `script/fetch-pdfium.sh` downloads the pinned build for your platform into `vendor/pdfium`; the packaging scripts run it, and development builds load the library from there.
 - Each change is written to SQLite, and the in-memory library is then rebuilt from the database.
+- `unsafe` is forbidden in `trellis-core`, `trellis-cli`, `trellis-pdfium` and the patched viewer, and denied everywhere else but three modules that call APIs no safe binding covers: `app/src/memory.rs` (returning freed memory to the system), `crates/pdf/src/annot_colors.rs` (annotation colours through PDFium's C API) and `crates/pdf/src/quicklook.rs` (Quick Look). Every unsafe block there carries a `SAFETY:` comment, which clippy checks.
 - The app executable is `TrellisApp` rather than `Trellis`. macOS file systems are case-insensitive, so `Trellis` and the `trellis` CLI can't sit in the same folder.
 
 ## Development

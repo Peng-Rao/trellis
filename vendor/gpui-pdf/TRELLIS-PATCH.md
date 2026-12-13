@@ -60,3 +60,8 @@ the document, zoom and scroll position; the pages in view render again when the
 view next paints. Trellis calls it on a tab when another tab is shown, so only
 the visible PDF holds page bitmaps (each one is several megabytes, twice over:
 in memory and on the GPU).
+
+## No unsafe code
+
+`lib.rs` forbids `unsafe`. The engine closes its PDFium document under the lock
+by taking it out of an `Option` in `Drop`, not with `ManuallyDrop`.

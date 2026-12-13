@@ -29,6 +29,8 @@
 //! # let _ = view;
 //! # }
 //! ```
+// Trellis patch: no `unsafe` anywhere in the viewer.
+#![forbid(unsafe_code)]
 
 use std::path::PathBuf;
 use std::rc::Rc;

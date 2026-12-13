@@ -8,7 +8,6 @@
 //! thread-safe, so every call here holds its lock. The viewer renders on
 //! background threads; they simply take turns.
 
-use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
 use gpui::RenderImage;
@@ -25,23 +24,27 @@ pub fn set_pdfium_search_paths(dirs: Vec<std::path::PathBuf>) {
 
 /// A parsed PDF, shared via `Arc` with the background render tasks.
 pub struct Document {
-    doc: ManuallyDrop<PdfDocument<'static>>,
+    /// `Some` until the document is dropped.
+    doc: Option<PdfDocument<'static>>,
 }
 
 impl Drop for Document {
     fn drop(&mut self) {
         // Closing the document is a PDFium call too.
         let _guard = lock();
-        // SAFETY: dropped exactly once, here.
-        unsafe { ManuallyDrop::drop(&mut self.doc) };
+        drop(self.doc.take());
     }
 }
 
 impl Document {
+    fn pdf(&self) -> &PdfDocument<'static> {
+        self.doc.as_ref().expect("a document is open until it is dropped")
+    }
+
     /// The number of pages.
     pub fn page_count(&self) -> usize {
         let _guard = lock();
-        self.doc.pages().len().max(0) as usize
+        self.pdf().pages().len().max(0) as usize
     }
 }
 
@@ -52,7 +55,7 @@ pub(crate) fn parse(bytes: Arc<Vec<u8>>, password: &str) -> Result<Arc<Document>
     let _guard = lock();
     match pdfium.load_pdf_from_byte_vec(bytes, password) {
         Ok(doc) => Ok(Arc::new(Document {
-            doc: ManuallyDrop::new(doc),
+            doc: Some(doc),
         })),
         Err(PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError)) => {
             Err(LoadError::Locked)
@@ -64,7 +67,7 @@ pub(crate) fn parse(bytes: Arc<Vec<u8>>, password: &str) -> Result<Arc<Document>
 /// Each page's displayed `(width, height)` in points, after its `/Rotate`.
 pub(crate) fn page_dims(doc: &Document) -> Vec<(f32, f32)> {
     let _guard = lock();
-    doc.doc
+    doc.pdf()
         .pages()
         .page_sizes()
         .map(|sizes| {
@@ -87,7 +90,7 @@ pub(crate) fn render_page(
     let (w, h, raw) = {
         let _guard = lock();
         let page = doc
-            .doc
+            .pdf()
             .pages()
             .get(index)
             .map_err(|e| format!("page {idx}: {e:?}"))?;
@@ -224,7 +227,7 @@ pub(crate) fn bookmarks(
     let _guard = lock();
     let mut out = Vec::new();
     walk(
-        doc.doc.bookmarks().root(),
+        doc.pdf().bookmarks().root(),
         0,
         max_items,
         max_depth,
@@ -242,7 +245,7 @@ pub(crate) enum RawLinkTarget {
 /// Every page's link annotations: normalized `(x, y, w, h)` and target.
 pub(crate) fn links(doc: &Document) -> Vec<Vec<((f32, f32, f32, f32), RawLinkTarget)>> {
     let _guard = lock();
-    let pages = doc.doc.pages();
+    let pages = doc.pdf().pages();
     (0..pages.len())
         .map(|index| {
             let Ok(page) = pages.get(index) else {
@@ -291,7 +294,7 @@ pub(crate) fn page_chars(
 ) -> Option<Vec<(String, (f32, f32, f32, f32))>> {
     let _guard = lock();
     let page = doc
-        .doc
+        .pdf()
         .pages()
         .get(PdfPageIndex::try_from(index).ok()?)
         .ok()?;

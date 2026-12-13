@@ -2,6 +2,7 @@
 //!
 //! Everything here reads the database without locking the app out; the only
 //! command that writes is `seed-demo`, for development.
+#![forbid(unsafe_code)]
 
 mod mcp;
 

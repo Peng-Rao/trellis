@@ -1,5 +1,5 @@
 //! Google's PDFium, loaded once per process. The PDF viewer and Trellis's PDF
-//! reading on Linux and Windows both go through here, because PDFium can only
+//! reading both go through here, because PDFium can only
 //! be bound once and is not thread-safe.
 //!
 //! The library (`libpdfium.dylib`, `libpdfium.so` or `pdfium.dll`) is looked
@@ -12,6 +12,7 @@
 //! 4. in debug builds, `vendor/pdfium/lib` where `script/fetch-pdfium.sh`
 //!    puts it;
 //! 5. wherever the system's loader finds it.
+#![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
