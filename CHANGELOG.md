@@ -3,7 +3,7 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.2.3] - 2026-12-14
 
 ### Added
 - An IF column shows each paper's journal impact, sortable like the others: OpenAlex's two-year mean citedness, an open equivalent of the (licensed) Journal Impact Factor. Trellis looks journals up in the background and keeps the numbers for a month. The inspector shows the impact and the journal's h-index.
@@ -15,6 +15,16 @@ All notable changes to Trellis are recorded here. Versions follow
 
 ### Fixed
 - Highlights imported on Linux and Windows keep their colour. Most came in black: PDFium reports an annotation's own colour only once its appearance stream is set aside.
+
+### Download
+
+| Platform | Installer | Archive |
+| --- | --- | --- |
+| macOS 14+ (Apple silicon) | `Trellis-0.2.3-macos-arm64.dmg`: open it and drag Trellis to Applications | `Trellis-0.2.3-macos-arm64.zip` |
+| Linux x64 (Debian, Ubuntu) | `trellis_0.2.3_amd64.deb`: `sudo apt install ./trellis_0.2.3_amd64.deb` | `Trellis-0.2.3-linux-x64.tar.gz` |
+| Windows 10/11 x64 | `Trellis-0.2.3-windows-x64-setup.exe` | `Trellis-0.2.3-windows-x64.zip` |
+
+The builds are not code-signed yet: on macOS, right-click Trellis and choose **Open** the first time; on Windows, choose **More info → Run anyway** in SmartScreen. `SHA256SUMS.txt` lists every file's checksum.
 
 ## [0.2.2] - 2026-12-12
 
