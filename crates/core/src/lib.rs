@@ -11,6 +11,7 @@ pub mod export;
 pub mod files;
 pub mod identifiers;
 pub mod import;
+pub mod journals;
 pub mod library;
 pub mod metadata;
 pub mod model;

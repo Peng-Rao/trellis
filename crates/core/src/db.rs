@@ -135,6 +135,17 @@ CREATE TABLE IF NOT EXISTS highlights (
     uid TEXT
 );
 CREATE INDEX IF NOT EXISTS highlights_paper ON highlights(paper_id, page_index);
+
+-- Journal impact looked up from OpenAlex (see journals.rs). A cache on each
+-- computer: not synced, and not part of the schema version.
+CREATE TABLE IF NOT EXISTS journal_metrics (
+    key TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    impact REAL,
+    h_index INTEGER,
+    source TEXT NOT NULL DEFAULT '',
+    fetched INTEGER NOT NULL
+);
 "#;
 
 const PAPER_COLUMNS: &str = "id, title, authors, year, journal, doi, volume, issue, pages, abstract, \
@@ -232,6 +243,39 @@ impl Database {
         Ok(self
             .conn
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?)
+    }
+
+    /// Every cached journal impact. Empty for a database the app has not
+    /// opened since the table was added (the read-only CLI may see one).
+    pub fn journal_metrics(&self) -> Result<Vec<crate::journals::JournalImpact>> {
+        let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT key, name, impact, h_index, source, fetched FROM journal_metrics")
+        else {
+            return Ok(Vec::new());
+        };
+        let rows = stmt.query_map([], |r| {
+            Ok(crate::journals::JournalImpact {
+                key: r.get(0)?,
+                name: r.get(1)?,
+                impact: r.get(2)?,
+                h_index: r.get(3)?,
+                source: r.get(4)?,
+                fetched: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn save_journal_metric(&self, j: &crate::journals::JournalImpact) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO journal_metrics (key, name, impact, h_index, source, fetched)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(key) DO UPDATE SET name = excluded.name, impact = excluded.impact,
+             h_index = excluded.h_index, source = excluded.source, fetched = excluded.fetched",
+            params![j.key, j.name, j.impact, j.h_index, j.source, j.fetched],
+        )?;
+        Ok(())
     }
 
     pub fn reading_positions(&self) -> Result<std::collections::HashMap<PaperId, ReadingPosition>> {

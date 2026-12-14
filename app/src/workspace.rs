@@ -210,6 +210,7 @@ impl Workspace {
                         .copied()
                         .unwrap_or_default()
                         .percent(),
+                    lib.impact(p),
                 )
             })
             .collect();

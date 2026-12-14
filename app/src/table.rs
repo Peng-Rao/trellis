@@ -28,10 +28,11 @@ pub enum Col {
     ReadingProgress,
     Note,
     DateAdded,
+    Impact,
 }
 
 impl Col {
-    pub const ALL: [Col; 8] = [
+    pub const ALL: [Col; 9] = [
         Col::Title,
         Col::Authors,
         Col::Year,
@@ -40,6 +41,7 @@ impl Col {
         Col::ReadingProgress,
         Col::Note,
         Col::DateAdded,
+        Col::Impact,
     ];
 
     pub fn key(self) -> &'static str {
@@ -52,6 +54,7 @@ impl Col {
             Col::ReadingProgress => "reading_progress",
             Col::Note => "note",
             Col::DateAdded => "date_added",
+            Col::Impact => "impact_factor",
         }
     }
 
@@ -69,6 +72,8 @@ impl Col {
             Col::ReadingProgress => t!("Reading Progress"),
             Col::Note => t!("Note"),
             Col::DateAdded => t!("Date Added"),
+            // The usual abbreviation, the same in every language.
+            Col::Impact => "IF",
         }
     }
 
@@ -82,6 +87,7 @@ impl Col {
             Col::ReadingProgress => 160.,
             Col::Note => 180.,
             Col::DateAdded => 110.,
+            Col::Impact => 64.,
         }
     }
 
@@ -93,6 +99,7 @@ impl Col {
             Col::Rating => 76.,
             Col::ReadingProgress => 96.,
             Col::DateAdded => 84.,
+            Col::Impact => 48.,
             Col::Authors | Col::Source | Col::Note => 72.,
         }
     }
@@ -107,6 +114,7 @@ impl Col {
             Col::ReadingProgress => SortKey::ReadingProgress,
             Col::Note => SortKey::Note,
             Col::DateAdded => SortKey::DateAdded,
+            Col::Impact => SortKey::Impact,
         }
     }
 }
@@ -124,10 +132,12 @@ pub struct Row {
     pub added: SharedString,
     pub has_pdf: bool,
     pub paper_type: PaperType,
+    /// The journal's impact (see `trellis_core::journals`), when known.
+    pub impact: Option<f64>,
 }
 
 impl Row {
-    pub fn from_paper(p: &Paper, reading_percent: u32) -> Self {
+    pub fn from_paper(p: &Paper, reading_percent: u32, impact: Option<f64>) -> Self {
         let added = chrono::DateTime::from_timestamp(p.date_added, 0)
             .map(|d| {
                 d.with_timezone(&chrono::Local)
@@ -147,6 +157,7 @@ impl Row {
             added: added.into(),
             has_pdf: p.has_pdf(),
             paper_type: p.paper_type,
+            impact,
         }
     }
 }
@@ -331,6 +342,10 @@ impl PaperTable {
                 SortKey::ReadingProgress => a.reading_percent.cmp(&b.reading_percent),
                 SortKey::Note => fold(&a.note).cmp(&fold(&b.note)),
                 SortKey::DateAdded => a.added.cmp(&b.added),
+                SortKey::Impact => a
+                    .impact
+                    .unwrap_or(f64::NEG_INFINITY)
+                    .total_cmp(&b.impact.unwrap_or(f64::NEG_INFINITY)),
             };
             if asc { ord } else { ord.reverse() }
         });
@@ -557,6 +572,15 @@ fn cell_content(table: &PaperTable, row_ix: usize, col_ix: usize, cx: &App) -> g
         Col::DateAdded => cell(row.added.clone())
             .text_color(secondary)
             .into_any_element(),
+        Col::Impact => cell(
+            row.impact
+                .map(trellis_core::journals::format)
+                .unwrap_or_default()
+                .into(),
+        )
+        .text_right()
+        .text_color(secondary)
+        .into_any_element(),
         Col::ReadingProgress if !row.has_pdf => cell("—".into()).into_any_element(),
         Col::ReadingProgress => {
             let id = row.id;

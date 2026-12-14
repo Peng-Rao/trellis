@@ -536,6 +536,15 @@ impl Store {
         self.reload()
     }
 
+    /// Remembers journal impacts looked up from OpenAlex.
+    pub fn save_journal_metrics(&mut self, found: &[crate::journals::JournalImpact]) -> Result<()> {
+        for j in found {
+            self.db.save_journal_metric(j)?;
+            self.lib.journals.insert(j.key.clone(), j.clone());
+        }
+        Ok(())
+    }
+
     /// Replaces the database with another file (a restored backup) and reopens.
     pub fn replace_database(&mut self, new_db: &Path) -> Result<()> {
         let path = database_path(&self.dir);

@@ -500,6 +500,10 @@ pub enum PdfEvent {
     /// non-password error (e.g. an unsupported encryption handler discovered
     /// at unlock time), so a password prompt knows to stand down.
     LoadFailed,
+    /// Trellis patch: the reader changed the zoom or the fit mode (buttons,
+    /// ⌘±/⌘0, [`PdfView::set_zoom`]); read them with [`PdfView::zoom`] and
+    /// [`PdfView::fit_mode`]. Re-fitting as the view resizes is not a change.
+    ZoomChanged,
 }
 
 /// Construct with [`PdfView::new`] inside `cx.new`; it loads and measures the file
@@ -1451,6 +1455,27 @@ impl PdfView {
         // A manual zoom takes over from any active fit mode.
         self.fit = None;
         self.apply_zoom(zoom, cx);
+        cx.emit(PdfEvent::ZoomChanged);
+    }
+
+    /// Trellis patch: the zoom factor; 1.0 is 100%.
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    /// Trellis patch: the active fit mode, if any.
+    pub fn fit_mode(&self) -> Option<FitMode> {
+        self.fit
+    }
+
+    /// Trellis patch: turns a fit mode on, or off with `None`. Unlike
+    /// [`fit_width`](Self::fit_width) and [`fit_page`](Self::fit_page) it does
+    /// not toggle, and it emits nothing: it is for restoring a saved choice.
+    /// Before the first layout it takes effect once the view has a size.
+    pub fn set_fit(&mut self, mode: Option<FitMode>, cx: &mut Context<Self>) {
+        self.fit = mode;
+        self.apply_fit(cx);
+        cx.notify();
     }
 
     fn apply_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
@@ -1487,6 +1512,7 @@ impl PdfView {
             Some(mode)
         };
         self.apply_fit(cx);
+        cx.emit(PdfEvent::ZoomChanged);
         cx.notify();
     }
 

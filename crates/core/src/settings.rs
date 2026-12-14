@@ -185,6 +185,23 @@ pub struct Interface {
     pub window: Option<WindowState>,
     pub sidebar_width: Option<f32>,
     pub inspector_width: Option<f32>,
+    /// How the last PDF was zoomed; new PDF tabs open the same way.
+    pub pdf_fit: PdfFit,
+    /// The zoom when `pdf_fit` is `None`; 1.0 is 100%.
+    pub pdf_zoom: f32,
+}
+
+/// The PDF viewer's automatic zoom.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PdfFit {
+    /// A fixed zoom, `pdf_zoom`.
+    #[default]
+    None,
+    /// The page fills the viewer's width.
+    Width,
+    /// The whole page fits in the viewer.
+    Page,
 }
 
 /// Where the main window was and how big, in points from the top left of its
@@ -216,6 +233,8 @@ impl Default for Interface {
             window: None,
             sidebar_width: None,
             inspector_width: None,
+            pdf_fit: PdfFit::None,
+            pdf_zoom: 1.0,
         }
     }
 }

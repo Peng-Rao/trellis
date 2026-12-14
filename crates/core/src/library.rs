@@ -31,6 +31,7 @@ pub enum SortKey {
     ReadingProgress,
     Note,
     DateAdded,
+    Impact,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +62,8 @@ pub struct Library {
     /// caching a paper's annotations know to re-read them.
     pub highlights_revision: u64,
     pub reading_positions: HashMap<PaperId, ReadingPosition>,
+    /// Journal impact by [`crate::journals::key`].
+    pub journals: HashMap<String, crate::journals::JournalImpact>,
     /// Precomputed lowercase haystack per paper, so typing in search stays cheap.
     search_text: HashMap<PaperId, String>,
 }
@@ -85,6 +88,11 @@ impl Library {
             paper_tags,
             annotation_counts,
             reading_positions: db.reading_positions()?,
+            journals: db
+                .journal_metrics()?
+                .into_iter()
+                .map(|j| (j.key.clone(), j))
+                .collect(),
             ..Default::default()
         };
         lib.reindex();
@@ -289,8 +297,46 @@ impl Library {
                 }
             })
             .collect();
-        sort_papers(&mut out, sort, &self.reading_positions);
+        sort_papers(&mut out, sort, self);
         out.into_iter().map(|p| p.id).collect()
+    }
+
+    /// The impact of the journal a paper appeared in, when known.
+    pub fn impact(&self, p: &Paper) -> Option<f64> {
+        if !crate::journals::has_impact(p) {
+            return None;
+        }
+        self.journals
+            .get(&crate::journals::key(&p.journal))
+            .and_then(|j| j.impact)
+    }
+
+    /// Journals of papers in the library whose impact is unknown or stale,
+    /// each with a paper's DOI to find it by, most papers first.
+    pub fn journals_to_look_up(&self, now: i64) -> Vec<(String, String)> {
+        let mut wanted: HashMap<String, (String, String, usize)> = HashMap::new();
+        for p in self
+            .papers
+            .iter()
+            .filter(|p| crate::journals::has_impact(p))
+        {
+            let key = crate::journals::key(&p.journal);
+            if self.journals.get(&key).is_some_and(|j| !j.is_stale(now)) {
+                continue;
+            }
+            let entry = wanted
+                .entry(key)
+                .or_insert_with(|| (p.journal.clone(), String::new(), 0));
+            entry.2 += 1;
+            if entry.1.is_empty() && !p.doi.trim().is_empty() {
+                entry.1 = p.doi.clone();
+            }
+        }
+        let mut out: Vec<_> = wanted.into_values().collect();
+        out.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+        out.into_iter()
+            .map(|(journal, doi, _)| (journal, doi))
+            .collect()
     }
 
     pub fn citekeys(&self) -> HashSet<String> {
@@ -313,7 +359,8 @@ fn fold(text: &str) -> String {
     deunicode::deunicode(text).to_lowercase()
 }
 
-fn sort_papers(papers: &mut [&Paper], sort: Sort, positions: &HashMap<PaperId, ReadingPosition>) {
+fn sort_papers(papers: &mut [&Paper], sort: Sort, lib: &Library) {
+    let positions = &lib.reading_positions;
     use std::cmp::Ordering;
     let title_key = |p: &Paper| normalize_for_match(&p.title);
     papers.sort_by(|a, b| {
@@ -342,6 +389,11 @@ fn sort_papers(papers: &mut [&Paper], sort: Sort, positions: &HashMap<PaperId, R
             }
             SortKey::Note => fold(&a.note).cmp(&fold(&b.note)),
             SortKey::DateAdded => a.date_added.cmp(&b.date_added),
+            // Unknown impact sorts below every known one.
+            SortKey::Impact => {
+                let impact = |p: &Paper| lib.impact(p).unwrap_or(f64::NEG_INFINITY);
+                impact(a).total_cmp(&impact(b))
+            }
         };
         let ord = if ord == Ordering::Equal {
             title_key(a).cmp(&title_key(b))

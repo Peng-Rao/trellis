@@ -606,6 +606,37 @@ impl Inspector {
                     }
                 })
         };
+        // The journal's impact, once looked up (see `trellis_core::journals`).
+        let impact = trellis_core::journals::has_impact(p)
+            .then(|| lib.journals.get(&trellis_core::journals::key(&p.journal)))
+            .flatten()
+            .and_then(|j| {
+                j.impact
+                    .map(|v| (trellis_core::journals::format(v), j.name.clone(), j.h_index))
+            })
+            .map(|(value, journal, h_index)| {
+                let tip = format!(
+                    "{journal}\n{}",
+                    t!("OpenAlex's two-year mean citedness: last year's citations per work the journal published in the two years before. Close to, but not the same as, Clarivate's Journal Impact Factor.")
+                );
+                div()
+                    .id("impact")
+                    .flex()
+                    .items_baseline()
+                    .gap_2()
+                    .text_size(scaled(13.))
+                    .child(value)
+                    .children(h_index.map(|h| {
+                        div()
+                            .text_size(scaled(11.))
+                            .text_color(pal.text_secondary)
+                            .child(tf!("h-index {n}", n = h))
+                    }))
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    })
+                    .into_any_element()
+            });
         // Books and their chapters are found by ISBN; other papers rarely have one.
         let show_isbn = !p.isbn.is_empty()
             || matches!(
@@ -688,6 +719,9 @@ impl Inspector {
             )
             .child(row(t!("Year"), self.line_input(Field::Year, false)))
             .child(row(t!("Source"), self.line_input(Field::Journal, false)))
+            .when_some(impact, |d, impact| {
+                d.child(row(t!("Impact Factor"), impact))
+            })
             .child(row(
                 t!("DOI"),
                 div()

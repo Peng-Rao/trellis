@@ -18,6 +18,7 @@ mod dialogs;
 mod highlights;
 mod inspector;
 mod jobs;
+mod journal_impact;
 mod library;
 mod menus;
 mod pdf_progress;
@@ -109,6 +110,7 @@ fn main() {
 
         let library = Library::install(store, cx);
         sync::SyncState::install(&library, cx);
+        journal_impact::JournalLookups::install(&library, cx);
         open_main_window(library, cx);
 
         cx.activate(true);

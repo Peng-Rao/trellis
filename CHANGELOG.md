@@ -5,7 +5,11 @@ All notable changes to Trellis are recorded here. Versions follow
 
 ## [Unreleased]
 
+### Added
+- An IF column shows each paper's journal impact, sortable like the others: OpenAlex's two-year mean citedness, an open equivalent of the (licensed) Journal Impact Factor. Trellis looks journals up in the background and keeps the numbers for a month. The inspector shows the impact and the journal's h-index.
+
 ### Changed
+- PDF tabs open zoomed the way you last left one: fit width, fit page, or the same zoom, also after Trellis restarts.
 - macOS reads PDFs through PDFium, as Linux and Windows do, instead of Apple's PDFKit. PDFKit sometimes read no title, author or highlighted text where PDFium does.
 - Trellis's code is safe Rust but for three small modules that call operating-system and PDFium APIs no safe binding covers; the compiler refuses `unsafe` anywhere else.
 

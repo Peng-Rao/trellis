@@ -10,13 +10,14 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, WeakEntity,
-    Window, WindowControlArea, div, px,
+    MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Task, WeakEntity, Window, WindowControlArea, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Disableable, Sizable};
-use gpui_pdf::{PdfStyle, PdfView};
+use gpui_pdf::{FitMode, PdfEvent, PdfStyle, PdfView};
 use trellis_core::model::{PaperId, ReadingPosition};
+use trellis_core::settings::PdfFit;
 
 use crate::theme::{Palette, palette, scaled};
 use crate::util::{self, icon, notify_error};
@@ -40,6 +41,8 @@ pub struct ReaderTab {
     /// The page the viewer last showed, once the saved page has been restored.
     pub position: Option<ReadingPosition>,
     _track: Task<()>,
+    /// Remembers the zoom the reader picks, for the next tab.
+    _zoom: Subscription,
 }
 
 /// The viewer reads its colors at paint time, outside any GPUI context, so the
@@ -101,6 +104,10 @@ impl Workspace {
             self.close_reader(id, window, cx);
         }
 
+        let (fit, zoom) = {
+            let i = &self.library.read(cx).store.settings.interface;
+            (i.pdf_fit, i.pdf_zoom)
+        };
         let style = self.pdf_style.clone();
         let external = path.clone();
         let ws = cx.weak_entity();
@@ -112,10 +119,24 @@ impl Workspace {
                 cx,
             );
             view.set_on_open_external(Rc::new(move |_, cx| cx.open_with_system(&external)));
+            // Open the way the last PDF was left.
+            match fit {
+                PdfFit::Width => view.set_fit(Some(FitMode::Width), cx),
+                PdfFit::Page => view.set_fit(Some(FitMode::Page), cx),
+                PdfFit::None if zoom.is_finite() && (zoom - 1.0).abs() > 0.001 => {
+                    view.set_zoom(zoom, cx)
+                }
+                PdfFit::None => {}
+            }
             crate::highlights::connect(&mut view, ws, id, cx);
             view
         });
         let track = self.track_reading(id, path.clone(), view.downgrade(), saved, cx);
+        let zoom = cx.subscribe(&view, |ws, view, event: &PdfEvent, cx| {
+            if matches!(event, PdfEvent::ZoomChanged) {
+                ws.remember_zoom(&view, cx);
+            }
+        });
         self.reader_tabs.push(ReaderTab {
             paper: id,
             path,
@@ -123,9 +144,33 @@ impl Workspace {
             view,
             position: None,
             _track: track,
+            _zoom: zoom,
         });
         self.sync_highlights(id, cx);
         self.activate_reader(Some(id), window, cx);
+    }
+
+    /// Saves the zoom and fit mode the reader picked in `view`.
+    fn remember_zoom(&mut self, view: &Entity<PdfView>, cx: &mut Context<Self>) {
+        let (fit, zoom) = {
+            let v = view.read(cx);
+            let fit = match v.fit_mode() {
+                Some(FitMode::Width) => PdfFit::Width,
+                Some(FitMode::Page) => PdfFit::Page,
+                None => PdfFit::None,
+            };
+            (fit, v.zoom())
+        };
+        self.library.update(cx, |l, cx| {
+            let i = &mut l.store.settings.interface;
+            if i.pdf_fit != fit || (fit == PdfFit::None && (i.pdf_zoom - zoom).abs() > 0.001) {
+                i.pdf_fit = fit;
+                if fit == PdfFit::None {
+                    i.pdf_zoom = zoom;
+                }
+                l.save_settings(cx);
+            }
+        });
     }
 
     /// Polls the viewer for its page: restores the saved page once the viewer

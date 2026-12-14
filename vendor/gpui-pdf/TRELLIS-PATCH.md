@@ -65,3 +65,9 @@ in memory and on the GPU).
 
 `lib.rs` forbids `unsafe`. The engine closes its PDFium document under the lock
 by taking it out of an `Option` in `Drop`, not with `ManuallyDrop`.
+
+## Remembered zoom
+
+`PdfView::zoom`, `fit_mode` and `set_fit` read and restore the zoom and fit
+mode, and `PdfEvent::ZoomChanged` fires when the reader changes either, so
+Trellis can open each PDF the way the last one was left.
