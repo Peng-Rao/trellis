@@ -65,7 +65,9 @@ impl Store {
         })
     }
 
-    pub fn in_memory() -> Result<Self> {
+    /// A throwaway library for tests: an in-memory database, default settings.
+    #[cfg(test)]
+    pub(crate) fn in_memory() -> Result<Self> {
         let db = Database::open_in_memory()?;
         Ok(Self {
             dir: PathBuf::new(),

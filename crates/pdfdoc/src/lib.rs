@@ -4,8 +4,8 @@
 //!
 //! Every position this crate hands out is in *display points*: the page as it
 //! is shown, after its crop box and `/Rotate`, with the origin at the top left
-//! and one unit per PDF point. [`Document::page_size`] is the size of that
-//! space, so a caller normalizes by dividing.
+//! and one unit per PDF point. [`Document::page_sizes`] gives each page's size
+//! in that space, so a caller normalizes by dividing.
 //!
 //! A [`Document`] is `Send + Sync` and needs no lock: the viewer renders pages
 //! on several threads at once.
@@ -119,11 +119,6 @@ impl Document {
 
     fn page(&self, index: usize) -> Option<&Page<'_>> {
         self.pdf.pages().get(index)
-    }
-
-    /// The displayed `(width, height)` of page `index`, in points.
-    pub fn page_size(&self, index: usize) -> Option<(f32, f32)> {
-        self.page(index).map(Page::render_dimensions)
     }
 
     /// Every page's displayed size, in order.
