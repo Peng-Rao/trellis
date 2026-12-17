@@ -1,190 +1,88 @@
-//! Trellis patch: the PDF engine is Google's PDFium (through `pdfium-render`)
-//! instead of `hayro`. Everything that reads a document lives here: parsing,
-//! page sizes, rasterizing, and the raw material for the outline, links and
-//! text layer. The viewer above it is unchanged.
+//! Trellis patch: documents are read and rendered through Trellis's
+//! `trellis-pdfdoc` crate, which wraps the pure-Rust `hayro` and is shared
+//! with the rest of Trellis. Everything that reads a document lives here:
+//! parsing, page sizes, rasterizing, and the raw material for the outline,
+//! links and text layer. The viewer above it is unchanged.
 //!
-//! PDFium is loaded and locked by Trellis's `trellis-pdfium` crate, which the
-//! rest of Trellis shares: PDFium can be bound only once per process and is not
-//! thread-safe, so every call here holds its lock. The viewer renders on
-//! background threads; they simply take turns.
+//! A document is `Send + Sync` and needs no lock, so the background render
+//! tasks run side by side.
 
 use std::sync::Arc;
 
 use gpui::RenderImage;
 use image::{Frame, RgbaImage};
-use trellis_pdfium::pdfium_render::prelude::*;
-use trellis_pdfium::{lock, pdfium};
+use trellis_pdfdoc::{LinkTarget, OpenError, Rect};
 
 use crate::LoadError;
 
-/// Extra directories to look for PDFium in; see `trellis_pdfium`.
-pub fn set_pdfium_search_paths(dirs: Vec<std::path::PathBuf>) {
-    trellis_pdfium::set_search_paths(dirs);
-}
-
 /// A parsed PDF, shared via `Arc` with the background render tasks.
 pub struct Document {
-    /// `Some` until the document is dropped.
-    doc: Option<PdfDocument<'static>>,
-}
-
-impl Drop for Document {
-    fn drop(&mut self) {
-        // Closing the document is a PDFium call too.
-        let _guard = lock();
-        drop(self.doc.take());
-    }
+    doc: trellis_pdfdoc::Document,
+    /// Each page's displayed size, for normalizing positions.
+    sizes: Vec<(f32, f32)>,
 }
 
 impl Document {
-    fn pdf(&self) -> &PdfDocument<'static> {
-        self.doc.as_ref().expect("a document is open until it is dropped")
-    }
-
     /// The number of pages.
     pub fn page_count(&self) -> usize {
-        let _guard = lock();
-        self.pdf().pages().len().max(0) as usize
+        self.doc.page_count()
+    }
+
+    /// `(x, y, w, h)` of a display-point rect on page `index`, as fractions
+    /// of the page, clamped to it.
+    fn normalize(&self, index: usize, r: Rect) -> (f32, f32, f32, f32) {
+        let (w, h) = self.sizes.get(index).copied().unwrap_or((1.0, 1.0));
+        let (w, h) = (f64::from(w.max(1.0)), f64::from(h.max(1.0)));
+        let x0 = (r.x0.min(r.x1) / w).clamp(0.0, 1.0);
+        let x1 = (r.x0.max(r.x1) / w).clamp(0.0, 1.0);
+        let y0 = (r.y0.min(r.y1) / h).clamp(0.0, 1.0);
+        let y1 = (r.y0.max(r.y1) / h).clamp(0.0, 1.0);
+        (x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32)
     }
 }
 
 pub(crate) fn parse(bytes: Arc<Vec<u8>>, password: &str) -> Result<Arc<Document>, LoadError> {
-    let pdfium = pdfium().map_err(LoadError::Other)?;
     let bytes = Arc::try_unwrap(bytes).unwrap_or_else(|shared| (*shared).clone());
-    let password = (!password.is_empty()).then_some(password);
-    let _guard = lock();
-    match pdfium.load_pdf_from_byte_vec(bytes, password) {
+    let opened = trellis_pdfdoc::guard(|| match trellis_pdfdoc::open(bytes, password) {
+        Ok(doc) => Ok(Ok(doc)),
+        Err(e) => Ok(Err(e)),
+    })
+    .map_err(|why| LoadError::Other(format!("parse PDF: {why}")))?;
+    match opened {
         Ok(doc) => Ok(Arc::new(Document {
-            doc: Some(doc),
+            sizes: doc.page_sizes(),
+            doc,
         })),
-        Err(PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError)) => {
-            Err(LoadError::Locked)
-        }
-        Err(e) => Err(LoadError::Other(format!("parse PDF: {e:?}"))),
+        Err(OpenError::Locked) => Err(LoadError::Locked),
+        Err(OpenError::Invalid(why)) => Err(LoadError::Other(format!("parse PDF: {why}"))),
     }
 }
 
 /// Each page's displayed `(width, height)` in points, after its `/Rotate`.
 pub(crate) fn page_dims(doc: &Document) -> Vec<(f32, f32)> {
-    let _guard = lock();
-    doc.pdf()
-        .pages()
-        .page_sizes()
-        .map(|sizes| {
-            sizes
-                .iter()
-                .map(|r| (r.width().value, r.height().value))
-                .collect()
-        })
-        .unwrap_or_default()
+    doc.sizes.clone()
 }
 
-/// Rasterize page `idx` (0-based) at `scale` pixels per point, onto white, as
-/// the BGRA image GPUI paints.
+/// Rasterize page `idx` (0-based) at `scale` pixels per point, onto white,
+/// as the BGRA image GPUI paints.
 pub(crate) fn render_page(
     doc: &Document,
     idx: usize,
     scale: f32,
 ) -> Result<Arc<RenderImage>, String> {
-    let index = PdfPageIndex::try_from(idx).map_err(|_| format!("no page {idx}"))?;
-    let (w, h, raw) = {
-        let _guard = lock();
-        let page = doc
-            .pdf()
-            .pages()
-            .get(index)
-            .map_err(|e| format!("page {idx}: {e:?}"))?;
-        let w = (page.width().value * scale).round().max(1.0) as Pixels;
-        let h = (page.height().value * scale).round().max(1.0) as Pixels;
-        let config = PdfRenderConfig::new()
-            .set_target_size(w, h)
-            .set_format(PdfBitmapFormat::BGRA)
-            .set_reverse_byte_order(false)
-            .set_clear_color(PdfColor::WHITE)
-            .render_annotations(true)
-            .render_form_data(true);
-        let bitmap = page
-            .render_with_config(&config)
-            .map_err(|e| format!("render page {idx}: {e:?}"))?;
-        (bitmap.width(), bitmap.height(), bitmap.as_raw_bytes())
-    };
-    let (w, h) = (w.max(1) as usize, h.max(1) as usize);
-    let stride = raw.len() / h;
-    if stride < w * 4 {
-        return Err(format!("render page {idx}: short bitmap"));
+    let bitmap = trellis_pdfdoc::guard(|| {
+        doc.doc
+            .render(idx, scale, true)
+            .ok_or_else(|| format!("no page {idx}"))
+    })
+    .map_err(|why| format!("render page {idx}: {why}"))?;
+    let mut bgra = bitmap.rgba;
+    for px in bgra.chunks_exact_mut(4) {
+        px.swap(0, 2);
     }
-    let mut bgra = Vec::with_capacity(w * h * 4);
-    for row in raw.chunks_exact(stride).take(h) {
-        for px in row[..w * 4].chunks_exact(4) {
-            bgra.extend_from_slice(&[px[0], px[1], px[2], 255]);
-        }
-    }
-    let buf = RgbaImage::from_raw(w as u32, h as u32, bgra)
+    let buf = RgbaImage::from_raw(bitmap.width.max(1), bitmap.height.max(1), bgra)
         .ok_or_else(|| "bad pixel buffer".to_string())?;
     Ok(Arc::new(RenderImage::new(vec![Frame::new(buf)])))
-}
-
-/// Maps PDF user space (points, bottom-left origin, before `/Rotate`) to the
-/// displayed page in normalized (0..1, top-left origin) coordinates. PDFium
-/// does the mapping; it is affine, so three probes per page are enough.
-struct PageMap {
-    origin: (f32, f32),
-    per_x: (f32, f32),
-    per_y: (f32, f32),
-    size: (f32, f32),
-}
-
-impl PageMap {
-    fn new(page: &PdfPage) -> Option<Self> {
-        // Probe at 8 px per point so integer device coordinates lose little.
-        const SCALE: f32 = 8.0;
-        const PROBE: f32 = 1000.0;
-        let w = (page.width().value * SCALE).round() as Pixels;
-        let h = (page.height().value * SCALE).round() as Pixels;
-        if w <= 0 || h <= 0 {
-            return None;
-        }
-        let config = PdfRenderConfig::new().set_target_size(w, h);
-        let at = |x: f32, y: f32| {
-            page.points_to_pixels(PdfPoints::new(x), PdfPoints::new(y), &config)
-                .ok()
-                .map(|(dx, dy)| (dx as f32, dy as f32))
-        };
-        let origin = at(0.0, 0.0)?;
-        let x = at(PROBE, 0.0)?;
-        let y = at(0.0, PROBE)?;
-        Some(Self {
-            origin,
-            per_x: ((x.0 - origin.0) / PROBE, (x.1 - origin.1) / PROBE),
-            per_y: ((y.0 - origin.0) / PROBE, (y.1 - origin.1) / PROBE),
-            size: (w as f32, h as f32),
-        })
-    }
-
-    fn point(&self, x: f32, y: f32) -> (f32, f32) {
-        (
-            (self.origin.0 + x * self.per_x.0 + y * self.per_y.0) / self.size.0,
-            (self.origin.1 + x * self.per_x.1 + y * self.per_y.1) / self.size.1,
-        )
-    }
-
-    /// `(x, y, w, h)` of a user-space rect on the displayed page, clamped to it.
-    fn rect(&self, r: &PdfRect) -> (f32, f32, f32, f32) {
-        let corners = [
-            self.point(r.left().value, r.bottom().value),
-            self.point(r.right().value, r.bottom().value),
-            self.point(r.right().value, r.top().value),
-            self.point(r.left().value, r.top().value),
-        ];
-        let (mut x0, mut y0, mut x1, mut y1) = (1f32, 1f32, 0f32, 0f32);
-        for (x, y) in corners {
-            x0 = x0.min(x.clamp(0.0, 1.0));
-            y0 = y0.min(y.clamp(0.0, 1.0));
-            x1 = x1.max(x.clamp(0.0, 1.0));
-            y1 = y1.max(y.clamp(0.0, 1.0));
-        }
-        (x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
-    }
 }
 
 /// A bookmark, flattened depth-first: `(title, depth, 0-based page)`.
@@ -193,47 +91,11 @@ pub(crate) fn bookmarks(
     max_items: usize,
     max_depth: usize,
 ) -> Vec<(String, usize, Option<usize>)> {
-    fn walk(
-        first: Option<PdfBookmark<'_>>,
-        level: usize,
-        max_items: usize,
-        max_depth: usize,
-        out: &mut Vec<(String, usize, Option<usize>)>,
-    ) {
-        let mut next = first;
-        while let Some(bookmark) = next {
-            if out.len() >= max_items {
-                return;
-            }
-            let page = bookmark
-                .destination()
-                .and_then(|d| d.page_index().ok())
-                .or_else(|| {
-                    bookmark.action().and_then(|a| {
-                        a.as_local_destination_action()
-                            .and_then(|l| l.destination().ok())
-                            .and_then(|d| d.page_index().ok())
-                    })
-                })
-                .and_then(|i| usize::try_from(i).ok());
-            let title = bookmark.title().unwrap_or_default().trim().to_string();
-            out.push((title, level, page));
-            if level + 1 < max_depth {
-                walk(bookmark.first_child(), level + 1, max_items, max_depth, out);
-            }
-            next = bookmark.next_sibling();
-        }
-    }
-    let _guard = lock();
-    let mut out = Vec::new();
-    walk(
-        doc.pdf().bookmarks().root(),
-        0,
-        max_items,
-        max_depth,
-        &mut out,
-    );
-    out
+    trellis_pdfdoc::guard(|| Ok(doc.doc.outline(max_items, max_depth)))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|item| (item.title, item.level, item.page))
+        .collect()
 }
 
 /// Where a link annotation leads.
@@ -244,40 +106,17 @@ pub(crate) enum RawLinkTarget {
 
 /// Every page's link annotations: normalized `(x, y, w, h)` and target.
 pub(crate) fn links(doc: &Document) -> Vec<Vec<((f32, f32, f32, f32), RawLinkTarget)>> {
-    let _guard = lock();
-    let pages = doc.pdf().pages();
-    (0..pages.len())
+    (0..doc.page_count())
         .map(|index| {
-            let Ok(page) = pages.get(index) else {
-                return Vec::new();
-            };
-            let Some(map) = PageMap::new(&page) else {
-                return Vec::new();
-            };
-            page.links()
-                .iter()
-                .filter_map(|link| {
-                    let rect = map.rect(&link.rect().ok()?);
-                    let page_of = |d: PdfDestination<'_>| {
-                        d.page_index().ok().and_then(|i| usize::try_from(i).ok())
+            trellis_pdfdoc::guard(|| Ok(doc.doc.links(index)))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|link| {
+                    let target = match link.target {
+                        LinkTarget::Page(p) => RawLinkTarget::Page(p),
+                        LinkTarget::Uri(u) => RawLinkTarget::Uri(u),
                     };
-                    let target = if let Some(page) = link.destination().and_then(page_of) {
-                        RawLinkTarget::Page(page)
-                    } else {
-                        let action = link.action()?;
-                        if let Some(uri) = action.as_uri_action() {
-                            RawLinkTarget::Uri(uri.uri().ok()?)
-                        } else {
-                            RawLinkTarget::Page(
-                                action
-                                    .as_local_destination_action()?
-                                    .destination()
-                                    .ok()
-                                    .and_then(page_of)?,
-                            )
-                        }
-                    };
-                    Some((rect, target))
+                    (doc.normalize(index, link.rect), target)
                 })
                 .collect()
         })
@@ -285,36 +124,23 @@ pub(crate) fn links(doc: &Document) -> Vec<Vec<((f32, f32, f32, f32), RawLinkTar
 }
 
 /// Page `index`'s characters in reading order with their normalized boxes;
-/// whitespace (including PDFium's generated word and line breaks) comes back
-/// as a single space. `None` if the page doesn't exist.
+/// word and line breaks come back as a single space. `None` if the page
+/// doesn't exist.
 #[cfg(feature = "markup")]
 pub(crate) fn page_chars(
     doc: &Document,
     index: usize,
 ) -> Option<Vec<(String, (f32, f32, f32, f32))>> {
-    let _guard = lock();
-    let page = doc
-        .pdf()
-        .pages()
-        .get(PdfPageIndex::try_from(index).ok()?)
-        .ok()?;
-    let map = PageMap::new(&page)?;
-    let text = page.text().ok()?;
-    let mut out: Vec<(String, (f32, f32, f32, f32))> = Vec::new();
-    for ch in text.chars().iter() {
-        let Some(s) = ch.unicode_string().filter(|s| !s.is_empty()) else {
-            continue;
-        };
-        if s.chars().all(char::is_whitespace) {
-            // No reliable box: a hairline after the previous glyph.
-            let (x, y, w, h) = out.last().map(|(_, r)| *r).unwrap_or_default();
-            out.push((" ".to_string(), (x + w, y, 0.001, h)));
-            continue;
-        }
-        let Ok(bounds) = ch.tight_bounds().or_else(|_| ch.loose_bounds()) else {
-            continue;
-        };
-        out.push((s, map.rect(&bounds)));
-    }
-    Some(out)
+    let glyphs = trellis_pdfdoc::guard(|| Ok(doc.doc.glyphs(index)))
+        .ok()
+        .flatten()?;
+    Some(
+        glyphs
+            .into_iter()
+            .map(|g| {
+                let rect = doc.normalize(index, g.rect);
+                (g.text, rect)
+            })
+            .collect(),
+    )
 }

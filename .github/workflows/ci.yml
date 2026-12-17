@@ -58,10 +58,6 @@ jobs:
             libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
             libvulkan1 libasound2-dev libssl-dev libzstd-dev
 
-      # PDFium renders and reads PDFs; the PDF tests load it.
-      - name: Fetch PDFium
-        run: script/fetch-pdfium.sh
-
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
@@ -71,15 +67,6 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --locked --profile ci --no-fail-fast
-
-      # A crash inside PDFium leaves no Rust backtrace; ask gdb for one.
-      - name: Backtrace a crashing PDF test
-        if: failure() && runner.os == 'Linux'
-        run: |
-          sudo apt-get install -y --no-install-recommends gdb
-          bin=$(cargo test -p trellis-pdf --lib --locked --profile ci --no-run --message-format=json \
-            | jq -r 'select(.profile.test and .target.name == "trellis_pdf") | .executable' | head -1)
-          gdb -batch -ex run -ex bt -ex "info sharedlibrary" --args "$bin" --test-threads=1
 
       - name: Install Inno Setup
         if: github.event_name != 'pull_request' && runner.os == 'Windows'

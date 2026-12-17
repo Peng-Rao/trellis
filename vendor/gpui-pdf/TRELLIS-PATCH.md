@@ -4,19 +4,21 @@ Copied from crates.io (MIT, see LICENSE) and wired in through `[patch.crates-io]
 in the workspace `Cargo.toml`. Search for "Trellis patch" in `src/` to find every
 change.
 
-## PDFium instead of hayro
+## Documents read through trellis-pdfdoc
 
-Upstream renders with the pure-Rust `hayro`. This copy reads and renders
-documents with Google's PDFium through `pdfium-render` (`src/engine.rs`):
-parsing and passwords, page sizes, rasterizing, the outline, link annotations
-and the text layer behind search and selection. The viewer itself (scrolling,
-zoom, search bar, outline panel, selection) is unchanged.
+Upstream reads documents with `hayro` 0.9 directly. This copy goes through
+Trellis's `trellis-pdfdoc` crate (hayro 0.10, shared with the rest of Trellis)
+in `src/engine.rs`: parsing and passwords, page sizes, rasterizing, the outline,
+link annotations and the text layer behind search and selection. The viewer
+itself (scrolling, zoom, search bar, outline panel, selection) is unchanged.
 
-- `hayro` and `kurbo` are no longer dependencies; `src/outline.rs` and the
-  extraction half of `src/text.rs` were rewritten on the engine.
-- PDFium is loaded at runtime. `set_pdfium_search_paths` adds directories to
-  look in before the executable's own folder and `../Frameworks`.
-- PDFium is not thread-safe, so every engine call holds one process-wide lock.
+- `src/outline.rs` and the extraction half of `src/text.rs` take their raw
+  material from the engine.
+- Compared with upstream: the PDF's own annotations are drawn, named
+  destinations resolve, links and text line up on rotated pages, and word and
+  line breaks are inferred where a PDF draws no spaces.
+- A document is `Send + Sync` and needs no lock; the render tasks run side by
+  side. A panic inside hayro fails that page or file instead of the app.
 - Removed as unused by Trellis: the `forms` feature (fillable-form support,
   with its `lopdf` dependency and `src/forms.rs`) and the example programs.
 
@@ -63,8 +65,8 @@ in memory and on the GPU).
 
 ## No unsafe code
 
-`lib.rs` forbids `unsafe`. The engine closes its PDFium document under the lock
-by taking it out of an `Option` in `Drop`, not with `ManuallyDrop`.
+`lib.rs` forbids `unsafe`, and so does `trellis-pdfdoc`, which the engine reads
+documents through: there is no C library underneath.
 
 ## Remembered zoom
 

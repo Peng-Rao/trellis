@@ -19,7 +19,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "A PDF viewer for GPUI (Trellis fork rendering with PDFium): virtualized pages, text search, and highlights."
+description = "A PDF viewer for GPUI (Trellis fork rendering with hayro through trellis-pdfdoc): virtualized pages, text search, and highlights."
 homepage = "https://packetthrower.github.io/zorite/reference/crates/gpui-pdf/"
 readme = "README.md"
 keywords = [
@@ -52,9 +52,9 @@ path = "src/lib.rs"
 version = "0.3.12"
 package = "gpui-pre"
 
-# Trellis patch: PDFium is loaded and locked by Trellis's shared crate.
-[dependencies.trellis-pdfium]
-path = "../../crates/pdfium"
+# Trellis patch: documents are read through Trellis's shared hayro crate.
+[dependencies.trellis-pdfdoc]
+path = "../../crates/pdfdoc"
 
 [dependencies.image]
 version = "0.25"

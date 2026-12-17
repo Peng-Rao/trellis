@@ -7,8 +7,8 @@ publish.workspace = true
 
 [dependencies]
 trellis-core.workspace = true
-# PDFium reads every PDF, on every platform.
-trellis-pdfium.workspace = true
+# hayro reads every PDF, on every platform, in pure Rust.
+trellis-pdfdoc.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 # On macOS, Quick Look previews files.

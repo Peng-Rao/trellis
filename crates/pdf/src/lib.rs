@@ -1,35 +1,33 @@
 //! PDF reading: document info and first-page text for metadata detection,
 //! annotation extraction, and rendering of annotated regions, all through
-//! PDFium, which Trellis ships beside the app and its viewer also uses. On
+//! hayro in pure Rust (`trellis-pdfdoc`), which the viewer also uses. On
 //! macOS, Quick Look previews files.
 //!
-//! `unsafe` is denied here but for two modules that call C and Objective-C
-//! APIs no safe binding covers: `annot_colors` and `quicklook`.
+//! `unsafe` is denied here but for `quicklook`, which calls Objective-C APIs
+//! no safe binding covers.
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
-mod annot_colors;
-mod pdfium;
 #[cfg(target_os = "macos")]
 pub mod quicklook;
+mod read;
 
 use std::path::Path;
 
 use trellis_core::import::PdfProbe;
 use trellis_core::model::Annotation;
 
-use pdfium as backend;
+use read as backend;
 
-/// Runs `read` and turns a panic inside it into an error. PDFium and its Rust
-/// bindings meet every kind of PDF; one that trips them must fail
-/// that file, not take the app down.
+/// Runs `read` and turns a panic inside it into an error. The parser meets
+/// every kind of PDF; one that trips it must fail that file, not take the app
+/// down.
 fn guarded<T>(path: &Path, read: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).unwrap_or_else(|panic| {
-        let why = panic
-            .downcast_ref::<&str>()
-            .map(|s| s.to_string())
-            .or_else(|| panic.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "unknown error".into());
-        Err(format!("couldn’t read {}: {why}", path.display()))
+    trellis_pdfdoc::guard(read).map_err(|why| {
+        if why.contains(&path.display().to_string()) {
+            why
+        } else {
+            format!("couldn’t read {}: {why}", path.display())
+        }
     })
 }
 
@@ -189,13 +187,12 @@ mod tests {
         );
     }
 
-    /// Needs PDFium: run `script/fetch-pdfium.sh` first.
     #[test]
-    fn pdfium_reads_info_annotations_and_region_images() {
+    fn reads_info_annotations_and_region_images() {
         check(
-            super::pdfium::probe,
-            |p, f| super::pdfium::annotations(p, f),
-            super::pdfium::text,
+            super::read::probe,
+            |p, f| super::read::annotations(p, f),
+            super::read::text,
         );
     }
 }

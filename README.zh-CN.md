@@ -79,7 +79,7 @@ Trellis 专注于日常的阅读和引用，舍弃了大多数人从不使用的
 
 - 按 <kbd>Return</kbd> 或点击论文的进度条，即可在文献库旁的标签页中打开它。可以同时打开任意多篇；文献库标签页以你当前所在的集合命名。
 - PDF 会停在你上次读到的那一页。目录显示在左侧，<kbd>⌘F</kbd> 可搜索全文。
-- 页面由 Google 的 [PDFium](https://pdfium.googlesource.com/pdfium/)（Chrome 使用的引擎）渲染，在各个平台上效果一致。
+- 页面由用 Rust 编写的 PDF 渲染器 [hayro](https://github.com/LaurenzV/hayro) 渲染，在各个平台上效果一致，应用也无需附带额外的库。
 
 ### 5. 高亮与笔记
 
@@ -176,7 +176,7 @@ Trellis 专注于日常的阅读和引用，舍弃了大多数人从不使用的
 | Linux x64（Debian、Ubuntu） | `trellis_<版本>_amd64.deb`：`sudo apt install ./trellis_<版本>_amd64.deb` | `Trellis-<版本>-linux-x64.tar.gz` |
 | Windows 10/11 x64 | `Trellis-<版本>-windows-x64-setup.exe` | `Trellis-<版本>-windows-x64.zip` |
 
-`.deb` 会安装到 `/opt/trellis`，把 Trellis 加入应用程序菜单，并把 `trellis` 加入 PATH。Windows 安装程序会把 Trellis 加入开始菜单，可在**设置 → 应用**中卸载。使用压缩包时，请把文件放在一起再运行 `TrellisApp`：它会从自己所在的文件夹加载 PDFium。
+`.deb` 会安装到 `/opt/trellis`，把 Trellis 加入应用程序菜单，并把 `trellis` 加入 PATH。Windows 安装程序会把 Trellis 加入开始菜单，可在**设置 → 应用**中卸载。使用压缩包时，请把 `TrellisApp` 和 `trellis` 放在一起。
 
 这些构建暂未签名。在 macOS 上，首次打开时请右键点按 Trellis 并选择**打开**；在 Windows 上，请在 SmartScreen 中选择**更多信息 → 仍要运行**。`main` 分支上的每次 CI 运行也会把同样的安装包作为[构建产物](https://github.com/Peng-Rao/trellis/actions/workflows/ci.yml)上传。
 
@@ -197,9 +197,9 @@ cd trellis
 script/package.sh         # 为当前系统进行发布构建，输出到 dist/
 ```
 
-`script/package.sh` 会为你的平台下载固定版本的 PDFium（通过 `script/fetch-pdfium.sh`，并校验校验和），以发布模式构建，并把当前平台的安装程序和压缩包输出到 `dist/`（Windows 安装程序需要 [Inno Setup](https://jrsoftware.org/isinfo.php)）。在 macOS 上，`script/bundle.sh` 只构建 `dist/Trellis.app`（加上 `--debug` 构建更快）。
+`script/package.sh` 会以发布模式构建，并把当前平台的安装程序和压缩包输出到 `dist/`（Windows 安装程序需要 [Inno Setup](https://jrsoftware.org/isinfo.php)）。在 macOS 上，`script/bundle.sh` 只构建 `dist/Trellis.app`（加上 `--debug` 构建更快）。
 
-开发时，只要运行过一次 `script/fetch-pdfium.sh`，就可以在任意平台上用 `cargo run -p trellis-app` 启动。
+开发时，可以在任意平台上用 `cargo run -p trellis-app` 启动。
 
 ### 文献库的位置
 
@@ -307,7 +307,6 @@ codex mcp add trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp   
 | --- | --- |
 | `TRELLIS_DATA_DIR` | 文献库文件夹，默认为上文所列的平台文件夹 |
 | `TRELLIS_APP` | `trellis pick` 和 `trellis open` 启动的应用程序路径 |
-| `TRELLIS_PDFIUM` | PDFium 库文件或其所在文件夹（当它不在应用旁边时） |
 | `TRELLIS_LOG` | 应用的日志过滤规则，例如 `debug` |
 
 其他所有偏好设置都在设置窗口中，保存在文献库文件夹的 `settings.toml` 里。
@@ -317,19 +316,19 @@ codex mcp add trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp   
 ```
 crates/core   trellis-core   数据模型、SQLite 存储、搜索/排序、BibTeX 与 RIS、元数据服务、
                              模板、导出、文件整理、Zotero 导入、备份（不依赖 GPUI）
-crates/pdf    trellis-pdf    文本、标注、区域渲染均通过 PDFium；macOS 上另有快速查看
-crates/pdfium trellis-pdfium 每个进程只加载一次 PDFium，并串行化对它的调用
+crates/pdf    trellis-pdf    PDF 元数据、页面文本、标注和区域图像；macOS 上另有快速查看
+crates/pdfdoc trellis-pdfdoc 用 hayro 打开、读取和渲染 PDF，供 trellis-pdf 和阅读器使用
 crates/cli    trellis-cli    `trellis` 命令行工具和 MCP 服务器（`trellis mcp`）
 app           trellis-app    GPUI 应用（使用 gpui-component 组件）
-vendor/gpui-pdf              标签页中的 PDF 阅读器：修改为使用 PDFium 渲染的 gpui-pdf
+vendor/gpui-pdf              标签页中的 PDF 阅读器：修改为通过 trellis-pdfdoc 读取的 gpui-pdf
 skills/trellis               Trellis 技能（应用会把它放进提供给你的提示词中）
 ```
 
 - `gpui-kit` 和 `gpui-component` 固定在确切版本，因为 GPUI 尚未到 1.0，小版本之间也会有变化。
 - 网络和 PDF 相关工作都在 `blocking` 线程池中运行，从不占用 GPUI 的执行器。
-- PDFium 在运行时加载：macOS 上从 `Trellis.app/Contents/Frameworks` 加载，Linux 和 Windows 上从 `TrellisApp` 所在文件夹加载。`script/fetch-pdfium.sh` 会把适用于你平台的固定版本下载到 `vendor/pdfium`；打包脚本会自动运行它，开发构建也从那里加载。
+- PDF 由 hayro 以纯 Rust 读取和渲染（hayro 尚未到 1.0，因此固定到确切版本）。文档无需加锁，阅读器可以同时渲染多个页面。
 - 每次修改都先写入 SQLite，然后从数据库重建内存中的文献库。
-- `trellis-core`、`trellis-cli`、`trellis-pdfium` 和修改过的阅读器禁止使用 `unsafe`；其余代码也拒绝 `unsafe`，只有三个模块例外，因为它们调用的 API 没有安全绑定：`app/src/memory.rs`（把释放的内存还给系统）、`crates/pdf/src/annot_colors.rs`（通过 PDFium 的 C API 读取标注颜色）和 `crates/pdf/src/quicklook.rs`（快速查看）。其中每个 unsafe 块都带有 `SAFETY:` 注释，并由 clippy 检查。
+- `trellis-core`、`trellis-cli`、`trellis-pdfdoc` 和修改过的阅读器禁止使用 `unsafe`；其余代码也拒绝 `unsafe`，只有两个模块例外，因为它们调用的 API 没有安全绑定：`app/src/memory.rs`（把释放的内存还给系统）和 `crates/pdf/src/quicklook.rs`（快速查看）。其中每个 unsafe 块都带有 `SAFETY:` 注释，并由 clippy 检查。
 - 应用的可执行文件名为 `TrellisApp` 而不是 `Trellis`：macOS 文件系统不区分大小写，`Trellis` 和命令行工具 `trellis` 无法放在同一个文件夹中。
 
 ## 开发
@@ -337,7 +336,6 @@ skills/trellis               Trellis 技能（应用会把它放进提供给你�
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-script/fetch-pdfium.sh                          # 只需一次：PDF 测试需要 PDFium
 cargo test --workspace                          # 单元测试，无需联网
 cargo test -p trellis-core -- --ignored         # 在线元数据查询测试
 script/icon.sh                                  # 从 assets/icon.svg 重新生成 AppIcon.icns

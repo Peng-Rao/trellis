@@ -1,7 +1,7 @@
 //! PDF outline (bookmarks / "table of contents") and link extraction.
 //!
-//! Trellis patch: read through PDFium (see `engine`), which resolves explicit
-//! and named destinations and decodes titles itself. The outline is flattened
+//! Trellis patch: read through `trellis-pdfdoc` (see `engine`), which resolves
+//! explicit and named destinations and decodes titles itself. The outline is flattened
 //! to `(title, nesting depth, target page index)`, capped so a cyclic or huge
 //! outline can't hang us.
 

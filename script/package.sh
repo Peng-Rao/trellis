@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Builds a release of Trellis for this system into dist/: an archive and an
-# installer, both holding the app, the `trellis` CLI and the PDFium library the
-# app loads from beside itself.
+# installer, both holding the app and the `trellis` CLI.
 #
 #   macOS    Trellis-<version>-macos-arm64.dmg     (drag to Applications)
 #            Trellis-<version>-macos-arm64.zip     (Trellis.app)
@@ -21,8 +20,8 @@ mkdir -p dist
 
 case "$(uname -s)" in
     Darwin) os=macos ;;
-    Linux) os=linux exe= lib=libpdfium.so ;;
-    MINGW* | MSYS* | CYGWIN*) os=windows exe=.exe lib=pdfium.dll ;;
+    Linux) os=linux exe= ;;
+    MINGW* | MSYS* | CYGWIN*) os=windows exe=.exe ;;
     *) echo "unsupported system: $(uname -s)" >&2; exit 1 ;;
 esac
 base="Trellis-$version-$os-$arch"
@@ -41,15 +40,12 @@ if [[ $os == macos ]]; then
     exit 0
 fi
 
-script/fetch-pdfium.sh
 cargo build --release --locked -p trellis-app -p trellis-cli
 
 stage=dist/Trellis
 rm -rf "$stage"
 mkdir -p "$stage"
 cp "target/release/TrellisApp$exe" "target/release/trellis$exe" "$stage/"
-cp "vendor/pdfium/lib/$lib" "$stage/"
-cp vendor/pdfium/LICENSE "$stage/PDFium-LICENSE"
 
 if [[ $os == linux ]]; then
     tar -czf "dist/$base.tar.gz" -C dist Trellis

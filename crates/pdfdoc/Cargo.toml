@@ -1,0 +1,12 @@
+[package]
+name = "trellis-pdfdoc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "PDFs read and rendered with hayro, in pure Rust: pages, text, labels, outline, links and annotations."
+
+[dependencies]
+# Exact pin: hayro is pre-1.0. Its default features embed the standard 14
+# fonts and the predefined CMaps, so no system fonts are needed.
+hayro = "=0.10.0"

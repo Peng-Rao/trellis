@@ -1,6 +1,6 @@
 //! **Text layer** (`markup` feature): a page's text and per-character rectangles,
-//! read through PDFium's text API (Trellis patch; see `engine`) — no
-//! rasterization.
+//! read by running hayro's interpreter over the page (Trellis patch; see
+//! `engine`) — no rasterization.
 //!
 //! This is the substrate for text-anchored markup. A host can take a quote stored in
 //! a note, [`PageText::locate`] it on the page, and draw a highlight over the
@@ -64,7 +64,7 @@ struct Run {
     rect: NormRect,
 }
 
-/// Extract the text layer of page `index` (0-based). Reads PDFium's text page —
+/// Extract the text layer of page `index` (0-based). Interprets the page without drawing —
 /// cheaper than rendering, but a host should still cache the result. Returns
 /// `None` if the page doesn't exist.
 pub fn extract_page_text(doc: &Document, index: usize) -> Option<PageText> {

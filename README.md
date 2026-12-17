@@ -79,7 +79,7 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 - Press <kbd>Return</kbd> or click a paper's progress bar to open it in a tab beside the library. Open as many as you like; the library tab is named after the collection you're in.
 - The PDF opens at the page where you stopped. Its outline sits on the left, and <kbd>⌘F</kbd> searches the text.
-- Rendering is done by Google's [PDFium](https://pdfium.googlesource.com/pdfium/), the engine in Chrome, so pages look the same on every platform.
+- Pages are rendered by [hayro](https://github.com/LaurenzV/hayro), a PDF renderer written in Rust, so they look the same on every platform and nothing extra ships with the app.
 
 ### 5. Highlights and notes
 
@@ -176,7 +176,7 @@ Get the latest version from the [Releases page](https://github.com/Peng-Rao/trel
 | Linux x64 (Debian, Ubuntu) | `trellis_<version>_amd64.deb`: `sudo apt install ./trellis_<version>_amd64.deb` | `Trellis-<version>-linux-x64.tar.gz` |
 | Windows 10/11 x64 | `Trellis-<version>-windows-x64-setup.exe` | `Trellis-<version>-windows-x64.zip` |
 
-The `.deb` installs to `/opt/trellis`, adds Trellis to the application menu and puts `trellis` on your PATH. The Windows installer adds Trellis to the Start menu and can be removed from **Settings → Apps**. With the archives, keep the files together and run `TrellisApp`: it loads PDFium from its own folder.
+The `.deb` installs to `/opt/trellis`, adds Trellis to the application menu and puts `trellis` on your PATH. The Windows installer adds Trellis to the Start menu and can be removed from **Settings → Apps**. With the archives, keep `TrellisApp` and `trellis` together.
 
 The builds are not code-signed yet. On macOS, right-click Trellis and choose **Open** the first time; on Windows, choose **More info → Run anyway** in SmartScreen. Every CI run on `main` also uploads the same packages as [build artifacts](https://github.com/Peng-Rao/trellis/actions/workflows/ci.yml).
 
@@ -197,9 +197,9 @@ cd trellis
 script/package.sh         # release build into dist/ for this system
 ```
 
-`script/package.sh` downloads the pinned PDFium build for your platform (`script/fetch-pdfium.sh`, with a checksum check), builds in release mode and writes this platform's installer and archive into `dist/` (the Windows installer needs [Inno Setup](https://jrsoftware.org/isinfo.php)). On macOS, `script/bundle.sh` builds just `dist/Trellis.app` (add `--debug` for a faster build).
+`script/package.sh` builds in release mode and writes this platform's installer and archive into `dist/` (the Windows installer needs [Inno Setup](https://jrsoftware.org/isinfo.php)). On macOS, `script/bundle.sh` builds just `dist/Trellis.app` (add `--debug` for a faster build).
 
-For development, `cargo run -p trellis-app` works on every platform once `script/fetch-pdfium.sh` has run.
+For development, `cargo run -p trellis-app` works on every platform.
 
 ### Where the library lives
 
@@ -320,7 +320,6 @@ Nothing can be deleted. To let assistants only read, turn off **Let assistants c
 | --- | --- |
 | `TRELLIS_DATA_DIR` | Library folder; defaults to the platform's folder above |
 | `TRELLIS_APP` | Path of the app executable that `trellis pick` and `trellis open` start |
-| `TRELLIS_PDFIUM` | PDFium library, or the folder holding it, if not beside the app |
 | `TRELLIS_LOG` | Log filter for the app, e.g. `debug` |
 
 All other preferences live in the Settings window and are saved to `settings.toml` in the library folder.
@@ -330,20 +329,21 @@ All other preferences live in the Settings window and are saved to `settings.tom
 ```
 crates/core   trellis-core   Model, SQLite store, search/sort, BibTeX & RIS, metadata services,
                              templates, export, file organizing, Zotero import, backup (no GPUI)
-crates/pdf    trellis-pdf    Text, annotations, region rendering through PDFium; Quick Look on
-                             macOS
-crates/pdfium trellis-pdfium Loads PDFium once per process and serializes calls into it
+crates/pdf    trellis-pdf    PDF metadata, page text, annotations and region images; Quick Look
+                             on macOS
+crates/pdfdoc trellis-pdfdoc Opens, reads and renders PDFs with hayro, for trellis-pdf and the
+                             viewer
 crates/cli    trellis-cli    The `trellis` command-line tool and MCP server (`trellis mcp`)
 app           trellis-app    The GPUI application (gpui-component widgets)
-vendor/gpui-pdf              The PDF viewer in the tabs: gpui-pdf, patched to render with PDFium
+vendor/gpui-pdf              The PDF viewer in the tabs: gpui-pdf, patched to read through trellis-pdfdoc
 skills/trellis               The Trellis skill (the app puts it in the prompt it gives you)
 ```
 
 - `gpui-kit` and `gpui-component` are pinned to exact versions, because GPUI is pre-1.0 and changes between minor releases.
 - Network and PDF work runs on the `blocking` thread pool and never on GPUI's executor.
-- PDFium is loaded at runtime: from `Trellis.app/Contents/Frameworks` on macOS, from beside `TrellisApp` on Linux and Windows. `script/fetch-pdfium.sh` downloads the pinned build for your platform into `vendor/pdfium`; the packaging scripts run it, and development builds load the library from there.
+- PDFs are read and rendered in pure Rust by hayro (pinned exactly, as it is pre-1.0). A document needs no lock, so the viewer renders several pages at once.
 - Each change is written to SQLite, and the in-memory library is then rebuilt from the database.
-- `unsafe` is forbidden in `trellis-core`, `trellis-cli`, `trellis-pdfium` and the patched viewer, and denied everywhere else but three modules that call APIs no safe binding covers: `app/src/memory.rs` (returning freed memory to the system), `crates/pdf/src/annot_colors.rs` (annotation colours through PDFium's C API) and `crates/pdf/src/quicklook.rs` (Quick Look). Every unsafe block there carries a `SAFETY:` comment, which clippy checks.
+- `unsafe` is forbidden in `trellis-core`, `trellis-cli`, `trellis-pdfdoc` and the patched viewer, and denied everywhere else but two modules that call APIs no safe binding covers: `app/src/memory.rs` (returning freed memory to the system) and `crates/pdf/src/quicklook.rs` (Quick Look). Every unsafe block there carries a `SAFETY:` comment, which clippy checks.
 - The app executable is `TrellisApp` rather than `Trellis`. macOS file systems are case-insensitive, so `Trellis` and the `trellis` CLI can't sit in the same folder.
 
 ## Development
@@ -351,7 +351,6 @@ skills/trellis               The Trellis skill (the app puts it in the prompt it
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-script/fetch-pdfium.sh                          # once: PDFium for the PDF tests
 cargo test --workspace                          # unit tests; no network needed
 cargo test -p trellis-core -- --ignored         # live metadata lookups
 script/icon.sh                                  # re-render AppIcon.icns from assets/icon.svg

@@ -3,6 +3,12 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Changed
+- PDFs are read and rendered by [hayro](https://github.com/LaurenzV/hayro), a PDF engine written in Rust, instead of Google's PDFium. Trellis no longer ships a PDF library beside the app, and the reader draws several pages at once instead of one after another.
+- Trellis's code is safe Rust but for two small modules that call operating-system APIs with no safe binding.
+
 ## [0.2.3] - 2026-12-14
 
 ### Added

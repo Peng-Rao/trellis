@@ -1,6 +1,6 @@
 //! **PDF viewing for [GPUI](https://www.gpui.rs/)** — a page-virtualized viewer.
-//! Trellis patch: documents are read and rendered by Google's PDFium (see
-//! `engine`), which must be available as a dynamic library at runtime.
+//! Trellis patch: documents are read and rendered by the pure-Rust `hayro`,
+//! through Trellis's shared `trellis-pdfdoc` crate (see `engine`).
 //!
 //! Two layers, use whichever fits:
 //!
@@ -47,7 +47,7 @@ use gpui::{
 use gpui::{MouseMoveEvent, deferred};
 
 mod engine;
-pub use engine::{Document, set_pdfium_search_paths};
+pub use engine::Document;
 
 /// Trellis patch: the viewer's interface text, in English, for the host to
 /// translate (see [`set_translator`]).
@@ -885,7 +885,7 @@ impl PdfView {
     }
 
     /// Set the handler behind the failure pane's "Open in system viewer"
-    /// button — a graceful hand-off for files PDFium can't parse (unsupported
+    /// button — a graceful hand-off for files hayro can't parse (unsupported
     /// encryption handlers, exotic features). Without one, the pane shows
     /// only the error text.
     pub fn set_on_open_external(&mut self, f: OpenExternalFn) {
