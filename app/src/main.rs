@@ -90,7 +90,7 @@ fn main() {
         theme::load_system_fonts(cx);
         theme::apply(&store.settings.general, None, cx);
         i18n::set(&store.settings.general.language);
-        gpui_pdf::set_translator(i18n::lookup);
+        trellis_reader::set_translator(i18n::lookup);
         if pick {
             picker::run(store, pick_annotations, cx);
             return;

@@ -332,8 +332,8 @@ crates/pdf    trellis-pdf    PDF metadata, page text, annotations and region ima
 crates/pdfdoc trellis-pdfdoc Opens, reads and renders PDFs with hayro, for trellis-pdf and the
                              viewer
 crates/cli    trellis-cli    The `trellis` command-line tool and MCP server (`trellis mcp`)
+crates/reader trellis-reader The PDF reader in the tabs; began as gpui-pdf 0.8.3 (MIT)
 app           trellis-app    The GPUI application (gpui-component widgets)
-vendor/gpui-pdf              The PDF viewer in the tabs: gpui-pdf, patched to read through trellis-pdfdoc
 skills/trellis               The Trellis skill (the app puts it in the prompt it gives you)
 ```
 
@@ -341,7 +341,7 @@ skills/trellis               The Trellis skill (the app puts it in the prompt it
 - Network and PDF work runs on the `blocking` thread pool and never on GPUI's executor.
 - PDFs are read and rendered in pure Rust by hayro (pinned exactly, as it is pre-1.0). A document needs no lock, so the viewer renders several pages at once.
 - Each change is written to SQLite, and the in-memory library is then rebuilt from the database.
-- Trellis is safe Rust throughout: every crate, and the patched viewer, forbids `unsafe`, so the compiler rejects it.
+- Trellis is safe Rust throughout: every crate forbids `unsafe`, so the compiler rejects it.
 - The app executable is `TrellisApp` rather than `Trellis`. macOS file systems are case-insensitive, so `Trellis` and the `trellis` CLI can't sit in the same folder.
 
 ## Development

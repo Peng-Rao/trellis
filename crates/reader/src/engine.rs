@@ -15,6 +15,10 @@ use trellis_pdfdoc::{LinkTarget, OpenError, Rect};
 
 use crate::LoadError;
 
+/// `(x, y, w, h)` on a page, each a fraction (0..1) of its width or height,
+/// origin at the top left.
+pub(crate) type NormBox = (f32, f32, f32, f32);
+
 /// A parsed PDF, shared via `Arc` with the background render tasks.
 pub struct Document {
     doc: trellis_pdfdoc::Document,
@@ -30,7 +34,7 @@ impl Document {
 
     /// `(x, y, w, h)` of a display-point rect on page `index`, as fractions
     /// of the page, clamped to it.
-    fn normalize(&self, index: usize, r: Rect) -> (f32, f32, f32, f32) {
+    fn normalize(&self, index: usize, r: Rect) -> NormBox {
         let (w, h) = self.sizes.get(index).copied().unwrap_or((1.0, 1.0));
         let (w, h) = (f64::from(w.max(1.0)), f64::from(h.max(1.0)));
         let x0 = (r.x0.min(r.x1) / w).clamp(0.0, 1.0);
@@ -77,7 +81,7 @@ pub(crate) fn render_page(
     })
     .map_err(|why| format!("render page {idx}: {why}"))?;
     let mut bgra = bitmap.rgba;
-    for px in bgra.chunks_exact_mut(4) {
+    for px in bgra.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     let buf = RgbaImage::from_raw(bitmap.width.max(1), bitmap.height.max(1), bgra)
@@ -105,7 +109,7 @@ pub(crate) enum RawLinkTarget {
 }
 
 /// Every page's link annotations: normalized `(x, y, w, h)` and target.
-pub(crate) fn links(doc: &Document) -> Vec<Vec<((f32, f32, f32, f32), RawLinkTarget)>> {
+pub(crate) fn links(doc: &Document) -> Vec<Vec<(NormBox, RawLinkTarget)>> {
     (0..doc.page_count())
         .map(|index| {
             trellis_pdfdoc::guard(|| Ok(doc.doc.links(index)))
@@ -127,10 +131,7 @@ pub(crate) fn links(doc: &Document) -> Vec<Vec<((f32, f32, f32, f32), RawLinkTar
 /// word and line breaks come back as a single space. `None` if the page
 /// doesn't exist.
 #[cfg(feature = "markup")]
-pub(crate) fn page_chars(
-    doc: &Document,
-    index: usize,
-) -> Option<Vec<(String, (f32, f32, f32, f32))>> {
+pub(crate) fn page_chars(doc: &Document, index: usize) -> Option<Vec<(String, NormBox)>> {
     let glyphs = trellis_pdfdoc::guard(|| Ok(doc.doc.glyphs(index)))
         .ok()
         .flatten()?;

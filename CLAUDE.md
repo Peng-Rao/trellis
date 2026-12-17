@@ -15,12 +15,12 @@ describes the features; its Architecture section maps the crates.
   their types.
 - **GPUI Fast only.** `gpui-kit` runs with `default-features = false` and the
   `gpui-fast` feature; nothing may enable its default `gpui-pre` backend (the
-  official GPUI crates), or two GPUI runtimes end up in the build. The viewer
-  in `vendor/gpui-pdf` reaches GPUI through `gpui-kit` the same way.
+  official GPUI crates), or two GPUI runtimes end up in the build. The reader
+  in `crates/reader` reaches GPUI through `gpui-kit` the same way.
 - **Rust 1.100 or later** (`rust-version` in the workspace `Cargo.toml`).
-- **Vendored crates** (`vendor/*`) are wired in through `[patch.crates-io]` in
-  the workspace `Cargo.toml`. Mark every change with a `Trellis patch` comment
-  and describe it in that crate's `TRELLIS-PATCH.md`.
+- **The reader** (`crates/reader`) began as gpui-pdf 0.8.3 (MIT): keep its
+  `LICENSE`. Mark each change from that release with a `Trellis patch` comment
+  and describe it in its `README.md`.
 - Keep network and PDF work off GPUI's executor: run it on the `blocking` pool.
 - `trellis-core` stays free of GPUI. Anything that is not drawing belongs there
   or in `trellis-pdf` / `trellis-pdfdoc`.

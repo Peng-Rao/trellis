@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/pdf", "crates/pdfdoc", "crates/cli", "app"]
+members = ["crates/core", "crates/pdf", "crates/pdfdoc", "crates/reader", "crates/cli", "app"]
 default-members = ["app", "crates/cli"]
 
 [workspace.package]
@@ -14,14 +14,15 @@ rust-version = "1.100"
 # Exact pins: GPUI is pre-1.0 and its API moves between releases. gpui-kit 1.0
 # pins GPUI Fast 0.1.23, gpui-base and gpui-component. Only the GPUI Fast
 # backend is enabled (no default features): it is GPUI with performance work
-# for real applications, and the same API as the official crate. The viewer in
-# vendor/gpui-pdf reaches GPUI through gpui-kit too, so there is one runtime.
+# for real applications, and the same API as the official crate. The reader in
+# crates/reader reaches GPUI through gpui-kit too, so there is one runtime.
 [workspace.dependencies]
 gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
 gpui-component = { version = "=1.0.0", default-features = false, features = ["gpui-fast"] }
 trellis-core = { path = "crates/core" }
 trellis-pdf = { path = "crates/pdf" }
 trellis-pdfdoc = { path = "crates/pdfdoc" }
+trellis-reader = { path = "crates/reader" }
 rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -48,6 +49,14 @@ flate2 = "1"
 [profile.dev.package."*"]
 opt-level = 3
 
+# The reader and the hayro wrapper under it touch every pixel of every page they
+# draw; unoptimized, dev builds would scroll PDFs visibly slower.
+[profile.dev.package.trellis-reader]
+opt-level = 3
+
+[profile.dev.package.trellis-pdfdoc]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
@@ -61,8 +70,3 @@ debug = "line-tables-only"
 
 [profile.ci.package."*"]
 opt-level = 0
-
-# gpui-pdf 0.8.3 plus two getters (current page, page count) for reading progress.
-# See vendor/gpui-pdf/TRELLIS-PATCH.md.
-[patch.crates-io]
-gpui-pdf = { path = "vendor/gpui-pdf" }

@@ -1,8 +1,11 @@
-# Vendored gpui-pdf 0.8.3
+# trellis-reader
 
-Copied from crates.io (MIT, see LICENSE) and wired in through `[patch.crates-io]`
-in the workspace `Cargo.toml`. Search for "Trellis patch" in `src/` to find every
-change.
+The PDF reader in Trellis's tabs. It began as
+[gpui-pdf](https://github.com/packetThrower/gpui-pdf) 0.8.3 by packetThrower,
+under the MIT licence (see `LICENSE`, which stays with the code), and has since
+diverged far enough to live here as a Trellis crate. "Trellis patch" comments in
+`src/` mark where it differs from that release; the sections below describe
+each difference.
 
 ## GPUI through gpui-kit, on GPUI Fast
 
@@ -10,6 +13,10 @@ Upstream depends on `gpui-pre` 0.3.12 directly. This copy depends on GPUI
 through `gpui-kit` 1.0 (`package = "gpui-kit"`, no default features, the
 `gpui-fast` feature), the way the app does, so the viewer and the app share one
 GPUI runtime: GPUI Fast 0.1.23. The viewer's code needed no changes.
+
+Upstream's own CI configuration, its crates.io README and its `API.md` (which
+described the hayro 0.9 engine and the removed forms feature) were dropped
+when the copy moved here from `vendor/`.
 
 ## Documents read through trellis-pdfdoc
 

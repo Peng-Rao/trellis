@@ -14,8 +14,8 @@ use gpui::{
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Textarea, TextareaState};
-use gpui_pdf::{CreateHighlightFn, PdfView};
 use trellis_core::model::{Highlight, PaperId};
+use trellis_reader::{CreateHighlightFn, PdfView};
 
 use crate::theme::palette;
 use crate::workspace::{Workspace, parse_hex};
@@ -140,7 +140,7 @@ impl Workspace {
             .store
             .highlights(paper)
             .iter()
-            .map(|h| gpui_pdf::Highlight {
+            .map(|h| trellis_reader::Highlight {
                 id: h.id as u64,
                 page: h.page_index as usize,
                 quote: h.quote.clone(),

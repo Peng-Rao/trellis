@@ -1,5 +1,5 @@
 //! PDF tabs beside the library, as in Zotero: each open paper gets a tab
-//! rendered by gpui-pdf, and the page it shows is saved as the paper's
+//! rendered by trellis-reader, and the page it shows is saved as the paper's
 //! reading progress.
 
 use std::cell::Cell;
@@ -15,9 +15,9 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Disableable, Sizable};
-use gpui_pdf::{FitMode, PdfEvent, PdfStyle, PdfView};
 use trellis_core::model::{PaperId, ReadingPosition};
 use trellis_core::settings::PdfFit;
+use trellis_reader::{FitMode, PdfEvent, PdfStyle, PdfView};
 
 use crate::theme::{Palette, palette, scaled};
 use crate::util::{icon, notify_error};

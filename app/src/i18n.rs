@@ -176,7 +176,7 @@ mod tests {
         keys.extend(AnnotationKind::ALL.iter().map(|k| k.label()));
         keys.extend(crate::highlights::COLORS.iter().map(|c| c.1));
         keys.extend(crate::menus::TAG_COLORS.iter().map(|c| c.0));
-        keys.extend(gpui_pdf::UI_STRINGS.iter().copied());
+        keys.extend(trellis_reader::UI_STRINGS.iter().copied());
         keys
     }
 

@@ -19,7 +19,7 @@
 //! # use std::rc::Rc;
 //! # use std::path::PathBuf;
 //! # use gpui::AppContext;
-//! # use gpui_pdf::{PdfView, PdfStyle};
+//! # use trellis_reader::{PdfView, PdfStyle};
 //! # fn demo(cx: &mut gpui::App, path: PathBuf) {
 //! let view = cx.new(|cx| {
 //!     PdfView::new(path, Rc::new(PdfStyle::default), Rc::new(|| 1.0), cx)
@@ -668,7 +668,10 @@ impl PdfView {
                 Err(e) => {
                     log::error!("read pdf: {e}");
                     let _ = this.update(cx, |this, cx| {
-                        this.fail_load(tr("Couldn’t read the file: {e}").replace("{e}", &e.to_string()), cx);
+                        this.fail_load(
+                            tr("Couldn’t read the file: {e}").replace("{e}", &e.to_string()),
+                            cx,
+                        );
                     });
                     return;
                 }
@@ -685,7 +688,10 @@ impl PdfView {
                     }
                     Err(LoadError::Other(e)) => {
                         log::error!("parse pdf: {e}");
-                        this.fail_load(tr("Couldn’t open the PDF: {e}").replace("{e}", &e.to_string()), cx);
+                        this.fail_load(
+                            tr("Couldn’t open the PDF: {e}").replace("{e}", &e.to_string()),
+                            cx,
+                        );
                     }
                 }
             });
@@ -863,7 +869,10 @@ impl PdfView {
                     // prompt for the error pane.
                     log::error!("unlock pdf: {e}");
                     this.locked = false;
-                    this.fail_load(tr("Couldn’t open the PDF: {e}").replace("{e}", &e.to_string()), cx);
+                    this.fail_load(
+                        tr("Couldn’t open the PDF: {e}").replace("{e}", &e.to_string()),
+                        cx,
+                    );
                     cx.emit(PdfEvent::LockChanged);
                 }
             });
@@ -2158,11 +2167,10 @@ impl Render for PdfView {
             .text_color(style.header_fg)
             .children(toc_toggle)
             .child(format!("📄 {name}"))
-            .child(
-                div()
-                    .text_color(style.header_muted)
-                    .child(format!("· {}", tr("{n} pages").replace("{n}", &total.to_string()))),
-            )
+            .child(div().text_color(style.header_muted).child(format!(
+                "· {}",
+                tr("{n} pages").replace("{n}", &total.to_string())
+            )))
             .child(div().flex_1())
             .child(
                 self.control("pdf-prev", "‹")
@@ -2937,7 +2945,11 @@ fn loading(style: PdfStyle) -> impl IntoElement {
         .items_center()
         .justify_center()
         .bg(style.bg)
-        .child(div().text_color(style.placeholder_fg).child(tr("Loading PDF…")))
+        .child(
+            div()
+                .text_color(style.placeholder_fg)
+                .child(tr("Loading PDF…")),
+        )
 }
 
 /// `c` at full opacity: floating surfaces (tooltips, the popover stack, the

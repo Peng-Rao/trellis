@@ -318,8 +318,8 @@ crates/core   trellis-core   数据模型、SQLite 存储、搜索/排序、BibT
 crates/pdf    trellis-pdf    PDF 元数据、页面文本、标注和区域图像
 crates/pdfdoc trellis-pdfdoc 用 hayro 打开、读取和渲染 PDF，供 trellis-pdf 和阅读器使用
 crates/cli    trellis-cli    `trellis` 命令行工具和 MCP 服务器（`trellis mcp`）
+crates/reader trellis-reader 标签页中的 PDF 阅读器，最初基于 gpui-pdf 0.8.3（MIT）
 app           trellis-app    GPUI 应用（使用 gpui-component 组件）
-vendor/gpui-pdf              标签页中的 PDF 阅读器：修改为通过 trellis-pdfdoc 读取的 gpui-pdf
 skills/trellis               Trellis 技能（应用会把它放进提供给你的提示词中）
 ```
 
@@ -327,7 +327,7 @@ skills/trellis               Trellis 技能（应用会把它放进提供给你�
 - 网络和 PDF 相关工作都在 `blocking` 线程池中运行，从不占用 GPUI 的执行器。
 - PDF 由 hayro 以纯 Rust 读取和渲染（hayro 尚未到 1.0，因此固定到确切版本）。文档无需加锁，阅读器可以同时渲染多个页面。
 - 每次修改都先写入 SQLite，然后从数据库重建内存中的文献库。
-- Trellis 全部使用安全的 Rust：每个 crate 以及修改过的阅读器都禁止 `unsafe`，编译器会拒绝它。
+- Trellis 全部使用安全的 Rust：每个 crate 都禁止 `unsafe`，编译器会拒绝它。
 - 应用的可执行文件名为 `TrellisApp` 而不是 `Trellis`：macOS 文件系统不区分大小写，`Trellis` 和命令行工具 `trellis` 无法放在同一个文件夹中。
 
 ## 开发
