@@ -1,14 +1,8 @@
 //! PDF reading: document info and first-page text for metadata detection,
 //! annotation extraction, and rendering of annotated regions, all through
-//! hayro in pure Rust (`trellis-pdfdoc`), which the viewer also uses. On
-//! macOS, Quick Look previews files.
-//!
-//! `unsafe` is denied here but for `quicklook`, which calls Objective-C APIs
-//! no safe binding covers.
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
+//! hayro in pure Rust (`trellis-pdfdoc`), which the viewer also uses.
+#![forbid(unsafe_code)]
 
-#[cfg(target_os = "macos")]
-pub mod quicklook;
 mod read;
 
 use std::path::Path;

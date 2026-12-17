@@ -8,13 +8,17 @@ version = "0.2.3"
 edition = "2024"
 license = "MIT"
 publish = false
+# GPUI 0.3 uses `str::trim_prefix` and `std::mem::DropGuard`, stable since 1.100.
+rust-version = "1.100"
 
-# Exact pins: gpui is pre-1.0 and breaks on minor bumps. gpui-kit pins the
-# matching gpui-pre release (0.3.12), gpui-base and gpui-component, and turns on
-# gpui_platform's `font-kit`, without which the macOS backend renders no text.
+# Exact pins: GPUI is pre-1.0 and its API moves between releases. gpui-kit 1.0
+# pins GPUI Fast 0.1.23, gpui-base and gpui-component. Only the GPUI Fast
+# backend is enabled (no default features): it is GPUI with performance work
+# for real applications, and the same API as the official crate. The viewer in
+# vendor/gpui-pdf reaches GPUI through gpui-kit too, so there is one runtime.
 [workspace.dependencies]
-gpui-kit = "=0.9.1"
-gpui-component = "=0.9.1"
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
+gpui-component = { version = "=1.0.0", default-features = false, features = ["gpui-fast"] }
 trellis-core = { path = "crates/core" }
 trellis-pdf = { path = "crates/pdf" }
 trellis-pdfdoc = { path = "crates/pdfdoc" }

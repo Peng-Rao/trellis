@@ -8,13 +8,16 @@ describes the features; its Architecture section maps the crates.
 - **Safe Rust only.** Don't add `unsafe` blocks, `unsafe impl`,
   `#[allow(unsafe_code)]`, or dependencies whose use from Trellis needs them.
   Choose a pure-Rust crate over a C binding (PDFs are read and rendered by
-  `hayro` for this reason). New crates start with `#![forbid(unsafe_code)]`. If
-  a task seems to need `unsafe`, stop and ask. Two older modules still contain
-  it: `app/src/memory.rs` (the macOS allocator) and `crates/pdf/src/quicklook.rs`
-  (Quick Look). Don't add to either.
+  `hayro` for this reason). Every crate root has `#![forbid(unsafe_code)]`;
+  new crates start with it too. If a task seems to need `unsafe`, stop and ask.
 - **Exact pins for pre-1.0 UI and PDF crates** (`gpui-kit`, `gpui-component`,
   `hayro`). Upgrade them on purpose, together with every crate that shares
   their types.
+- **GPUI Fast only.** `gpui-kit` runs with `default-features = false` and the
+  `gpui-fast` feature; nothing may enable its default `gpui-pre` backend (the
+  official GPUI crates), or two GPUI runtimes end up in the build. The viewer
+  in `vendor/gpui-pdf` reaches GPUI through `gpui-kit` the same way.
+- **Rust 1.100 or later** (`rust-version` in the workspace `Cargo.toml`).
 - **Vendored crates** (`vendor/*`) are wired in through `[patch.crates-io]` in
   the workspace `Cargo.toml`. Mark every change with a `Trellis patch` comment
   and describe it in that crate's `TRELLIS-PATCH.md`.

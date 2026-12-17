@@ -7,7 +7,12 @@ All notable changes to Trellis are recorded here. Versions follow
 
 ### Changed
 - PDFs are read and rendered by [hayro](https://github.com/LaurenzV/hayro), a PDF engine written in Rust, instead of Google's PDFium. Trellis no longer ships a PDF library beside the app, and the reader draws several pages at once instead of one after another.
-- Trellis's code is safe Rust but for two small modules that call operating-system APIs with no safe binding.
+- The interface runs on GPUI Kit 1.0 with its GPUI Fast backend, GPUI tuned for real applications (frame scheduling, layout and text caching, less CPU when idle). Building Trellis now needs Rust 1.100 or later.
+- Trellis is safe Rust throughout: every part of it forbids `unsafe` code.
+
+### Removed
+- Quick Look. Press <kbd>Return</kbd> to read a paper in a tab instead; the Space key no longer does anything in the paper list.
+- Returning memory to the system right after a PDF tab closes. macOS and Linux now keep freed memory cached for reuse, so Activity Monitor may show Trellis using more memory after closing large PDFs; the system reclaims it when it needs it.
 
 ## [0.2.3] - 2026-12-14
 

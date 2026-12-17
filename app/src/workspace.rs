@@ -317,21 +317,7 @@ impl Workspace {
         self.inspector
             .update(cx, |i, cx| i.set_target(ids.clone(), cx));
         if let [id] = ids.as_slice() {
-            let id = *id;
-            if let Some(path) = self
-                .library
-                .read(cx)
-                .store
-                .lib
-                .paper(id)
-                .and_then(|p| p.pdf_path.clone())
-            {
-                #[cfg(target_os = "macos")]
-                trellis_pdf::quicklook::update_if_visible(&path);
-                #[cfg(not(target_os = "macos"))]
-                let _ = path;
-            }
-            self.refresh_annotations_if_stale(id, cx);
+            self.refresh_annotations_if_stale(*id, cx);
         }
     }
 
@@ -528,27 +514,6 @@ impl Workspace {
                     )
                 },
             );
-        }
-    }
-
-    pub fn quick_look(&mut self, ids: &[PaperId], window: &mut Window, cx: &mut Context<Self>) {
-        let Some(p) = self.papers(ids, cx).into_iter().next() else {
-            return;
-        };
-        match p.pdf_path.as_ref().filter(|path| path.is_file()) {
-            #[cfg(target_os = "macos")]
-            Some(path) => {
-                trellis_pdf::quicklook::toggle(path);
-                self.refresh_annotations(p.id, cx);
-            }
-            // No Quick Look elsewhere: preview in a tab instead.
-            #[cfg(not(target_os = "macos"))]
-            Some(_) => self.open_reader(p.id, window, cx),
-            None => notify_error(
-                window,
-                cx,
-                t!("This paper has no PDF, or its PDF has moved."),
-            ),
         }
     }
 
@@ -1958,10 +1923,6 @@ impl Render for Workspace {
             .on_action(cx.listener(|ws, _: &OpenPdf, window, cx| {
                 let ids = ws.selection.clone();
                 ws.open_pdfs(&ids, window, cx)
-            }))
-            .on_action(cx.listener(|ws, _: &QuickLook, window, cx| {
-                let ids = ws.selection.clone();
-                ws.quick_look(&ids, window, cx)
             }))
             .on_action(cx.listener(|ws, _: &RevealPdf, window, cx| {
                 let ids = ws.selection.clone();

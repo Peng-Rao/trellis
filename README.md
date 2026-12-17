@@ -182,7 +182,7 @@ The builds are not code-signed yet. On macOS, right-click Trellis and choose **O
 
 ### Build from source
 
-Requires **Rust 1.88** or later. On Linux, install GPUI's system libraries first (Debian and Ubuntu package names):
+Requires **Rust 1.100** or later. On Linux, install GPUI's system libraries first (Debian and Ubuntu package names):
 
 ```sh
 sudo apt-get install pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
@@ -237,7 +237,6 @@ On Linux and Windows, use <kbd>Ctrl</kbd> where macOS uses <kbd>⌘</kbd>.
 | Keys | Action |
 | --- | --- |
 | <kbd>Return</kbd> | Open the PDF in a tab |
-| <kbd>Space</kbd> | Quick Look (a PDF tab on Linux and Windows) |
 | <kbd>Delete</kbd> | Delete the selected papers |
 | <kbd>⌘F</kbd> | Search the library, or the PDF in a tab |
 | <kbd>⌘O</kbd> | Import files |
@@ -329,8 +328,7 @@ All other preferences live in the Settings window and are saved to `settings.tom
 ```
 crates/core   trellis-core   Model, SQLite store, search/sort, BibTeX & RIS, metadata services,
                              templates, export, file organizing, Zotero import, backup (no GPUI)
-crates/pdf    trellis-pdf    PDF metadata, page text, annotations and region images; Quick Look
-                             on macOS
+crates/pdf    trellis-pdf    PDF metadata, page text, annotations and region images
 crates/pdfdoc trellis-pdfdoc Opens, reads and renders PDFs with hayro, for trellis-pdf and the
                              viewer
 crates/cli    trellis-cli    The `trellis` command-line tool and MCP server (`trellis mcp`)
@@ -339,11 +337,11 @@ vendor/gpui-pdf              The PDF viewer in the tabs: gpui-pdf, patched to re
 skills/trellis               The Trellis skill (the app puts it in the prompt it gives you)
 ```
 
-- `gpui-kit` and `gpui-component` are pinned to exact versions, because GPUI is pre-1.0 and changes between minor releases.
+- The interface is built with [GPUI Kit](https://github.com/longbridge/gpui-kit) 1.0 on its [GPUI Fast](https://github.com/longbridge/gpui-fast) backend: GPUI with performance work for real applications (frame scheduling, layout and text caching, idle CPU). `gpui-kit` and `gpui-component` are pinned to exact versions, because GPUI is pre-1.0 and changes between minor releases.
 - Network and PDF work runs on the `blocking` thread pool and never on GPUI's executor.
 - PDFs are read and rendered in pure Rust by hayro (pinned exactly, as it is pre-1.0). A document needs no lock, so the viewer renders several pages at once.
 - Each change is written to SQLite, and the in-memory library is then rebuilt from the database.
-- `unsafe` is forbidden in `trellis-core`, `trellis-cli`, `trellis-pdfdoc` and the patched viewer, and denied everywhere else but two modules that call APIs no safe binding covers: `app/src/memory.rs` (returning freed memory to the system) and `crates/pdf/src/quicklook.rs` (Quick Look). Every unsafe block there carries a `SAFETY:` comment, which clippy checks.
+- Trellis is safe Rust throughout: every crate, and the patched viewer, forbids `unsafe`, so the compiler rejects it.
 - The app executable is `TrellisApp` rather than `Trellis`. macOS file systems are case-insensitive, so `Trellis` and the `trellis` CLI can't sit in the same folder.
 
 ## Development

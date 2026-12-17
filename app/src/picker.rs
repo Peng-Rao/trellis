@@ -201,11 +201,17 @@ pub fn run(store: Store, annotations: bool, cx: &mut App) {
         ))),
         ..Default::default()
     };
-    cx.open_window(options, |window, cx| {
+    let opening = cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| Picker::new(store, annotations, window, cx));
         cx.new(|cx| Root::new(view, window, cx))
+    });
+    cx.spawn(async move |_| {
+        if let Err(e) = opening.await {
+            eprintln!("Trellis could not open the picker: {e}");
+            std::process::exit(1);
+        }
     })
-    .expect("picker window");
+    .detach();
     cx.activate(true);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {

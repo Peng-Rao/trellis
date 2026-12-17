@@ -2,6 +2,7 @@
 name = "trellis-pdf"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
@@ -10,14 +11,6 @@ trellis-core.workspace = true
 # hayro reads every PDF, on every platform, in pure Rust.
 trellis-pdfdoc.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
-
-# On macOS, Quick Look previews files.
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-foundation = "0.3"
-objc2-quick-look-ui = "0.3"
-# Quick Look is opened from the main dispatch queue (see quicklook.rs).
-dispatch2 = "0.3"
 
 [dev-dependencies]
 tempfile.workspace = true

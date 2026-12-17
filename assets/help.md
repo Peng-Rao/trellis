@@ -16,7 +16,6 @@ Trellis is a lightweight reference manager. It links your PDFs where they alread
 | Key | Action |
 | --- | --- |
 | Return | Open the PDF in a tab (or your chosen reader) |
-| Space | Quick Look |
 | Delete | Delete the selected papers |
 | ⌘F | Search |
 | ⌘O | Import files |

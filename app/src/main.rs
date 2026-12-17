@@ -1,18 +1,11 @@
 // A GUI app: release builds have no console.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-// `unsafe` lives only in `memory`.
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
+#![forbid(unsafe_code)]
 
 extern crate gpui_kit as gpui;
 
 #[macro_use]
 mod i18n;
-mod memory;
-
-#[cfg(target_os = "macos")]
-#[global_allocator]
-static ALLOCATOR: memory::Allocator = memory::Allocator;
-
 mod actions;
 mod dialogs;
 mod highlights;
@@ -32,7 +25,9 @@ mod util;
 mod window_state;
 mod workspace;
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui::{
     App, AppContext, Bounds, Entity, Global, Size, TitlebarOptions, WindowBounds, WindowHandle,
@@ -201,25 +196,31 @@ fn open_main_window(library: Entity<Library>, cx: &mut App) {
         }),
         ..Default::default()
     };
-    let mut workspace = None;
-    let handle = cx.open_window(options, |window, cx| {
+    // The window opens on the app's next turn; its builder hands the
+    // workspace back through this slot.
+    let workspace: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::default();
+    let built = workspace.clone();
+    let opening = cx.open_window(options, move |window, cx| {
         theme::reapply(window, cx);
         window.observe_window_appearance(theme::reapply).detach();
         let ws = cx.new(|cx| Workspace::new(library.clone(), window, cx));
-        workspace = Some(ws.clone());
+        *built.borrow_mut() = Some(ws.clone());
         let focus = gpui::Focusable::focus_handle(ws.read(cx), cx);
         window.focus(&focus, cx);
         cx.new(|cx| Root::new(ws, window, cx))
     });
-    let handle = match handle {
-        Ok(h) => h,
-        Err(e) => {
-            eprintln!("Trellis could not open its window: {e}");
-            std::process::exit(1);
-        }
-    };
-    let ws = workspace.expect("window built");
-    cx.set_global(MainWindow(handle, ws));
+    cx.spawn(async move |cx| {
+        let handle = match opening.await {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("Trellis could not open its window: {e}");
+                std::process::exit(1);
+            }
+        };
+        let ws = workspace.borrow_mut().take().expect("window built");
+        cx.update(|cx| cx.set_global(MainWindow(handle, ws)));
+    })
+    .detach();
     // Poll for queued URL opens; cheap, and keeps URL handling on the main thread.
     cx.spawn(async move |cx| {
         loop {
@@ -302,7 +303,7 @@ fn open_help(cx: &mut App) {
         let view = cx.new(|_| HelpView);
         cx.new(|cx| Root::new(view, window, cx))
     })
-    .ok();
+    .detach();
 }
 
 struct HelpView;

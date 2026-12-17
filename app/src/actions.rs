@@ -22,7 +22,6 @@ gpui::actions!(
         CopyRis,
         CopyCitekey,
         OpenPdf,
-        QuickLook,
         RevealPdf,
         ReplacePdf,
         RefreshMetadata,
@@ -91,7 +90,6 @@ pub fn bindings() -> Vec<KeyBinding> {
         bind("secondary-shift-[", PrevTab, None),
         bind("secondary-1", ShowLibrary, None),
         KeyBinding::new("enter", OpenPdf, Some("PaperTable")),
-        KeyBinding::new("space", QuickLook, Some("PaperTable")),
         KeyBinding::new("backspace", DeletePapers, Some("PaperTable")),
         KeyBinding::new("delete", DeletePapers, Some("PaperTable")),
         bind("secondary-backspace", DeletePapers, Some("PaperTable")),
@@ -175,7 +173,6 @@ pub fn menus() -> Vec<Menu> {
             t!("Paper"),
             vec![
                 MenuItem::action(t!("Open PDF"), OpenPdf),
-                MenuItem::action(t!("Quick Look"), QuickLook),
                 MenuItem::action(t!("Reveal in Finder"), RevealPdf),
                 MenuItem::action(t!("Replace PDF…"), ReplacePdf),
                 MenuItem::separator(),

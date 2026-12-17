@@ -223,23 +223,3 @@ pub fn section_label(text: impl Into<SharedString>, cx: &App) -> impl IntoElemen
         .text_color(p.text_secondary)
         .child(text.into())
 }
-
-/// Asks the allocator to give memory it is caching after frees back to the
-/// operating system, once the frames that still hold freed page bitmaps have
-/// been drawn. See `memory::trim`.
-pub fn return_freed_memory_soon(cx: &mut App) {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    cx.background_executor()
-        .spawn({
-            let timer = cx
-                .background_executor()
-                .timer(std::time::Duration::from_secs(1));
-            async move {
-                timer.await;
-                crate::memory::trim();
-            }
-        })
-        .detach();
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    let _ = cx;
-}

@@ -181,13 +181,6 @@ pub fn paper_menu(
             move |ws, window, cx| ws.open_pdfs(&i, window, cx)
         }))
         .item(
-            item(t!("Quick Look"), &ws, {
-                let i = i.clone();
-                move |ws, window, cx| ws.quick_look(&i, window, cx)
-            })
-            .disabled(!has_pdf),
-        )
-        .item(
             item(t!("Reveal in Finder"), &ws, {
                 let i = i.clone();
                 move |ws, window, cx| ws.reveal_pdfs(&i, window, cx)

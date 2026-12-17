@@ -48,9 +48,13 @@ search = ["markup"]
 name = "gpui_pdf"
 path = "src/lib.rs"
 
+# Trellis patch: GPUI through gpui-kit 1.0 on the GPUI Fast backend, as the app
+# uses it, instead of gpui-pre 0.3.12.
 [dependencies.gpui]
-version = "0.3.12"
-package = "gpui-pre"
+version = "=1.0.0"
+package = "gpui-kit"
+default-features = false
+features = ["gpui-fast"]
 
 # Trellis patch: documents are read through Trellis's shared hayro crate.
 [dependencies.trellis-pdfdoc]

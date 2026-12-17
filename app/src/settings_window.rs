@@ -50,14 +50,15 @@ pub fn open(cx: &mut App) {
         window_min_size: Some(size(px(680.), px(480.))),
         ..Default::default()
     };
-    let handle = cx.open_window(options, |window, cx| {
+    let opening = cx.open_window(options, |window, cx| {
         let view = cx.new(|cx| SettingsView::new(window, cx));
         cx.new(|cx| Root::new(view, window, cx))
     });
-    match handle {
-        Ok(h) => cx.set_global(SettingsWindow(h)),
+    cx.spawn(async move |cx| match opening.await {
+        Ok(h) => cx.update(|cx| cx.set_global(SettingsWindow(h))),
         Err(e) => tracing::warn!("could not open settings: {e}"),
-    }
+    })
+    .detach();
 }
 
 #[derive(Clone, Copy, PartialEq)]

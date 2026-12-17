@@ -4,6 +4,13 @@ Copied from crates.io (MIT, see LICENSE) and wired in through `[patch.crates-io]
 in the workspace `Cargo.toml`. Search for "Trellis patch" in `src/` to find every
 change.
 
+## GPUI through gpui-kit, on GPUI Fast
+
+Upstream depends on `gpui-pre` 0.3.12 directly. This copy depends on GPUI
+through `gpui-kit` 1.0 (`package = "gpui-kit"`, no default features, the
+`gpui-fast` feature), the way the app does, so the viewer and the app share one
+GPUI runtime: GPUI Fast 0.1.23. The viewer's code needed no changes.
+
 ## Documents read through trellis-pdfdoc
 
 Upstream reads documents with `hayro` 0.9 directly. This copy goes through

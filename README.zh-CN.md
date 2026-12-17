@@ -182,7 +182,7 @@ Trellis 专注于日常的阅读和引用，舍弃了大多数人从不使用的
 
 ### 从源码构建
 
-需要 **Rust 1.88** 或更高版本。在 Linux 上，请先安装 GPUI 所需的系统库（以下为 Debian 和 Ubuntu 的包名）：
+需要 **Rust 1.100** 或更高版本。在 Linux 上，请先安装 GPUI 所需的系统库（以下为 Debian 和 Ubuntu 的包名）：
 
 ```sh
 sudo apt-get install pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
@@ -224,7 +224,6 @@ cargo run -p trellis-app
 | 按键 | 操作 |
 | --- | --- |
 | <kbd>Return</kbd> | 在标签页中打开 PDF |
-| <kbd>Space</kbd> | 快速查看（在 Linux 和 Windows 上为在标签页中打开） |
 | <kbd>Delete</kbd> | 删除选中的论文 |
 | <kbd>⌘F</kbd> | 搜索文献库，或在标签页中搜索 PDF |
 | <kbd>⌘O</kbd> | 导入文件 |
@@ -316,7 +315,7 @@ codex mcp add trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp   
 ```
 crates/core   trellis-core   数据模型、SQLite 存储、搜索/排序、BibTeX 与 RIS、元数据服务、
                              模板、导出、文件整理、Zotero 导入、备份（不依赖 GPUI）
-crates/pdf    trellis-pdf    PDF 元数据、页面文本、标注和区域图像；macOS 上另有快速查看
+crates/pdf    trellis-pdf    PDF 元数据、页面文本、标注和区域图像
 crates/pdfdoc trellis-pdfdoc 用 hayro 打开、读取和渲染 PDF，供 trellis-pdf 和阅读器使用
 crates/cli    trellis-cli    `trellis` 命令行工具和 MCP 服务器（`trellis mcp`）
 app           trellis-app    GPUI 应用（使用 gpui-component 组件）
@@ -324,11 +323,11 @@ vendor/gpui-pdf              标签页中的 PDF 阅读器：修改为通过 tre
 skills/trellis               Trellis 技能（应用会把它放进提供给你的提示词中）
 ```
 
-- `gpui-kit` 和 `gpui-component` 固定在确切版本，因为 GPUI 尚未到 1.0，小版本之间也会有变化。
+- 界面基于 [GPUI Kit](https://github.com/longbridge/gpui-kit) 1.0 及其 [GPUI Fast](https://github.com/longbridge/gpui-fast) 后端构建：GPUI Fast 是针对实际应用做了性能优化的 GPUI（帧调度、布局与文本缓存、空闲时的 CPU 占用）。`gpui-kit` 和 `gpui-component` 固定在确切版本，因为 GPUI 尚未到 1.0，小版本之间也会有变化。
 - 网络和 PDF 相关工作都在 `blocking` 线程池中运行，从不占用 GPUI 的执行器。
 - PDF 由 hayro 以纯 Rust 读取和渲染（hayro 尚未到 1.0，因此固定到确切版本）。文档无需加锁，阅读器可以同时渲染多个页面。
 - 每次修改都先写入 SQLite，然后从数据库重建内存中的文献库。
-- `trellis-core`、`trellis-cli`、`trellis-pdfdoc` 和修改过的阅读器禁止使用 `unsafe`；其余代码也拒绝 `unsafe`，只有两个模块例外，因为它们调用的 API 没有安全绑定：`app/src/memory.rs`（把释放的内存还给系统）和 `crates/pdf/src/quicklook.rs`（快速查看）。其中每个 unsafe 块都带有 `SAFETY:` 注释，并由 clippy 检查。
+- Trellis 全部使用安全的 Rust：每个 crate 以及修改过的阅读器都禁止 `unsafe`，编译器会拒绝它。
 - 应用的可执行文件名为 `TrellisApp` 而不是 `Trellis`：macOS 文件系统不区分大小写，`Trellis` 和命令行工具 `trellis` 无法放在同一个文件夹中。
 
 ## 开发
