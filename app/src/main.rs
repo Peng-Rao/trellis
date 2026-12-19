@@ -230,6 +230,14 @@ fn sample_store() -> Store {
             .copied()
     {
         let _ = store.set_pdf(id, Some(pdf));
+        // `TRELLIS_SAMPLE_PAGE=7`: the PDF was last left at that page.
+        if let Some(page) = std::env::var("TRELLIS_SAMPLE_PAGE")
+            .ok()
+            .and_then(|p| p.parse().ok())
+        {
+            let pos = trellis_core::model::ReadingPosition { page, total: page };
+            let _ = store.save_reading_position(id, pos);
+        }
     }
     store
 }

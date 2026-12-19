@@ -222,6 +222,7 @@ impl Trellis {
                 tab.reader.release();
                 continue;
             }
+            tab.reader.show();
             tab.reader.apply_scroll(tx);
             let jobs = tab.reader.take_jobs();
             let events = tab.reader.take_events();

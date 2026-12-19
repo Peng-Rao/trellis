@@ -281,6 +281,14 @@ pub struct PdfReader {
     jobs: Vec<Job>,
     /// Scroll to this page on the next frame.
     go_to: Option<usize>,
+    /// The page the view is on its way to: it counts as the current page
+    /// until the view shows it, so nothing records the page it passes.
+    anchor: Option<usize>,
+    /// Each page's height as last laid out, to scroll only once a page has
+    /// its size at this zoom.
+    laid: HashMap<usize, f32>,
+    /// Out of sight (another tab is shown); its place is kept in `anchor`.
+    released: bool,
     /// The page to open at, once the pages exist.
     resume: Option<usize>,
     password: TextEdit,
@@ -330,6 +338,9 @@ impl PdfReader {
                 password: String::new(),
             }],
             go_to: None,
+            anchor: None,
+            laid: HashMap::new(),
+            released: false,
             resume: (page > 0).then_some(page),
             password: TextEdit::new(""),
             page_field: TextEdit::new(""),
@@ -377,7 +388,20 @@ impl PdfReader {
     /// Lets go of the drawn pages, for a tab that isn't shown; they are drawn
     /// again when it is.
     pub fn release(&mut self) {
+        if !self.released {
+            // The view is built again when the tab is shown: back to this page.
+            self.released = true;
+            let page = self.current_page();
+            self.go_to = page;
+            self.anchor = page;
+            self.laid.clear();
+        }
         self.drawn.clear();
+    }
+
+    /// The tab is shown again.
+    pub fn show(&mut self) {
+        self.released = false;
     }
 
     pub fn page_count(&self) -> usize {
@@ -393,7 +417,7 @@ impl PdfReader {
         if !self.is_ready() || self.dims.is_empty() {
             return None;
         }
-        self.visible.first().copied()
+        self.anchor.or_else(|| self.visible.first().copied())
     }
 
     pub fn has_outline(&self) -> bool {
@@ -436,6 +460,7 @@ impl PdfReader {
                 self.visible = (start..(start + 2).min(n)).collect();
                 if start > 0 {
                     self.go_to = Some(start);
+                    self.anchor = Some(start);
                 }
                 self.apply_fit();
             }
@@ -567,6 +592,7 @@ impl PdfReader {
     fn keep_page(&mut self) {
         if let Some(p) = self.current_page() {
             self.go_to = Some(p);
+            self.anchor = Some(p);
         }
     }
 
@@ -577,6 +603,7 @@ impl PdfReader {
         }
         let page = page.min(self.dims.len() - 1);
         self.go_to = Some(page);
+        self.anchor = Some(page);
         self.visible = std::iter::once(page).collect();
     }
 
@@ -596,10 +623,21 @@ impl PdfReader {
         format!("{}/page-{page}", self.key)
     }
 
-    /// Scrolls to a page asked for since the last frame. Call from a handler
-    /// or the app's poll.
+    /// Whether page `p` is laid out at its size for this zoom, so a scroll to
+    /// it lands where it will stay.
+    fn laid_out(&self, p: usize) -> bool {
+        let h = self.dims.get(p).map_or(0.0, |d| d.1 * self.zoom);
+        self.laid.get(&p).is_some_and(|laid| (laid - h).abs() < 0.5)
+    }
+
+    /// Scrolls to a page asked for, once that page is laid out at this zoom;
+    /// until then the page's own layout does it. Call from a handler or the
+    /// app's poll.
     pub fn apply_scroll(&mut self, tx: &mut Tx) {
-        if let Some(p) = self.go_to.take() {
+        if let Some(p) = self.go_to
+            && self.laid_out(p)
+        {
+            self.go_to = None;
             tx.scroll_key_to(self.page_key(p), 0.0);
         }
     }
@@ -1144,7 +1182,6 @@ fn body<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> El {
                         r.px_scale = scale;
                         r.apply_fit();
                     }
-                    r.apply_scroll(tx);
                 }
             }
         })
@@ -1231,6 +1268,21 @@ fn page_view<S: 'static>(
                         r.visible.insert(i);
                     } else {
                         r.visible.remove(&i);
+                    }
+                    // Arrived: the page in view is the current one again.
+                    if r.go_to.is_none() && r.anchor.is_some_and(|a| r.visible.contains(&a)) {
+                        r.anchor = None;
+                    }
+                }
+            }
+        })
+        .on_layout_tx({
+            let access = access.clone();
+            move |s: &mut S, rect: [f32; 4], tx: &mut Tx| {
+                if let Some(r) = access(s) {
+                    r.laid.insert(i, rect[3]);
+                    if r.go_to == Some(i) {
+                        r.apply_scroll(tx);
                     }
                 }
             }
