@@ -1197,7 +1197,18 @@ fn body<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> El {
 
 fn outline_view<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> El {
     let k = &r.key;
-    let current = r.current_page();
+    // The section in view: the first that starts on the page at the top, or
+    // else the last one that started before it.
+    let here_at = r.current_page().and_then(|page| {
+        r.outline
+            .iter()
+            .position(|item| item.page == Some(page))
+            .or_else(|| {
+                r.outline
+                    .iter()
+                    .rposition(|item| item.page.is_some_and(|p| p < page))
+            })
+    });
     let mut list = col()
         .key(format!("{k}/outline-list"))
         .w_full()
@@ -1205,7 +1216,7 @@ fn outline_view<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> El
         .px(6.0);
     for (i, item) in r.outline.iter().enumerate() {
         let target = item.page;
-        let here = target.is_some() && target == current;
+        let here = here_at == Some(i);
         list = list.child(
             row()
                 .key(format!("{k}/outline-{i}"))

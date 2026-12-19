@@ -201,6 +201,9 @@ pub fn view(s: &Trellis, look: &Look) -> El {
     let faint = p.text_tertiary;
     let accent = p.accent;
     let small = look.small();
+    // Custom cells set their colour: only plain text cells get the table's.
+    let ink = p.text;
+    let secondary = p.text_secondary;
     table
         .cell(move |s: &Trellis, i, col| {
             let Some(r) = s.rows.get(i) else {
@@ -223,6 +226,7 @@ pub fn view(s: &Trellis, look: &Look) -> El {
                             .child(icon(type_icon(r.paper_type), 14.0).color(tint).help(tip))
                             .child(
                                 text(r.title.clone())
+                                    .color(ink)
                                     .truncate()
                                     .shrink()
                                     .grow(1.0)
@@ -260,7 +264,7 @@ pub fn view(s: &Trellis, look: &Look) -> El {
                                 accent,
                                 4.0,
                             )))
-                            .child(text(format!("{percent}%")).font(small)),
+                            .child(text(format!("{percent}%")).font(small).color(secondary)),
                     )
                 }
                 Some(Col::Rating) => {
