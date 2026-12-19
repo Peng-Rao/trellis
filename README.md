@@ -77,7 +77,7 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 ![A paper open in a tab, with its outline and two highlights](docs/screenshots/reader.png)
 
-- Press <kbd>Return</kbd> or click a paper's progress bar to open it in a tab beside the library. Open as many as you like; the library tab is named after the collection you're in.
+- Press <kbd>Return</kbd> or click a paper's progress bar to open it in a tab beside the library. Open as many as you like; the **Library** tab takes you back.
 - The PDF opens at the page where you stopped. Its outline sits on the left, and <kbd>⌘F</kbd> searches the text.
 - Pages are drawn by macOS itself (CoreGraphics, through Rune) on a Mac, and by [hayro](https://github.com/LaurenzV/hayro), a PDF renderer written in Rust, on Linux and Windows. Nothing extra ships with the app.
 
@@ -85,13 +85,13 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/selection-menu.png" alt="Selecting text shows a menu of highlight colours, Add Note and Copy"></td>
+    <td><img src="docs/screenshots/selection-menu.png" alt="Selecting text shows highlight colours, Add Note and Copy in the reader's toolbar"></td>
     <td><img src="docs/screenshots/highlight-note.png" alt="A highlight's note being written"></td>
   </tr>
 </table>
 
-- Select text, or double-click a word, and a menu appears: pick one of eight colours to highlight it, **Add Note** to highlight it and write a note, or **Copy**.
-- Click a highlight to change its colour, edit its note or delete it.
+- Select text, or double-click a word, and the reader's toolbar offers eight colours to highlight it, **Add Note** to highlight it and write a note, and **Copy**.
+- A highlight lights up under the pointer; click it to change its colour, edit its note or delete it.
 - Highlights are kept in your library, never written into the PDF, so the file stays exactly as it was.
 
 ### 6. Annotations from any reader
@@ -104,7 +104,7 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 ### 7. Reading progress
 
-- The page you're on is saved as you read and shown as a bar in the table, under each tab, and in the reader's footer.
+- The page you're on is saved as you read, shown as a bar in the table and in the reader's toolbar, and a PDF reopens there.
 - Sort by Reading Progress to see what you've started and what you've finished.
 
 ### 8. Templates and export

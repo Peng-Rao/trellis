@@ -59,9 +59,10 @@ fn main() {
         .cloned()
         .collect();
 
-    let store = if rune::is_headless() {
-        // Headless runs (snapshots, scripted checks) use a throwaway library
-        // with sample papers, never the user's.
+    // Headless runs (snapshots, scripted checks) use a throwaway library
+    // with sample papers, never the user's, unless TRELLIS_DATA_DIR names
+    // one (the README's screenshots come from a demo library).
+    let store = if rune::is_headless() && std::env::var_os("TRELLIS_DATA_DIR").is_none() {
         sample_store()
     } else {
         let dir = data_dir();
@@ -91,15 +92,15 @@ fn main() {
         scenes: &[
             ("library", |_| {}),
             ("selected", |s| {
-                if let Some(key) = s.rows.get(1).map(|r| r.key.clone()) {
-                    s.table.select(key);
-                    s.sync_selection();
-                    s.inspector.sync(&s.store, &s.selection);
-                }
+                snap_select(s);
+            }),
+            ("annotations", |s| {
+                snap_select(s);
+                s.inspector.tab = 1;
             }),
             // `TRELLIS_SAMPLE_PDF=paper.pdf TrellisApp --snap … --scene reader`
             ("reader", |s| {
-                if let Some(id) = s.rows.first().map(|r| r.id) {
+                if let Some(id) = snap_paper(s) {
                     s.open_reader(id);
                 }
             }),
@@ -242,6 +243,44 @@ fn sample_store() -> Store {
     store
 }
 
+/// The paper snapshot scenes show: the first whose title contains
+/// `TRELLIS_SNAP_PAPER`, or else the first row.
+fn snap_paper(s: &Trellis) -> Option<Uuid> {
+    let wanted = std::env::var("TRELLIS_SNAP_PAPER").ok();
+    s.rows
+        .iter()
+        .find(|r| wanted.as_deref().is_none_or(|w| r.title.contains(w)))
+        .map(|r| r.id)
+}
+
+fn snap_select(s: &mut Trellis) {
+    if let Some(id) = snap_paper(s) {
+        s.table.select(id.to_string());
+        s.sync_selection();
+        s.inspector.sync(&s.store, &s.selection);
+    }
+}
+
+/// macOS's window buttons, drawn into headless snapshots for screenshots
+/// (`TRELLIS_SNAP_LIGHTS=1`), where the system draws none.
+fn snap_lights(at: (f32, f32)) -> Option<El> {
+    if !rune::is_headless() || std::env::var_os("TRELLIS_SNAP_LIGHTS").is_none() {
+        return None;
+    }
+    let colors = [0xFF5F57, 0xFEBC2E, 0x28C840];
+    Some(
+        row()
+            .pin(Some(at.0), Some(at.1), None, None)
+            .gap(Chrome::TRAFFIC_PITCH - Chrome::TRAFFIC_LIGHT)
+            .children(colors.into_iter().map(|c| {
+                el().size(Chrome::TRAFFIC_LIGHT, Chrome::TRAFFIC_LIGHT)
+                    .radius(Chrome::TRAFFIC_LIGHT / 2.0)
+                    .fill(rune::Color::srgb(c))
+                    .border(0.5, rune::Color::BLACK.alpha(0.12))
+            })),
+    )
+}
+
 fn poll(s: &mut Trellis, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     for url in std::mem::take(&mut s.pending_urls) {
@@ -325,7 +364,13 @@ fn view(s: &Trellis, cx: &mut Cx<Trellis>) -> El {
         .then(|| std::env::var("TRELLIS_SNAP_WINDOW").ok())
         .flatten();
     match snap.as_deref().or(cx.window_key()) {
-        Some("settings") => settings_window::view(s, &look, cx.titlebar_inset()),
+        Some("settings") => {
+            let window = settings_window::view(s, &look, cx.titlebar_inset());
+            match snap_lights((14.0, 22.0)) {
+                Some(lights) => window.child(lights),
+                None => window,
+            }
+        }
         Some("help") => help_view(&look),
         _ => main_view(s, &look, cx),
     }
@@ -369,6 +414,9 @@ fn main_view(s: &Trellis, look: &Look, cx: &mut Cx<Trellis>) -> El {
     root = root.child(el().key("body").w_full().grow(1.0).min_h(0.0).child(body));
     if let Some(n) = dialogs::notices_view(s, look) {
         root = root.child(n);
+    }
+    if let Some(lights) = snap_lights((16.0, (reader::TITLE_BAR_H - Chrome::TRAFFIC_LIGHT) / 2.0)) {
+        root = root.child(lights);
     }
     if let Some(m) = dialogs::modal_view(s, look) {
         root = root.child(m);

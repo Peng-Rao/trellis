@@ -27,7 +27,11 @@ describes the features; its Architecture section maps the crates.
   there or in `trellis-pdf` / `trellis-pdfdoc`.
 - Check views headlessly: debug builds take `--snap out.png --scene <name>`
   and use a throwaway sample library (`TRELLIS_SAMPLE_PDF` attaches a PDF,
-  `TRELLIS_SNAP_WINDOW=settings` draws the Settings window), never the user's.
+  `TRELLIS_SAMPLE_PAGE` a reading position, `TRELLIS_SNAP_WINDOW=settings`
+  draws the Settings window), never the user's; or the library at
+  `TRELLIS_DATA_DIR`. The README's screenshots come from a library made with
+  `trellis seed-demo`, with `TRELLIS_SNAP_PAPER` naming the paper scenes
+  select and `TRELLIS_SNAP_LIGHTS=1` drawing the window buttons.
 
 ## Before committing
 
