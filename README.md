@@ -10,7 +10,7 @@
 ![Windows](https://img.shields.io/badge/Windows-x64-black?logo=windows)
 ![Rust 2024](https://img.shields.io/badge/Rust-2024_edition-orange?logo=rust)
 
-**A lightweight reference manager for macOS, Linux and Windows, written in Rust on [GPUI](https://www.gpui.rs).**
+**A lightweight reference manager for macOS, Linux and Windows, written in Rust on [Rune](https://github.com/anomalyco/rune).**
 
 Trellis keeps your PDFs where they already are and fills in their metadata. Papers open in tabs beside your library, at the page where you stopped. Select text to highlight it or write a note; Trellis also reads the annotations you made in any other PDF reader, and turns papers and annotations into Markdown notes through templates you write.
 
@@ -79,7 +79,7 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 - Press <kbd>Return</kbd> or click a paper's progress bar to open it in a tab beside the library. Open as many as you like; the library tab is named after the collection you're in.
 - The PDF opens at the page where you stopped. Its outline sits on the left, and <kbd>⌘F</kbd> searches the text.
-- Pages are rendered by [hayro](https://github.com/LaurenzV/hayro), a PDF renderer written in Rust, so they look the same on every platform and nothing extra ships with the app.
+- Pages are drawn by macOS itself (CoreGraphics, through Rune) on a Mac, and by [hayro](https://github.com/LaurenzV/hayro), a PDF renderer written in Rust, on Linux and Windows. Nothing extra ships with the app.
 
 ### 5. Highlights and notes
 
@@ -182,7 +182,7 @@ The builds are not code-signed yet. On macOS, right-click Trellis and choose **O
 
 ### Build from source
 
-Requires **Rust 1.100** or later. On Linux, install GPUI's system libraries first (Debian and Ubuntu package names):
+Requires **Rust 1.100** or later. On Linux, install the system libraries Rune needs first (Debian and Ubuntu package names):
 
 ```sh
 sudo apt-get install pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
@@ -327,19 +327,19 @@ All other preferences live in the Settings window and are saved to `settings.tom
 
 ```
 crates/core   trellis-core   Model, SQLite store, search/sort, BibTeX & RIS, metadata services,
-                             templates, export, file organizing, Zotero import, backup (no GPUI)
+                             templates, export, file organizing, Zotero import, backup (no UI)
 crates/pdf    trellis-pdf    PDF metadata, page text, annotations and region images
 crates/pdfdoc trellis-pdfdoc Opens, reads and renders PDFs with hayro, for trellis-pdf and the
-                             viewer
+                             reader
 crates/cli    trellis-cli    The `trellis` command-line tool and MCP server (`trellis mcp`)
-crates/reader trellis-reader The PDF reader in the tabs; began as gpui-pdf 0.8.3 (MIT)
-app           trellis-app    The GPUI application (gpui-component widgets)
+crates/reader trellis-reader The PDF reader in the tabs, on Rune
+app           trellis-app    The Rune application (rune-kit components)
 skills/trellis               The Trellis skill (the app puts it in the prompt it gives you)
 ```
 
-- The interface is built with [GPUI Kit](https://github.com/longbridge/gpui-kit) 1.0 on its [GPUI Fast](https://github.com/longbridge/gpui-fast) backend: GPUI with performance work for real applications (frame scheduling, layout and text caching, idle CPU). `gpui-kit` and `gpui-component` are pinned to exact versions, because GPUI is pre-1.0 and changes between minor releases.
-- Network and PDF work runs on the `blocking` thread pool and never on GPUI's executor.
-- PDFs are read and rendered in pure Rust by hayro (pinned exactly, as it is pre-1.0). A document needs no lock, so the viewer renders several pages at once.
+- The interface is built with [Rune](https://github.com/anomalyco/rune), a GPU-rendered Rust UI framework, and its rune-kit components. Rune is pre-release, so it is pinned to one git revision.
+- Network and PDF work runs on Rune's task pool and never blocks the interface.
+- PDFs are read in pure Rust by hayro (pinned exactly, as it is pre-1.0). The reader draws pages with CoreGraphics on macOS and hayro elsewhere, keeps only the pages near the view, and lays a selectable text layer from hayro over each.
 - Each change is written to SQLite, and the in-memory library is then rebuilt from the database.
 - Trellis is safe Rust throughout: every crate forbids `unsafe`, so the compiler rejects it.
 - The app executable is `TrellisApp` rather than `Trellis`. macOS file systems are case-insensitive, so `Trellis` and the `trellis` CLI can't sit in the same folder.

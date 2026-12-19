@@ -87,7 +87,9 @@ pub fn page_links(doc: &Document) -> Vec<Vec<PdfLink>> {
                         RawLinkTarget::Uri(_) => {
                             // Dropped here rather than at the click: no overlay, so a
                             // hostile URI never even reads as clickable.
-                            log::warn!("pdf: dropped link annotation with unsupported URI scheme");
+                            tracing::warn!(
+                                "pdf: dropped link annotation with unsupported URI scheme"
+                            );
                             return None;
                         }
                     };

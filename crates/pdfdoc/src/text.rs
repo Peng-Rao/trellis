@@ -38,6 +38,8 @@ const LINE_SHIFT_EM: f64 = 0.5;
 pub struct Glyph {
     pub text: String,
     pub rect: Rect,
+    /// A break between lines, where `text` is a space.
+    pub line_break: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,6 +296,7 @@ impl Document {
             self.placed(index)?
                 .into_iter()
                 .map(|p| Glyph {
+                    line_break: p.kind == Kind::LineBreak,
                     text: p.text,
                     rect: p.rect,
                 })

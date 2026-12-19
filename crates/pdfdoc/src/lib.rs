@@ -79,6 +79,25 @@ pub struct Document {
 /// Opens a PDF from its bytes. An empty `password` opens an unencrypted file,
 /// or one encrypted with an empty user password.
 pub fn open(bytes: Vec<u8>, password: &str) -> Result<Document, OpenError> {
+    open_data(bytes.into(), password)
+}
+
+/// The bytes of a PDF shared with someone else (the reader's system renderer),
+/// so the file is held in memory once.
+struct Shared(std::sync::Arc<[u8]>);
+
+impl AsRef<[u8]> for Shared {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// [`open`] on bytes shared with other readers of the same file.
+pub fn open_shared(bytes: std::sync::Arc<[u8]>, password: &str) -> Result<Document, OpenError> {
+    open_data(std::sync::Arc::new(Shared(bytes)).into(), password)
+}
+
+fn open_data(bytes: hayro::hayro_syntax::PdfData, password: &str) -> Result<Document, OpenError> {
     let pdf = match Pdf::new_with_password(bytes, password) {
         Ok(pdf) => pdf,
         Err(LoadPdfError::Decryption(DecryptionError::PasswordProtected)) => {

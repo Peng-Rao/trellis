@@ -8,17 +8,14 @@ version = "0.2.3"
 edition = "2024"
 license = "MIT"
 publish = false
-# GPUI 0.3 uses `str::trim_prefix` and `std::mem::DropGuard`, stable since 1.100.
 rust-version = "1.100"
 
-# Exact pins: GPUI is pre-1.0 and its API moves between releases. gpui-kit 1.0
-# pins GPUI Fast 0.1.23, gpui-base and gpui-component. Only the GPUI Fast
-# backend is enabled (no default features): it is GPUI with performance work
-# for real applications, and the same API as the official crate. The reader in
-# crates/reader reaches GPUI through gpui-kit too, so there is one runtime.
+# Rune is pre-release and published only as git revisions of its `dev` branch,
+# which is never rewritten. Every Rune crate must name the same URL and `rev`,
+# or Cargo builds two copies of it; bump them together on purpose.
 [workspace.dependencies]
-gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
-gpui-component = { version = "=1.0.0", default-features = false, features = ["gpui-fast"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "98390fee5707b65f9a311d12433aa5456f05ad9c", features = ["native-file-dialog"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "98390fee5707b65f9a311d12433aa5456f05ad9c", default-features = false, features = ["shell-layout", "table", "menu", "markdown"] }
 trellis-core = { path = "crates/core" }
 trellis-pdf = { path = "crates/pdf" }
 trellis-pdfdoc = { path = "crates/pdfdoc" }
@@ -31,7 +28,6 @@ uuid = { version = "=1.24.1", features = ["v4", "serde"] }
 regex = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 ureq = { version = "=3.4.2", default-features = false, features = ["rustls", "gzip", "json"] }
-blocking = "=1.6.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 walkdir = "2.5"
@@ -43,17 +39,13 @@ dirs = "6"
 deunicode = "1"
 flate2 = "1"
 
-# GPUI lays out and shapes text on the CPU every frame, so an unoptimized gpui
-# drops frames the moment the paper table scrolls. Dependencies are optimized
-# even in dev; our own crates stay at opt-level 0 for fast incremental builds.
+# Dependencies are optimized even in dev, so the UI and the PDF renderer run
+# smoothly; our own crates stay at opt-level 0 for fast incremental builds.
 [profile.dev.package."*"]
 opt-level = 3
 
-# The reader and the hayro wrapper under it touch every pixel of every page they
-# draw; unoptimized, dev builds would scroll PDFs visibly slower.
-[profile.dev.package.trellis-reader]
-opt-level = 3
-
+# The hayro wrapper touches every pixel of the pages it reads; unoptimized, dev
+# builds would import and extract annotations visibly slower.
 [profile.dev.package.trellis-pdfdoc]
 opt-level = 3
 

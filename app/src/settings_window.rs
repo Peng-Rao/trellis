@@ -1,68 +1,28 @@
 //! The Settings window: General, Template, Citation & Export, AI, Sync, Backup.
+//! It is a second window over the same state as the main one.
 
-use gpui::prelude::FluentBuilder;
-use gpui::{
-    AnyElement, App, AppContext, Bounds, ClipboardItem, Context, Entity, FontWeight, Global,
-    InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, point,
-    px, size,
+use std::path::PathBuf;
+
+use rune::{
+    Color, El, FileDialogOptions, Icon, PopupItem, PopupMenu, ScrollSpec, TextEdit, TextStyle, Tx,
+    col, el, icon, row, spacer, text, text_input,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::checkbox::Checkbox;
-use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_component::switch::Switch;
-use gpui_component::{Disableable, Root, Sizable};
+use rune_kit::Switch;
 use trellis_core::ai;
-use trellis_core::settings::{Appearance, ExportFormat, OrganizeMode, OrganizeScheme, Settings};
-use trellis_core::settings::{DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
+use trellis_core::settings::{
+    Appearance, DEFAULT_FONT_SIZE, ExportFormat, MAX_FONT_SIZE, MIN_FONT_SIZE, OrganizeMode,
+    OrganizeScheme, Settings,
+};
 use trellis_core::template;
 
-use crate::library::Library;
-use crate::sync::SyncState;
-use crate::theme::{MONO, palette, scaled};
-use crate::util::{confirm, icon, notify, notify_error};
+use crate::icons;
+use crate::state::Trellis;
+use crate::theme::Look;
+use crate::util::button;
 
-struct SettingsWindow(WindowHandle<Root>);
-
-impl Global for SettingsWindow {}
-
-pub fn open(cx: &mut App) {
-    let existing = cx.try_global::<SettingsWindow>().map(|s| s.0);
-    if let Some(handle) = existing
-        && handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
-    {
-        return;
-    }
-    let options = WindowOptions {
-        titlebar: Some(TitlebarOptions {
-            title: Some(t!("Trellis Settings").into()),
-            appears_transparent: true,
-            traffic_light_position: Some(point(px(14.), px(14.))),
-        }),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(820.), px(640.)),
-            cx,
-        ))),
-        window_min_size: Some(size(px(680.), px(480.))),
-        ..Default::default()
-    };
-    let opening = cx.open_window(options, |window, cx| {
-        let view = cx.new(|cx| SettingsView::new(window, cx));
-        cx.new(|cx| Root::new(view, window, cx))
-    });
-    cx.spawn(async move |cx| match opening.await {
-        Ok(h) => cx.update(|cx| cx.set_global(SettingsWindow(h))),
-        Err(e) => tracing::warn!("could not open settings: {e}"),
-    })
-    .detach();
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Section {
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Section {
+    #[default]
     General,
     Template,
     Citation,
@@ -71,1350 +31,1422 @@ enum Section {
     Backup,
 }
 
+pub struct SettingsState {
+    pub section: Section,
+    meta_tpl: TextEdit,
+    ann_tpl: TextEdit,
+    rename_tpl: TextEdit,
+    citekey: TextEdit,
+    template_error: Option<String>,
+    /// A backup chosen to restore, waiting for the user to confirm.
+    restore: Option<PathBuf>,
+}
+
+impl SettingsState {
+    pub fn new(s: &Settings) -> Self {
+        Self {
+            section: Section::General,
+            meta_tpl: TextEdit::new(s.templates.metadata.clone()),
+            ann_tpl: TextEdit::new(s.templates.annotation.clone()),
+            rename_tpl: TextEdit::new(s.general.rename_template.clone()),
+            citekey: TextEdit::new(s.citation.citekey_pattern.clone()),
+            template_error: None,
+            restore: None,
+        }
+    }
+}
+
 /// The `trellis` CLI beside the running app; it also serves MCP.
-fn cli_path() -> std::path::PathBuf {
+fn cli_path() -> PathBuf {
     std::env::current_exe()
         .map(|exe| ai::cli_beside(&exe))
         .unwrap_or_else(|_| "trellis".into())
 }
 
-pub struct SettingsView {
-    library: Entity<Library>,
-    section: Section,
-    meta_tpl: Entity<TextareaState>,
-    ann_tpl: Entity<TextareaState>,
-    rename_tpl: Entity<InputState>,
-    citekey: Entity<InputState>,
-    template_error: Option<String>,
-    _subs: Vec<Subscription>,
-}
-
-impl SettingsView {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let library = Library::global(cx);
-        let s = library.read(cx).store.settings.clone();
-        let meta_tpl = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .rows(14)
-                .default_value(s.templates.metadata.clone())
-        });
-        let ann_tpl = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .rows(6)
-                .default_value(s.templates.annotation.clone())
-        });
-        let rename_tpl = cx
-            .new(|cx| InputState::new(window, cx).default_value(s.general.rename_template.clone()));
-        let citekey = cx.new(|cx| {
-            InputState::new(window, cx).default_value(s.citation.citekey_pattern.clone())
-        });
-
-        let subs = vec![
-            cx.subscribe_in(&meta_tpl, window, |this, input, ev: &InputEvent, _, cx| {
-                let text = input.read(cx).value().to_string();
-                this.edit_template(true, text, matches!(ev, InputEvent::Blur), cx);
-            }),
-            cx.subscribe_in(&ann_tpl, window, |this, input, ev: &InputEvent, _, cx| {
-                let text = input.read(cx).value().to_string();
-                this.edit_template(false, text, matches!(ev, InputEvent::Blur), cx);
-            }),
-            cx.subscribe_in(
-                &rename_tpl,
-                window,
-                |this, input, ev: &InputEvent, _, cx| {
-                    let text = input.read(cx).value().to_string();
-                    let save = matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. });
-                    this.update(cx, save, |s| s.general.rename_template = text.clone());
-                },
-            ),
-            cx.subscribe_in(&citekey, window, |this, input, ev: &InputEvent, _, cx| {
-                let text = input.read(cx).value().to_string();
-                let save = matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. });
-                if !text.trim().is_empty() {
-                    this.update(cx, save, |s| {
-                        s.citation.citekey_pattern = text.trim().to_string()
-                    });
-                }
-            }),
-            cx.observe(&library, |_, _, cx| cx.notify()),
-            cx.observe(&SyncState::global(cx), |_, _, cx| cx.notify()),
-        ];
-        Self {
-            library,
-            section: Section::General,
-            meta_tpl,
-            ann_tpl,
-            rename_tpl,
-            citekey,
-            template_error: None,
-            _subs: subs,
-        }
+impl Trellis {
+    /// Changes a setting and saves the file.
+    fn set(&mut self, f: impl FnOnce(&mut Settings)) {
+        f(&mut self.store.settings);
+        self.save_settings();
     }
 
-    fn settings(&self, cx: &App) -> Settings {
-        self.library.read(cx).store.settings.clone()
-    }
-
-    /// Changes a setting; `save` also writes the file.
-    fn update(&mut self, cx: &mut Context<Self>, save: bool, f: impl FnOnce(&mut Settings)) {
-        self.library.update(cx, |l, cx| {
-            f(&mut l.store.settings);
-            if save {
-                l.save_settings(cx);
-            } else {
-                cx.notify();
-            }
-        });
-    }
-
-    fn edit_template(&mut self, metadata: bool, text: String, save: bool, cx: &mut Context<Self>) {
+    fn edit_template(&mut self, metadata: bool, save: bool) {
+        let text = if metadata {
+            self.settings.meta_tpl.text.clone()
+        } else {
+            self.settings.ann_tpl.text.clone()
+        };
         match template::Template::parse(&text) {
             Ok(_) => {
-                self.template_error = None;
-                self.update(cx, save, |s| {
-                    if metadata {
-                        s.templates.metadata = text;
-                    } else {
-                        s.templates.annotation = text;
-                    }
-                });
+                self.settings.template_error = None;
+                let s = &mut self.store.settings.templates;
+                if metadata {
+                    s.metadata = text;
+                } else {
+                    s.annotation = text;
+                }
+                if save {
+                    self.save_settings();
+                }
             }
-            Err(e) => {
-                self.template_error = Some(e.0);
-                cx.notify();
-            }
+            Err(e) => self.settings.template_error = Some(e.0),
         }
     }
 
-    fn nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        let items = [
-            (Section::General, "settings", t!("General")),
-            (Section::Template, "file-text", t!("Template")),
-            (Section::Citation, "quote", t!("Citation & Export")),
-            (Section::Ai, "sparkles", t!("AI")),
-            (Section::Sync, "cloud-sync", t!("Sync")),
-            (Section::Backup, "archive", t!("Backup")),
-        ];
-        div().w(px(200.)).h_full().p_2().child(
-            div()
-                .size_full()
-                .rounded(px(12.))
-                .bg(p.sidebar)
-                .pt(px(44.))
-                .px_2()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .children(items.into_iter().map(|(section, ic, label)| {
-                    let active = self.section == section;
-                    div()
-                        .id(label)
-                        .h(px(30.))
-                        .px_2()
-                        .rounded(px(7.))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .when(active, |d| {
-                            d.bg(p.sidebar_item_active).text_color(p.accent_text)
-                        })
-                        .when(!active, |d| d.hover(|s| s.bg(p.hover)))
-                        .child(icon(ic).size(px(15.)))
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.section = section;
-                            cx.notify();
-                        }))
-                })),
-        )
+    fn set_language(&mut self, code: &str) {
+        self.set(|s| s.general.language = code.to_string());
+        crate::i18n::set(code);
+        if let Some(handle) = &self.handle
+            && let Err(e) = handle.set_menu(crate::actions::menu_items())
+        {
+            tracing::warn!("could not rebuild the menus: {e:?}");
+        }
     }
 
-    fn heading(&self, title: &str, subtitle: &str, cx: &App) -> AnyElement {
-        let p = palette(cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .pb_2()
-            .child(
-                div()
-                    .text_size(scaled(17.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title.to_string()),
-            )
-            .child(
-                div()
-                    .text_size(scaled(12.))
-                    .text_color(p.text_secondary)
-                    .child(subtitle.to_string()),
-            )
-            .into_any_element()
-    }
-
-    fn group(&self, title: &str, cx: &App) -> gpui::Div {
-        let p = palette(cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(p.separator)
-            .child(
-                div()
-                    .text_size(scaled(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title.to_string()),
-            )
-    }
-
-    fn row(&self, label: &str, control: impl IntoElement, cx: &App) -> AnyElement {
-        let p = palette(cx);
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .child(
-                div()
-                    .text_size(scaled(13.))
-                    .text_color(p.text)
-                    .child(label.to_string()),
-            )
-            .child(control)
-            .into_any_element()
-    }
-
-    fn segmented<T: Copy + PartialEq + 'static>(
-        &self,
-        id: &'static str,
-        options: &[(T, &'static str)],
-        current: T,
-        cx: &mut Context<Self>,
-        on: fn(&mut Settings, T),
-    ) -> AnyElement {
-        let p = palette(cx);
-        div()
-            .flex()
-            .p(px(2.))
-            .rounded(px(7.))
-            .bg(p.chip)
-            .children(options.iter().enumerate().map(|(i, (value, label))| {
-                let value = *value;
-                let active = value == current;
-                div()
-                    .id((id, i))
-                    .px_3()
-                    .py(px(3.))
-                    .rounded(px(5.))
-                    .text_size(scaled(12.))
-                    .cursor_pointer()
-                    .when(active, |d| d.bg(p.content).shadow_sm())
-                    .child(*label)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.update(cx, true, |s| on(s, value));
-                        crate::theme::reapply(window, cx);
-                    }))
-            }))
-            .into_any_element()
-    }
-
-    /// The interface language: the system's, or one Trellis is translated into.
-    fn language_menu(&self, current: &str) -> AnyElement {
-        let library = self.library.clone();
-        let current = current.to_string();
-        let label = crate::i18n::LANGUAGES
-            .iter()
-            .find(|l| l.code == current)
-            .map_or(t!("System"), |l| l.name);
-        Button::new("language")
-            .small()
-            .label(label)
-            .dropdown_menu(move |mut menu, _, _| {
-                let options = std::iter::once(("system", t!("System")))
-                    .chain(crate::i18n::LANGUAGES.iter().map(|l| (l.code, l.name)));
-                for (code, name) in options {
-                    let library = library.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(name)
-                            .checked(
-                                current == code
-                                    || (code == "system"
-                                        && !crate::i18n::LANGUAGES
-                                            .iter()
-                                            .any(|l| l.code == current)),
-                            )
-                            .on_click(move |_, _, cx| {
-                                library.update(cx, |l, cx| {
-                                    l.store.settings.general.language = code.to_string();
-                                    l.save_settings(cx);
-                                });
-                                crate::i18n::set(code);
-                                cx.set_menus(crate::actions::menus());
-                                cx.refresh_windows();
-                            }),
-                    );
-                }
-                menu
-            })
-            .into_any_element()
-    }
-
-    fn font_size_control(&self, size: u8, cx: &mut Context<Self>) -> AnyElement {
-        let button = |id: &'static str, target: u8| {
-            Button::new(id)
-                .small()
-                .disabled(size == target)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.update(cx, true, |s| s.general.font_size = target);
-                    crate::theme::reapply(window, cx);
-                }))
-        };
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(button("font-smaller", (size - 1).max(MIN_FONT_SIZE)).label("−"))
-            .child(div().w(px(36.)).text_center().child(size.to_string()))
-            .child(button("font-larger", (size + 1).min(MAX_FONT_SIZE)).label("+"))
-            .child(
-                button("font-default", DEFAULT_FONT_SIZE)
-                    .ghost()
-                    .icon(icon("rotate-ccw"))
-                    .tooltip(t!("Reset to Default")),
-            )
-            .into_any_element()
-    }
-
-    fn general(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx);
-        let s = self.settings(cx);
-        let g = s.general.clone();
-        let reader = g
-            .pdf_reader
-            .as_ref()
-            .and_then(|r| r.file_stem().map(|s| s.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "Trellis".into());
-        let folder = g
-            .organize_dir
-            .as_ref()
-            .map(|d| d.display().to_string())
-            .unwrap_or_else(|| t!("Not set").into());
-        let preview = {
-            let lib = &self.library.read(cx).store.lib;
-            lib.papers
-                .first()
-                .map(|paper| trellis_core::files::rename_filename(&g.rename_template, paper))
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(self.heading(t!("General"), t!("Reading, appearance and where PDFs live."), cx))
-            .child(
-                self.group(t!("Reading"), cx)
-                    .child(self.row(
-                        t!("PDF reader"),
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().text_size(scaled(12.)).text_color(p.text_secondary).child(reader))
-                            .child(Button::new("choose-reader").small().label(t!("Choose…")).on_click(cx.listener(
-                                |_this, _, _, cx| {
-                                    let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-                                        files: true,
-                                        directories: false,
-                                        multiple: false,
-                                        prompt: Some(t!("Choose Reader").into()),
-                                    });
-                                    cx.spawn(async move |this, cx| {
-                                        if let Ok(Ok(Some(paths))) = rx.await
-                                            && let Some(app) = paths.into_iter().next()
-                                        {
-                                            this.update(cx, |this, cx| {
-                                                this.update(cx, true, |s| s.general.pdf_reader = Some(app));
-                                            })
-                                            .ok();
-                                        }
-                                    })
-                                    .detach();
-                                },
-                            )))
-                            .when(g.pdf_reader.is_some(), |d| {
-                                d.child(Button::new("default-reader").small().ghost().label(t!("Use Default")).on_click(
-                                    cx.listener(|this, _, _, cx| this.update(cx, true, |s| s.general.pdf_reader = None)),
-                                ))
-                            }),
-                        cx,
-                    ))
-                    .child(self.row(t!("Language"), self.language_menu(&g.language), cx))
-                    .child(self.row(
-                        t!("Appearance"),
-                        self.segmented(
-                            "appearance",
-                            &[(Appearance::System, t!("System")), (Appearance::Light, t!("Light")), (Appearance::Dark, t!("Dark"))],
-                            g.appearance,
-                            cx,
-                            |s, v| s.general.appearance = v,
-                        ),
-                        cx,
-                    ))
-                    .child(self.row(t!("Font size"), self.font_size_control(g.font_size, cx), cx)),
-            )
-            .child(
-                self.group(t!("Organize PDFs"), cx)
-                    .child(
-                        div()
-                            .text_size(scaled(12.))
-                            .text_color(p.text_secondary)
-                            .child(t!("Copy or move linked PDFs into one folder — an iCloud Drive or Dropbox folder syncs them — sorted into subfolders.")),
-                    )
-                    .child(self.row(
-                        t!("Folder"),
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .max_w(px(300.))
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .text_size(scaled(12.))
-                                    .text_color(p.text_secondary)
-                                    .child(folder),
-                            )
-                            .child(Button::new("choose-folder").small().label(t!("Choose…")).on_click(cx.listener(
-                                |_this, _, _, cx| {
-                                    let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-                                        files: false,
-                                        directories: true,
-                                        multiple: false,
-                                        prompt: Some(t!("Use Folder").into()),
-                                    });
-                                    cx.spawn(async move |this, cx| {
-                                        if let Ok(Ok(Some(paths))) = rx.await
-                                            && let Some(dir) = paths.into_iter().next()
-                                        {
-                                            this.update(cx, |this, cx| {
-                                                this.update(cx, true, |s| s.general.organize_dir = Some(dir));
-                                            })
-                                            .ok();
-                                        }
-                                    })
-                                    .detach();
-                                },
-                            ))),
-                        cx,
-                    ))
-                    .child(self.row(
-                        t!("Method"),
-                        self.segmented(
-                            "organize-mode",
-                            &[(OrganizeMode::Copy, t!("Copy")), (OrganizeMode::Move, t!("Move"))],
-                            g.organize_mode,
-                            cx,
-                            |s, v| s.general.organize_mode = v,
-                        ),
-                        cx,
-                    ))
-                    .child(self.row(
-                        t!("Subfolders"),
-                        {
-                            let library = self.library.clone();
-                            Button::new("organize-scheme")
-                                .small()
-                                .label(crate::i18n::t(g.organize_scheme.label()))
-                                .dropdown_menu(move |mut menu, _, _| {
-                                    for scheme in OrganizeScheme::ALL {
-                                        let library = library.clone();
-                                        menu = menu.item(PopupMenuItem::new(crate::i18n::t(scheme.label())).on_click(move |_, _, cx| {
-                                            library.update(cx, |l, cx| {
-                                                l.store.settings.general.organize_scheme = scheme;
-                                                l.save_settings(cx);
-                                            });
-                                        }));
-                                    }
-                                    menu
-                                })
-                        },
-                        cx,
-                    ))
-                    .child(self.row(
-                        t!("Organize automatically on import"),
-                        Switch::new("organize-on-import")
-                            .checked(g.organize_on_import)
-                            .on_click({
-                                let library = self.library.clone();
-                                move |v, _, cx| {
-                                    let v = *v;
-                                    library.update(cx, |l, cx| {
-                                        l.store.settings.general.organize_on_import = v;
-                                        l.save_settings(cx);
-                                    })
-                                }
-                            }),
-                        cx,
-                    )),
-            )
-            .child(
-                self.group(t!("Rename PDFs"), cx)
-                    .child(self.row(
-                        t!("Rename automatically on import"),
-                        Switch::new("rename-on-import")
-                            .checked(g.rename_on_import)
-                            .on_click({
-                                let library = self.library.clone();
-                                move |v, _, cx| {
-                                    let v = *v;
-                                    library.update(cx, |l, cx| {
-                                        l.store.settings.general.rename_on_import = v;
-                                        l.save_settings(cx);
-                                    })
-                                }
-                            }),
-                        cx,
-                    ))
-                    .child(self.row(t!("Name template"), div().w(px(300.)).child(Input::new(&self.rename_tpl).small()), cx))
-                    .child(
-                        div()
-                            .text_size(scaled(11.))
-                            .text_color(p.text_tertiary)
-                            .child("{auth} {year} {title} {fulltitle} {citekey} {journal}"),
-                    )
-                    .when_some(preview, |d, preview| {
-                        d.child(
-                            div()
-                                .text_size(scaled(11.))
-                                .text_color(p.text_secondary)
-                                .child(tf!("Example: {example}", example = preview)),
-                        )
-                    }),
-            )
-            .child(
-                self.group(t!("Deleting"), cx).child(self.row(
-                    t!("Also trash the PDF when deleting a paper (default)"),
-                    Switch::new("delete-pdf")
-                        .checked(g.delete_pdf_with_paper)
-                        .on_click({
-                            let library = self.library.clone();
-                            move |v, _, cx| {
-                                let v = *v;
-                                library.update(cx, |l, cx| {
-                                    l.store.settings.general.delete_pdf_with_paper = v;
-                                    l.save_settings(cx);
-                                })
-                            }
-                        }),
-                    cx,
-                )),
-            )
-            .into_any_element()
-    }
-
-    fn template(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx);
-        let preview = {
-            let store = &self.library.read(cx).store;
-            store.lib.papers.first().map(|paper| {
-                let anns = store.annotations(paper.id);
-                trellis_core::export::render(
-                    paper,
-                    &store.lib,
-                    &anns,
-                    &store.settings,
-                    true,
-                    trellis_core::export::Images::Omit,
-                )
-                .map(|r| r.markdown)
-                .unwrap_or_else(|e| e.0)
-            })
-        };
-        let reset = |id: &'static str, state: Entity<TextareaState>, default: &'static str| {
-            Button::new(id)
-                .ghost()
-                .xsmall()
-                .icon(icon("rotate-ccw"))
-                .tooltip(t!("Reset to Default"))
-                .on_click(move |_, window, cx| {
-                    state.update(cx, |s, cx| s.set_value(default, window, cx));
-                })
-        };
-        let _ = window;
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(self.heading(t!("Template"), t!("Customize the export template used across Trellis."), cx))
-            .child(
-                self.group(t!("Template Body"), cx)
-                    .child(
-                        div()
-                            .relative()
-                            .font_family(MONO)
-                            .text_size(scaled(12.))
-                            .child(Textarea::new(&self.meta_tpl))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_1()
-                                    .right_1()
-                                    .child(reset("reset-meta", self.meta_tpl.clone(), template::DEFAULT_METADATA_TEMPLATE)),
-                            ),
-                    ),
-            )
-            .child(
-                self.group(t!("Annotation Template"), cx)
-                    .child(
-                        div()
-                            .text_size(scaled(12.))
-                            .text_color(p.text_secondary)
-                            .child(t!("How each PDF annotation is rendered in detailed exports.")),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .font_family(MONO)
-                            .text_size(scaled(12.))
-                            .child(Textarea::new(&self.ann_tpl))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_1()
-                                    .right_1()
-                                    .child(reset("reset-ann", self.ann_tpl.clone(), template::DEFAULT_ANNOTATION_TEMPLATE)),
-                            ),
-                    ),
-            )
-            .when_some(self.template_error.clone(), |d, e| {
-                d.child(div().text_size(scaled(12.)).text_color(gpui::red()).child(e))
-            })
-            .child(
-                self.group(t!("Variables"), cx)
-                    .child(
-                        div()
-                            .text_size(scaled(12.))
-                            .text_color(p.text_secondary)
-                            .child("{{variable}} substitutes; {{#variable}}…{{/variable}} renders only when it has a value; {{^variable}}…{{/variable}} only when it is empty."),
-                    )
-                    .child(div().text_size(scaled(11.)).font_weight(FontWeight::SEMIBOLD).child(t!("Metadata template")))
-                    .child(
-                        div()
-                            .font_family(MONO)
-                            .text_size(scaled(11.))
-                            .text_color(p.text_secondary)
-                            .child(template::METADATA_VARIABLES.join(", ")),
-                    )
-                    .child(div().text_size(scaled(11.)).font_weight(FontWeight::SEMIBOLD).child(t!("Annotation template")))
-                    .child(
-                        div()
-                            .font_family(MONO)
-                            .text_size(scaled(11.))
-                            .text_color(p.text_secondary)
-                            .child(template::ANNOTATION_VARIABLES.join(", ")),
-                    ),
-            )
-            .when_some(preview, |d, preview| {
-                d.child(
-                    self.group(t!("Preview"), cx).child(
-                        div()
-                            .font_family(MONO)
-                            .text_size(scaled(11.))
-                            .text_color(p.text_secondary)
-                            .whitespace_normal()
-                            .child(preview),
-                    ),
-                )
-            })
-            .into_any_element()
-    }
-
-    fn citation(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx);
-        let s = self.settings(cx);
-        let c = s.citation.clone();
-        let example = {
-            let lib = &self.library.read(cx).store.lib;
-            lib.papers
-                .first()
-                .map(|paper| trellis_core::citekey::expand(&c.citekey_pattern, paper))
-        };
-        let fields = c.bibtex_fields.clone();
-        let library = self.library.clone();
-        let check =
-            move |id: &'static str,
-                  label: &'static str,
-                  value: bool,
-                  set: fn(&mut trellis_core::bibtex::ExportFields, bool)| {
-                let library = library.clone();
-                Checkbox::new(id)
-                    .label(label)
-                    .checked(value)
-                    .on_click(move |v, _, cx| {
-                        let v = *v;
-                        library.update(cx, |l, cx| {
-                            set(&mut l.store.settings.citation.bibtex_fields, v);
-                            l.save_settings(cx);
-                        });
-                    })
-            };
-        let pattern_menu = {
-            let citekey = self.citekey.clone();
-            Button::new("citekey-presets")
-                .small()
-                .label(t!("Presets"))
-                .dropdown_menu(move |mut menu, _, _| {
-                    for pattern in trellis_core::citekey::PATTERNS {
-                        let citekey = citekey.clone();
-                        menu = menu.item(PopupMenuItem::new(pattern).on_click(
-                            move |_, window, cx| {
-                                citekey.update(cx, |s, cx| s.set_value(pattern, window, cx));
-                                Library::global(cx).update(cx, |l, cx| {
-                                    l.store.settings.citation.citekey_pattern = pattern.to_string();
-                                    l.save_settings(cx);
-                                });
-                            },
-                        ));
-                    }
-                    menu
-                })
-        };
-        let cli = cli_path().display().to_string();
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(self.heading(t!("Citation & Export"), t!("Citekeys, BibTeX fields and note export."), cx))
-            .child(
-                self.group(t!("Citekeys"), cx)
-                    .child(self.row(
-                        t!("Pattern"),
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(div().w(px(220.)).font_family(MONO).child(Input::new(&self.citekey).small()))
-                            .child(pattern_menu),
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .text_size(scaled(11.))
-                            .text_color(p.text_tertiary)
-                            .child("{auth} {Auth} {AUTH} {year} {shortyear} {title} {Title}"),
-                    )
-                    .when_some(example, |d, ex| {
-                        d.child(div().text_size(scaled(11.)).text_color(p.text_secondary).child(tf!("Example: {example}", example = ex)))
-                    })
-                    .child(self.row(
-                        t!("Assign citekeys to new papers"),
-                        Switch::new("auto-citekey").checked(c.auto_citekey).on_click({
-                            let library = self.library.clone();
-                            move |v, _, cx| {
-                                let v = *v;
-                                library.update(cx, |l, cx| {
-                                    l.store.settings.citation.auto_citekey = v;
-                                    l.save_settings(cx);
-                                })
-                            }
-                        }),
-                        cx,
-                    )),
-            )
-            .child(
-                self.group(t!("BibTeX Fields"), cx).child(
-                    div()
-                        .grid()
-                        .grid_cols(2)
-                        .gap_2()
-                        .child(check("f-doi", "DOI", fields.doi, |f, v| f.doi = v))
-                        .child(check("f-url", "URL", fields.url, |f, v| f.url = v))
-                        .child(check("f-isbn", "ISBN", fields.isbn, |f, v| f.isbn = v))
-                        .child(check("f-eprint", t!("arXiv eprint"), fields.eprint, |f, v| f.eprint = v))
-                        .child(check("f-abstract", t!("Abstract"), fields.abstract_text, |f, v| f.abstract_text = v))
-                        .child(check("f-note", t!("Notes"), fields.note, |f, v| f.note = v))
-                        .child(check("f-keywords", t!("Tags as keywords"), fields.keywords, |f, v| f.keywords = v))
-                        .child(check("f-file", t!("PDF path (file)"), fields.file, |f, v| f.file = v)),
-                ),
-            )
-            .child(
-                self.group(t!("Note Export"), cx)
-                    .child(self.row(
-                        t!("Format"),
-                        self.segmented(
-                            "export-format",
-                            &[
-                                (ExportFormat::Auto, t!("Automatic")),
-                                (ExportFormat::Markdown, "Markdown"),
-                                (ExportFormat::TextBundle, "TextBundle"),
-                            ],
-                            c.export_format,
-                            cx,
-                            |s, v| s.citation.export_format = v,
-                        ),
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .text_size(scaled(11.))
-                            .text_color(p.text_tertiary)
-                            .child(t!("Automatic writes .textbundle when a note carries annotation images, .md otherwise.")),
-                    )
-                    .child(self.row(
-                        t!("Include annotations"),
-                        Switch::new("include-annotations").checked(c.include_annotations).on_click({
-                            let library = self.library.clone();
-                            move |v, _, cx| {
-                                let v = *v;
-                                library.update(cx, |l, cx| {
-                                    l.store.settings.citation.include_annotations = v;
-                                    l.save_settings(cx);
-                                })
-                            }
-                        }),
-                        cx,
-                    )),
-            )
-            .child(
-                self.group(t!("Automation"), cx)
-                    .child(
-                        div()
-                            .text_size(scaled(12.))
-                            .text_color(p.text_secondary)
-                            .child(t!("Shortcuts and scripts can render papers with your template through the command-line tool, and open papers with trellis:// links.")),
-                    )
-                    .child(div().font_family(MONO).text_size(scaled(11.)).child(format!("{cli} pick --annotations")))
-                    .child(div().font_family(MONO).text_size(scaled(11.)).child(format!("{cli} render --citekey vaswani:2017")))
-                    .child(div().font_family(MONO).text_size(scaled(11.)).child("open trellis://paper/<id>")),
-            )
-            .into_any_element()
-    }
-
-    /// Monospaced text the user copies into another app, with a Copy button.
-    fn copyable(&self, id: &'static str, text: String, cx: &App) -> AnyElement {
-        let p = palette(cx);
-        let copied = text.clone();
-        div()
-            .flex()
-            .items_start()
-            .gap_2()
-            .p_2()
-            .rounded(px(7.))
-            .bg(p.chip)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .font_family(MONO)
-                    .text_size(scaled(11.))
-                    .whitespace_normal()
-                    .child(text),
-            )
-            .child(
-                Button::new(id)
-                    .xsmall()
-                    .ghost()
-                    .icon(icon("copy"))
-                    .tooltip(t!("Copy"))
-                    .on_click(move |_, window, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                        notify(window, cx, t!("Copied"));
-                    }),
-            )
-            .into_any_element()
-    }
-
-    fn note(&self, text: &'static str, cx: &App) -> AnyElement {
-        div()
-            .text_size(scaled(12.))
-            .text_color(palette(cx).text_secondary)
-            .child(text)
-            .into_any_element()
-    }
-
-    fn label(&self, text: &'static str) -> AnyElement {
-        div()
-            .pt_1()
-            .text_size(scaled(12.))
-            .font_weight(FontWeight::MEDIUM)
-            .child(text)
-            .into_any_element()
-    }
-
-    fn ai(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx);
-        let cli = cli_path();
-        let allow = self.settings(cx).ai.allow_changes;
-        let prompt = ai::skill_prompt(&cli);
-        let prompt_preview = format!("{}\n…", prompt.split("\n\n").next().unwrap_or_default());
-        let cli_missing = !cli.exists();
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(self.heading(
-                t!("AI"),
-                t!("Let Claude, ChatGPT, Cursor and other AI assistants search, read and cite your library."),
-                cx,
-            ))
-            .when(cli_missing, |d| {
-                d.child(
-                    div()
-                        .text_size(scaled(12.))
-                        .text_color(gpui::red())
-                        .child(tf!(
-                            "The trellis command-line tool is missing from {folder}. Reinstall Trellis, or build it with cargo build -p trellis-cli.",
-                            folder = cli.parent().map(|d| d.display().to_string()).unwrap_or_default()
-                        )),
-                )
-            })
-            .child(
-                self.group(t!("Access"), cx)
-                    .child(self.row(
-                        t!("Let assistants change the library"),
-                        Switch::new("ai-allow-changes").checked(allow).on_click({
-                            let library = self.library.clone();
-                            move |v, _, cx| {
-                                let v = *v;
-                                library.update(cx, |l, cx| {
-                                    l.store.settings.ai.allow_changes = v;
-                                    l.save_settings(cx);
-                                })
-                            }
-                        }),
-                        cx,
-                    ))
-                    .child(self.note(
-                        t!("Assistants can always search, read and cite. With this on they can also write paper notes, tag and file papers, and add papers by DOI, arXiv id or ISBN. They can never delete anything."),
-                        cx,
-                    )),
-            )
-            .child(
-                self.group(t!("Connect with MCP"), cx)
-                    .child(self.note(
-                        t!("Trellis serves your library to assistants over the Model Context Protocol. Add it once to each assistant you use; Trellis doesn't need to be running."),
-                        cx,
-                    ))
-                    .child(self.label(t!("Claude Code — run in a terminal")))
-                    .child(self.copyable("copy-claude-code", ai::claude_code_command(&cli), cx))
-                    .child(self.label(t!("Codex — run in a terminal")))
-                    .child(self.copyable("copy-codex", ai::codex_command(&cli), cx))
-                    .child(self.label(t!("Claude Desktop, Cursor and other apps")))
-                    .child(self.note(
-                        t!("Add this to the app's MCP configuration. In Claude Desktop: Settings → Developer → Edit Config, then restart Claude."),
-                        cx,
-                    ))
-                    .child(self.copyable("copy-config", ai::mcp_config(&cli), cx)),
-            )
-            .child(
-                self.group(t!("Skill"), cx)
-                    .child(self.note(
-                        t!("The Trellis skill teaches your agent how to work with your library: search before answering, cite with your citekeys and never invent references, give page numbers, and write literature reviews and reading notes."),
-                        cx,
-                    ))
-                    .child(self.note(
-                        t!("Copy this prompt and send it to Claude Code, Codex or another agent. The skill is inside it; the agent saves it where it keeps skills."),
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .p_2()
-                            .rounded(px(7.))
-                            .bg(p.chip)
-                            .font_family(MONO)
-                            .text_size(scaled(11.))
-                            .text_color(p.text_secondary)
-                            .child(prompt_preview),
-                    )
-                    .child(
-                        div().flex().child(
-                            Button::new("copy-skill-prompt")
-                                .small()
-                                .primary()
-                                .icon(icon("copy"))
-                                .label(t!("Copy Prompt"))
-                                .on_click(move |_, window, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(prompt.clone()));
-                                    notify(window, cx, t!("Copied the prompt. Paste it into your agent."));
-                                }),
-                        ),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    fn sync(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx);
-        let settings = self.settings(cx);
-        let enabled = settings.sync.enabled;
-        let custom = settings.sync.folder.is_some();
-        let folder = crate::sync::folder(&settings);
-        let state = SyncState::global(cx);
-        let (status, failed, running, devices) = {
-            let st = state.read(cx);
-            let (status, failed) = if !enabled {
-                (String::new(), false)
-            } else if st.running {
-                (t!("Syncing…").to_string(), false)
-            } else if let Some(e) = &st.error {
-                (e.clone(), true)
-            } else if let Some(at) = st.last {
-                (tf!("Last synced {time}", time = at.format("%H:%M")), false)
-            } else {
-                (t!("Not synced yet").to_string(), false)
-            };
-            (status, failed, st.running, st.devices.clone())
-        };
-        let start = {
-            let state = state.clone();
-            move |cx: &mut App| state.update(cx, |s, cx| s.start(cx))
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(self.heading(
-                t!("Sync"),
-                t!("Keep your library the same on every Mac you use, through iCloud Drive."),
-                cx,
-            ))
-            .child(
-                self.group(t!("iCloud Drive"), cx)
-                    .child(self.row(
-                        t!("Sync this library"),
-                        Switch::new("sync-enabled").checked(enabled).on_click({
-                            let library = self.library.clone();
-                            let start = start.clone();
-                            move |v, _, cx| {
-                                let v = *v;
-                                library.update(cx, |l, cx| {
-                                    l.store.settings.sync.enabled = v;
-                                    l.save_settings(cx);
-                                });
-                                if v {
-                                    start(cx);
-                                }
-                            }
-                        }),
-                        cx,
-                    ))
-                    .child(self.note(
-                        t!("Papers, notes, tags, collections, highlights and reading positions sync. PDFs are copied into the sync folder so every Mac can open them. Settings stay on each Mac."),
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .font_family(MONO)
-                                    .text_size(scaled(11.))
-                                    .text_color(p.text_secondary)
-                                    .child(folder.as_ref().map_or("—".to_string(), |f| f.display().to_string())),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .gap_2()
-                                    .when(custom, |d| {
-                                        d.child(Button::new("sync-icloud").small().ghost().label(t!("Use iCloud Drive")).on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                this.update(cx, true, |s| s.sync.folder = None);
-                                            }),
-                                        ))
-                                    })
-                                    .when_some(folder.clone().filter(|f| f.exists()), |d, f| {
-                                        d.child(Button::new("sync-reveal").small().ghost().label(t!("Show in Finder")).on_click(
-                                            move |_, _, cx| cx.reveal_path(&f),
-                                        ))
-                                    })
-                                    .child(Button::new("sync-folder").small().label(t!("Choose…")).on_click(cx.listener(
-                                        |_this, _, _, cx| {
-                                            let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-                                                files: false,
-                                                directories: true,
-                                                multiple: false,
-                                                prompt: Some(t!("Use Folder").into()),
-                                            });
-                                            cx.spawn(async move |this, cx| {
-                                                if let Ok(Ok(Some(paths))) = rx.await
-                                                    && let Some(dir) = paths.into_iter().next()
-                                                {
-                                                    this.update(cx, |this, cx| {
-                                                        this.update(cx, true, |s| s.sync.folder = Some(dir));
-                                                    })
-                                                    .ok();
-                                                }
-                                            })
-                                            .detach();
-                                        },
-                                    ))),
-                            ),
-                    )
-                    .when(enabled, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .text_size(scaled(12.))
-                                        .text_color(if failed { gpui::red() } else { p.text_secondary })
-                                        .child(status),
-                                )
-                                .child(
-                                    Button::new("sync-now")
-                                        .small()
-                                        .label(t!("Sync Now"))
-                                        .loading(running)
-                                        .on_click(move |_, _, cx| start(cx)),
-                                ),
-                        )
-                    }),
-            )
-            .when(enabled && !devices.is_empty(), |d| {
-                d.child(self.group(t!("Devices"), cx).children(devices.into_iter().map(|dev| {
-                    let when = chrono::DateTime::from_timestamp_millis(dev.last_sync)
-                        .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
-                        .unwrap_or_default();
-                    let name = if dev.this {
-                        tf!("{name} (this Mac)", name = dev.name)
-                    } else {
-                        dev.name
-                    };
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_size(scaled(13.))
-                        .child(icon("laptop").size(px(15.)).text_color(p.text_secondary))
-                        .child(div().flex_1().child(name))
-                        .child(div().text_size(scaled(12.)).text_color(p.text_secondary).child(when))
-                })))
-            })
-            .into_any_element()
-    }
-
-    fn backup(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx);
-        let dir = self.library.read(cx).store.dir.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(self.heading(t!("Backup"), t!("Keep your library safe, or bring one in from Zotero."), cx))
-            .child(
-                self.group(t!("Backup & Restore"), cx)
-                    .child(
-                        div()
-                            .text_size(scaled(12.))
-                            .text_color(p.text_secondary)
-                            .child(t!("A backup holds the library database and settings. Linked PDFs are not included.")),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(Button::new("backup").small().label(t!("Back Up Library…")).on_click(cx.listener(
-                                |this, _, window, cx| this.create_backup(window, cx),
-                            )))
-                            .child(Button::new("restore").small().label(t!("Restore from Backup…")).on_click(cx.listener(
-                                |this, _, window, cx| this.restore_backup(window, cx),
-                            ))),
-                    ),
-            )
-            .child(
-                self.group(t!("Import from External Sources"), cx)
-                    .child(
-                        div()
-                            .text_size(scaled(12.))
-                            .text_color(p.text_secondary)
-                            .child(t!("Zotero: select the folder containing your zotero.sqlite file. Items, collections (up to three levels), tags and PDF attachments are imported.")),
-                    )
-                    .child(Button::new("zotero").small().label(t!("Import from Zotero…")).on_click(cx.listener(
-                        |this, _, window, cx| this.import_zotero(window, cx),
-                    ))),
-            )
-            .child(
-                self.group(t!("Library Location"), cx).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(div().font_family(MONO).text_size(scaled(11.)).text_color(p.text_secondary).child(dir.display().to_string()))
-                        .child(Button::new("reveal-lib").small().ghost().label(t!("Show in Finder")).on_click(move |_, _, cx| {
-                            cx.reveal_path(&dir.join("library.sqlite"))
-                        })),
-                ),
-            )
-            .into_any_element()
-    }
-
-    fn create_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn create_backup(&mut self, tx: &mut Tx) {
         let name = format!(
             "Trellis Backup {}.zip",
             chrono::Local::now().format("%Y-%m-%d")
         );
-        let home = std::env::var_os("HOME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_default();
-        let rx = cx.prompt_for_new_path(&home, Some(&name));
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(path))) = rx.await else { return };
-            this.update_in(cx, |this, window, cx| {
-                let result = trellis_core::backup::create(&this.library.read(cx).store, &path);
-                match result {
-                    Ok(m) => notify(window, cx, tf!("Backed up {n} papers", n = m.papers)),
-                    Err(e) => notify_error(window, cx, e.to_string()),
-                }
-            })
-            .ok();
-        })
-        .detach();
+        let options = FileDialogOptions {
+            file_name: Some(name),
+            directory: std::env::var_os("HOME").map(PathBuf::from),
+            ..Default::default()
+        };
+        tx.save_file(options, |s: &mut Trellis, result, _: &mut Tx| {
+            let Ok(Some(path)) = result else { return };
+            match trellis_core::backup::create(&s.store, &path) {
+                Ok(m) => s.notify(tf!("Backed up {n} papers", n = m.papers)),
+                Err(e) => s.error(e.to_string()),
+            }
+        });
     }
 
-    fn restore_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(t!("Restore").into()),
+    fn choose_backup(&mut self, tx: &mut Tx) {
+        let options = FileDialogOptions {
+            title: t!("Restore").into(),
+            ..Default::default()
+        }
+        .filter("Trellis Backup", &["zip"]);
+        tx.open_files(options, |s: &mut Trellis, result, _: &mut Tx| {
+            if let Ok(Some(paths)) = result {
+                s.settings.restore = paths.into_iter().next();
+            }
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            this.update_in(cx, |this, window, cx| {
-                let library = this.library.clone();
-                confirm(
-                    window,
-                    cx,
-                    t!("Restore this backup?"),
-                    t!("The backup will replace your library. This cannot be undone. Sync will pause. When you resume sync, records deleted before the restore can return on other devices."),
-                    t!("Restore"),
-                    None,
-                    move |_, window, cx| {
-                        if SyncState::global(cx).read(cx).running {
-                            notify_error(window, cx, t!("Wait for sync to finish before restoring a backup."));
-                            return;
-                        }
-                        let result = library.update(cx, |l, cx| {
-                            let r = trellis_core::backup::restore(&mut l.store, &path);
-                            cx.notify();
-                            r
-                        });
-                        match result {
-                            Ok(m) => {
-                                crate::theme::reapply(window, cx);
-                                notify(window, cx, tf!("Restored {n} papers", n = m.papers));
-                            }
-                            Err(e) => notify_error(window, cx, e.to_string()),
-                        }
-                    },
-                );
-            })
-            .ok();
-        })
-        .detach();
     }
 
-    fn import_zotero(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(t!("Import").into()),
+    fn restore_backup(&mut self) {
+        let Some(path) = self.settings.restore.take() else {
+            return;
+        };
+        if self.sync.running {
+            self.error(t!("Wait for sync to finish before restoring a backup."));
+            return;
+        }
+        let result = trellis_core::backup::restore(&mut self.store, &path);
+        self.mutate(|_| Ok(()));
+        self.settings = SettingsState::new(&self.store.settings);
+        self.settings.section = Section::Backup;
+        match result {
+            Ok(m) => self.notify(tf!("Restored {n} papers", n = m.papers)),
+            Err(e) => self.error(e.to_string()),
+        }
+    }
+
+    fn import_zotero(&mut self, tx: &mut Tx) {
+        let options = FileDialogOptions {
+            title: t!("Import").into(),
+            ..Default::default()
+        }
+        .allow_directories(true);
+        tx.open_files(options, |s: &mut Trellis, result, _: &mut Tx| {
+            let Ok(Some(paths)) = result else { return };
+            let Some(dir) = paths.into_iter().next() else {
+                return;
+            };
+            let result = trellis_core::zotero::import(&mut s.store, &dir);
+            s.mutate(|_| Ok(()));
+            match result {
+                Ok(z) => s.notify(tf!(
+                    "Imported {added} papers ({pdfs} with PDFs) and {collections} collections; skipped {skipped} duplicates",
+                    added = z.added,
+                    pdfs = z.with_pdf,
+                    collections = z.collections,
+                    skipped = z.skipped
+                )),
+                Err(e) => s.error(e.to_string()),
+            }
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else { return };
-            let Some(dir) = paths.into_iter().next() else { return };
-            this.update_in(cx, |this, window, cx| {
-                let result = this.library.update(cx, |l, cx| {
-                    let r = trellis_core::zotero::import(&mut l.store, &dir);
-                    cx.notify();
-                    r
-                });
-                match result {
-                    Ok(s) => notify(
-                        window,
-                        cx,
-                        tf!(
-                            "Imported {added} papers ({pdfs} with PDFs) and {collections} collections; skipped {skipped} duplicates",
-                            added = s.added,
-                            pdfs = s.with_pdf,
-                            collections = s.collections,
-                            skipped = s.skipped
-                        ),
-                    ),
-                    Err(e) => notify_error(window, cx, e.to_string()),
-                }
-            })
-            .ok();
-        })
-        .detach();
+    }
+
+    /// Picks a file or folder, then stores it with `set`.
+    fn choose_path(
+        &mut self,
+        tx: &mut Tx,
+        title: &str,
+        folder: bool,
+        set: fn(&mut Settings, PathBuf),
+    ) {
+        let options = FileDialogOptions {
+            title: title.into(),
+            ..Default::default()
+        }
+        .allow_directories(folder);
+        tx.open_files(options, move |s: &mut Trellis, result, _: &mut Tx| {
+            if let Ok(Some(paths)) = result
+                && let Some(path) = paths.into_iter().next()
+            {
+                s.set(|st| set(st, path));
+            }
+        });
     }
 }
 
-impl Render for SettingsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        let body = match self.section {
-            Section::General => self.general(cx),
-            Section::Template => self.template(window, cx),
-            Section::Citation => self.citation(cx),
-            Section::Ai => self.ai(cx),
-            Section::Sync => self.sync(cx),
-            Section::Backup => self.backup(cx),
-        };
-        div()
-            .size_full()
-            .flex()
-            .bg(p.window)
-            .text_color(p.text)
-            .text_size(scaled(13.))
-            .child(self.nav(cx))
+// Building blocks
+
+fn heading(look: &Look, title: &str, subtitle: &str) -> El {
+    col()
+        .w_full()
+        .gap(4.0)
+        .pb(8.0)
+        .child(
+            text(title.to_string())
+                .font(look.ty(17.0, 600.0))
+                .color(look.p.text),
+        )
+        .child(
+            text(subtitle.to_string())
+                .font(look.ty(12.0, 400.0))
+                .color(look.p.text_secondary)
+                .wrap(),
+        )
+}
+
+fn group(look: &Look, title: &str) -> El {
+    col()
+        .w_full()
+        .gap(12.0)
+        .padding(16.0)
+        .radius(10.0)
+        .border(1.0, look.p.separator)
+        .child(
+            text(title.to_string())
+                .font(look.ty(13.0, 600.0))
+                .color(look.p.text),
+        )
+}
+
+fn setting_row(look: &Look, label: &str, control: El) -> El {
+    row()
+        .w_full()
+        .gap(16.0)
+        .items_center()
+        .child(
+            text(label.to_string())
+                .font(look.body())
+                .color(look.p.text)
+                .wrap()
+                .shrink()
+                .grow(1.0),
+        )
+        .child(control)
+}
+
+fn note(look: &Look, s: &str) -> El {
+    text(s.to_string())
+        .font(look.ty(12.0, 400.0))
+        .color(look.p.text_secondary)
+        .wrap()
+        .w_full()
+}
+
+fn hint(look: &Look, s: &str) -> El {
+    text(s.to_string())
+        .font(look.ty(11.0, 400.0))
+        .color(look.p.text_tertiary)
+        .wrap()
+        .w_full()
+}
+
+fn mono(look: &Look) -> TextStyle {
+    look.ty(11.0, 400.0).mono()
+}
+
+fn switch(look: &Look, key: &str, on: bool, toggle: fn(&mut Trellis)) -> El {
+    Switch::new(on)
+        .key(key.to_string())
+        .on_toggle(move |s: &mut Trellis| toggle(s))
+        .build(&look.kit)
+}
+
+/// Choices side by side, the current one raised.
+fn segmented<T: Copy + PartialEq + 'static>(
+    look: &Look,
+    key: &str,
+    options: &[(T, &str)],
+    current: T,
+    on: fn(&mut Settings, T),
+) -> El {
+    let p = look.p;
+    let mut seg = row()
+        .key(key.to_string())
+        .role("radiogroup")
+        .padding(2.0)
+        .radius(7.0)
+        .fill(p.chip);
+    for (i, (value, label)) in options.iter().enumerate() {
+        let value = *value;
+        let active = value == current;
+        let mut item = row()
+            .key(format!("{key}-{i}"))
+            .role("radio")
+            .label(label.to_string())
+            .checked(active)
+            .focusable(true)
+            .px(12.0)
+            .py(3.0)
+            .radius(5.0)
+            .on_press(move |s: &mut Trellis| s.set(|st| on(st, value)))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .h(px(44.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .px_6()
-                            .window_control_area(gpui::WindowControlArea::Drag)
-                            .text_size(scaled(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.text_secondary)
-                            .child(t!("Trellis Settings")),
-                    )
-                    .child(
-                        div()
-                            .id("settings-scroll")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .px_6()
-                            .pb_8()
-                            .child(div().w_full().max_w(px(640.)).child(body)),
-                    ),
-            )
+                text(label.to_string())
+                    .font(look.ty(12.0, 400.0))
+                    .color(p.text)
+                    .a11y_hidden(),
+            );
+        if active {
+            item = item
+                .fill(p.content)
+                .shadow(1.0, 2.0, Color::BLACK.alpha(0.12));
+        }
+        seg = seg.child(item);
     }
+    seg
+}
+
+fn field(look: &Look, key: &str, edit: &TextEdit, width: f32, mono_font: bool) -> El {
+    let p = look.p;
+    text_input(
+        edit,
+        if mono_font {
+            look.ty(12.0, 400.0).mono()
+        } else {
+            look.body()
+        },
+    )
+    .key(key.to_string())
+    .single_line()
+    .align_y(rune::Align::Center)
+    .color(p.text)
+    .w(width)
+    .h(look.px(26.0))
+    .px(8.0)
+    .radius(6.0)
+    .fill(p.window)
+    .border(1.0, p.separator)
+    .focus_border(p.accent)
+}
+
+fn copyable(look: &Look, key: &str, value: String) -> El {
+    let p = look.p;
+    let copied = value.clone();
+    row()
+        .key(key.to_string())
+        .w_full()
+        .gap(8.0)
+        .padding(8.0)
+        .radius(7.0)
+        .fill(p.chip)
+        .child(
+            text(value)
+                .font(mono(look))
+                .color(p.text)
+                .wrap()
+                .selectable(true)
+                .shrink()
+                .grow(1.0),
+        )
+        .child(crate::util::icon_button(
+            look,
+            &format!("{key}-copy"),
+            &icons::COPY,
+            t!("Copy"),
+            move |s, tx| {
+                tx.copy(copied.clone());
+                s.notify(t!("Copied"));
+            },
+        ))
+}
+
+// Sections
+
+fn general(s: &Trellis, look: &Look) -> El {
+    let p = look.p;
+    let g = &s.store.settings.general;
+    let reader = g
+        .pdf_reader
+        .as_ref()
+        .and_then(|r| r.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "Trellis".into());
+    let folder = g
+        .organize_dir
+        .as_ref()
+        .map(|d| d.display().to_string())
+        .unwrap_or_else(|| t!("Not set").into());
+    let preview = s
+        .store
+        .lib
+        .papers
+        .first()
+        .map(|paper| trellis_core::files::rename_filename(&g.rename_template, paper));
+    let language = crate::i18n::LANGUAGES
+        .iter()
+        .find(|l| l.code == g.language)
+        .map_or(t!("System"), |l| l.name);
+    let mut reading_control = row()
+        .gap(8.0)
+        .items_center()
+        .child(
+            text(reader)
+                .font(look.ty(12.0, 400.0))
+                .color(p.text_secondary),
+        )
+        .child(button(
+            look,
+            "choose-reader",
+            t!("Choose…"),
+            false,
+            |s, tx| {
+                s.choose_path(tx, t!("Choose Reader"), false, |st, app| {
+                    st.general.pdf_reader = Some(app)
+                })
+            },
+        ));
+    if g.pdf_reader.is_some() {
+        reading_control = reading_control.child(button(
+            look,
+            "default-reader",
+            t!("Use Default"),
+            false,
+            |s, _| s.set(|st| st.general.pdf_reader = None),
+        ));
+    }
+    let size = g.font_size;
+    let size_button = |key: &str, label: &str, target: u8| {
+        let b = button(look, key, label, false, move |s, _| {
+            s.set(|st| st.general.font_size = target)
+        });
+        if size == target { b.opacity(0.4) } else { b }
+    };
+    let mut rename = group(look, t!("Rename PDFs"))
+        .child(setting_row(
+            look,
+            t!("Rename automatically on import"),
+            switch(look, "rename-on-import", g.rename_on_import, |s| {
+                s.set(|st| st.general.rename_on_import = !st.general.rename_on_import)
+            }),
+        ))
+        .child(setting_row(
+            look,
+            t!("Name template"),
+            field(
+                look,
+                "rename-template",
+                &s.settings.rename_tpl,
+                300.0,
+                false,
+            )
+            .on_edit(|s: &mut Trellis| &mut s.settings.rename_tpl)
+            .on_input_change(|s: &mut Trellis, _: &mut Tx| {
+                let t = s.settings.rename_tpl.text.clone();
+                s.store.settings.general.rename_template = t;
+            })
+            .on_focus_lost(|s: &mut Trellis, _: &mut Tx| s.save_settings()),
+        ))
+        .child(hint(
+            look,
+            "{auth} {year} {title} {fulltitle} {citekey} {journal}",
+        ));
+    if let Some(preview) = preview {
+        rename = rename.child(note(look, &tf!("Example: {example}", example = preview)));
+    }
+    col()
+        .w_full()
+        .gap(16.0)
+        .child(heading(
+            look,
+            t!("General"),
+            t!("Reading, appearance and where PDFs live."),
+        ))
+        .child(
+            group(look, t!("Reading"))
+                .child(setting_row(look, t!("PDF reader"), reading_control))
+                .child(setting_row(
+                    look,
+                    t!("Language"),
+                    button(look, "language", language, false, |_, tx| language_menu(tx)),
+                ))
+                .child(setting_row(
+                    look,
+                    t!("Appearance"),
+                    segmented(
+                        look,
+                        "appearance",
+                        &[
+                            (Appearance::System, t!("System")),
+                            (Appearance::Light, t!("Light")),
+                            (Appearance::Dark, t!("Dark")),
+                        ],
+                        g.appearance,
+                        |s, v| s.general.appearance = v,
+                    ),
+                ))
+                .child(setting_row(
+                    look,
+                    t!("Font size"),
+                    row()
+                        .gap(4.0)
+                        .items_center()
+                        .child(size_button(
+                            "font-smaller",
+                            "−",
+                            size.saturating_sub(1).max(MIN_FONT_SIZE),
+                        ))
+                        .child(
+                            text(size.to_string())
+                                .font(look.body())
+                                .color(p.text)
+                                .w(36.0)
+                                .align(rune::Align::Center),
+                        )
+                        .child(size_button(
+                            "font-larger",
+                            "+",
+                            (size + 1).min(MAX_FONT_SIZE),
+                        ))
+                        .child(crate::util::icon_button(
+                            look,
+                            "font-default",
+                            &icons::ROTATE_CCW,
+                            t!("Reset to Default"),
+                            |s, _| s.set(|st| st.general.font_size = DEFAULT_FONT_SIZE),
+                        )),
+                )),
+        )
+        .child(
+            group(look, t!("Organize PDFs"))
+                .child(note(
+                    look,
+                    t!(
+                        "Copy or move linked PDFs into one folder — an iCloud Drive or Dropbox folder syncs them — sorted into subfolders."
+                    ),
+                ))
+                .child(setting_row(
+                    look,
+                    t!("Folder"),
+                    row()
+                        .gap(8.0)
+                        .items_center()
+                        .child(
+                            text(folder)
+                                .font(look.ty(12.0, 400.0))
+                                .color(p.text_secondary)
+                                .max_w(300.0)
+                                .truncate_middle(),
+                        )
+                        .child(button(
+                            look,
+                            "choose-folder",
+                            t!("Choose…"),
+                            false,
+                            |s, tx| {
+                                s.choose_path(tx, t!("Use Folder"), true, |st, dir| {
+                                    st.general.organize_dir = Some(dir)
+                                })
+                            },
+                        )),
+                ))
+                .child(setting_row(
+                    look,
+                    t!("Method"),
+                    segmented(
+                        look,
+                        "organize-mode",
+                        &[
+                            (OrganizeMode::Copy, t!("Copy")),
+                            (OrganizeMode::Move, t!("Move")),
+                        ],
+                        g.organize_mode,
+                        |s, v| s.general.organize_mode = v,
+                    ),
+                ))
+                .child(setting_row(
+                    look,
+                    t!("Subfolders"),
+                    button(
+                        look,
+                        "organize-scheme",
+                        crate::i18n::t(g.organize_scheme.label()),
+                        false,
+                        |s, tx| scheme_menu(s, tx),
+                    ),
+                ))
+                .child(setting_row(
+                    look,
+                    t!("Organize automatically on import"),
+                    switch(look, "organize-on-import", g.organize_on_import, |s| {
+                        s.set(|st| st.general.organize_on_import = !st.general.organize_on_import)
+                    }),
+                )),
+        )
+        .child(rename)
+        .child(group(look, t!("Deleting")).child(setting_row(
+            look,
+            t!("Also trash the PDF when deleting a paper (default)"),
+            switch(look, "delete-pdf", g.delete_pdf_with_paper, |s| {
+                s.set(|st| st.general.delete_pdf_with_paper = !st.general.delete_pdf_with_paper)
+            }),
+        )))
+}
+
+fn language_menu(tx: &mut Tx) {
+    let mut menu = PopupMenu::new().item(PopupItem::new("system", t!("System")));
+    for l in crate::i18n::LANGUAGES {
+        menu = menu.item(PopupItem::new(l.code, l.name));
+    }
+    tx.popup_menu(menu, "language", |s: &mut Trellis, picked, _| {
+        if let Some(code) = picked {
+            s.set_language(code);
+        }
+    });
+}
+
+fn scheme_menu(s: &Trellis, tx: &mut Tx) {
+    let current = s.store.settings.general.organize_scheme;
+    let mut menu = PopupMenu::new();
+    for (i, scheme) in OrganizeScheme::ALL.into_iter().enumerate() {
+        menu = menu.item(
+            PopupItem::new(i.to_string(), crate::i18n::t(scheme.label()))
+                .checked(scheme == current),
+        );
+    }
+    tx.popup_menu(menu, "organize-scheme", |s: &mut Trellis, picked, _| {
+        if let Some(scheme) = picked
+            .and_then(|i| i.parse::<usize>().ok())
+            .and_then(|i| OrganizeScheme::ALL.get(i).copied())
+        {
+            s.set(|st| st.general.organize_scheme = scheme);
+        }
+    });
+}
+
+fn template_field(s: &mut Trellis, metadata: bool) -> &mut TextEdit {
+    if metadata {
+        &mut s.settings.meta_tpl
+    } else {
+        &mut s.settings.ann_tpl
+    }
+}
+
+fn template_editor(
+    look: &Look,
+    key: &'static str,
+    edit: &TextEdit,
+    lines: f32,
+    metadata: bool,
+    default: &'static str,
+) -> El {
+    let p = look.p;
+    el().w_full()
+        .child(
+            text_input(edit, look.ty(12.0, 400.0).mono())
+                .key(key)
+                .return_inserts_newline(true)
+                .color(p.text)
+                .w_full()
+                .min_h(look.px(18.0) * lines)
+                .padding(8.0)
+                .radius(6.0)
+                .fill(p.window)
+                .border(1.0, p.separator)
+                .focus_border(p.accent)
+                .on_edit(move |s: &mut Trellis| template_field(s, metadata))
+                .on_input_change(move |s: &mut Trellis, _: &mut Tx| {
+                    s.edit_template(metadata, false)
+                })
+                .on_focus_lost(move |s: &mut Trellis, _: &mut Tx| s.edit_template(metadata, true)),
+        )
+        .child(
+            el().pin(None, Some(4.0), Some(4.0), None)
+                .child(crate::util::icon_button(
+                    look,
+                    &format!("{key}-reset"),
+                    &icons::ROTATE_CCW,
+                    t!("Reset to Default"),
+                    move |s, _| {
+                        *template_field(s, metadata) = TextEdit::new(default);
+                        s.edit_template(metadata, true);
+                    },
+                )),
+        )
+}
+
+fn template_section(s: &Trellis, look: &Look) -> El {
+    let p = look.p;
+    let store = &s.store;
+    let preview = store.lib.papers.first().map(|paper| {
+        let anns = store.annotations(paper.id);
+        trellis_core::export::render(
+            paper,
+            &store.lib,
+            &anns,
+            &store.settings,
+            true,
+            trellis_core::export::Images::Omit,
+        )
+        .map(|r| r.markdown)
+        .unwrap_or_else(|e| e.0)
+    });
+    let mut c = col()
+        .w_full()
+        .gap(16.0)
+        .child(heading(
+            look,
+            t!("Template"),
+            t!("Customize the export template used across Trellis."),
+        ))
+        .child(group(look, t!("Template Body")).child(template_editor(
+            look,
+            "metadata-template",
+            &s.settings.meta_tpl,
+            14.0,
+            true,
+            template::DEFAULT_METADATA_TEMPLATE,
+        )))
+        .child(
+            group(look, t!("Annotation Template"))
+                .child(note(
+                    look,
+                    t!("How each PDF annotation is rendered in detailed exports."),
+                ))
+                .child(template_editor(
+                    look,
+                    "annotation-template",
+                    &s.settings.ann_tpl,
+                    6.0,
+                    false,
+                    template::DEFAULT_ANNOTATION_TEMPLATE,
+                )),
+        );
+    if let Some(e) = &s.settings.template_error {
+        c = c.child(
+            text(e.clone())
+                .font(look.ty(12.0, 400.0))
+                .color(p.danger)
+                .wrap(),
+        );
+    }
+    c = c.child(
+        group(look, t!("Variables"))
+            .child(note(
+                look,
+                "{{variable}} substitutes; {{#variable}}…{{/variable}} renders only when it has a value; {{^variable}}…{{/variable}} only when it is empty.",
+            ))
+            .child(
+                text(t!("Metadata template"))
+                    .font(look.ty(11.0, 600.0))
+                    .color(p.text),
+            )
+            .child(
+                text(template::METADATA_VARIABLES.join(", "))
+                    .font(mono(look))
+                    .color(p.text_secondary)
+                    .wrap()
+                    .w_full(),
+            )
+            .child(
+                text(t!("Annotation template"))
+                    .font(look.ty(11.0, 600.0))
+                    .color(p.text),
+            )
+            .child(
+                text(template::ANNOTATION_VARIABLES.join(", "))
+                    .font(mono(look))
+                    .color(p.text_secondary)
+                    .wrap()
+                    .w_full(),
+            ),
+    );
+    if let Some(preview) = preview {
+        c = c.child(
+            group(look, t!("Preview")).child(
+                text(preview)
+                    .font(mono(look))
+                    .color(p.text_secondary)
+                    .wrap()
+                    .selectable(true)
+                    .w_full(),
+            ),
+        );
+    }
+    c
+}
+
+type BibField = fn(&mut trellis_core::bibtex::ExportFields) -> &mut bool;
+
+fn citation(s: &Trellis, look: &Look) -> El {
+    let c = &s.store.settings.citation;
+    let example = s
+        .store
+        .lib
+        .papers
+        .first()
+        .map(|paper| trellis_core::citekey::expand(&c.citekey_pattern, paper));
+    let f = &c.bibtex_fields;
+    let checks: [(&str, &str, bool, BibField); 8] = [
+        ("f-doi", "DOI", f.doi, |f| &mut f.doi),
+        ("f-url", "URL", f.url, |f| &mut f.url),
+        ("f-isbn", "ISBN", f.isbn, |f| &mut f.isbn),
+        ("f-eprint", t!("arXiv eprint"), f.eprint, |f| &mut f.eprint),
+        ("f-abstract", t!("Abstract"), f.abstract_text, |f| {
+            &mut f.abstract_text
+        }),
+        ("f-note", t!("Notes"), f.note, |f| &mut f.note),
+        ("f-keywords", t!("Tags as keywords"), f.keywords, |f| {
+            &mut f.keywords
+        }),
+        ("f-file", t!("PDF path (file)"), f.file, |f| &mut f.file),
+    ];
+    let mut grid = row().w_full().flex_wrap().gap(8.0);
+    for (key, label, on, field) in checks {
+        grid = grid.child(el().w(240.0).child(crate::dialogs::checkbox_with(
+            look,
+            key,
+            label,
+            on,
+            move |s: &mut Trellis| {
+                s.set(|st| {
+                    let v = field(&mut st.citation.bibtex_fields);
+                    *v = !*v;
+                })
+            },
+        )));
+    }
+    let cli = cli_path().display().to_string();
+    let mut keys = group(look, t!("Citekeys"))
+        .child(setting_row(
+            look,
+            t!("Pattern"),
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    field(look, "citekey-pattern", &s.settings.citekey, 220.0, true)
+                        .on_edit(|s: &mut Trellis| &mut s.settings.citekey)
+                        .on_input_change(|s: &mut Trellis, _: &mut Tx| {
+                            let t = s.settings.citekey.text.trim().to_string();
+                            if !t.is_empty() {
+                                s.store.settings.citation.citekey_pattern = t;
+                            }
+                        })
+                        .on_focus_lost(|s: &mut Trellis, _: &mut Tx| s.save_settings()),
+                )
+                .child(button(
+                    look,
+                    "citekey-presets",
+                    t!("Presets"),
+                    false,
+                    |_, tx| {
+                        let mut menu = PopupMenu::new();
+                        for pattern in trellis_core::citekey::PATTERNS {
+                            menu =
+                                menu.item(PopupItem::new(pattern.to_string(), pattern.to_string()));
+                        }
+                        tx.popup_menu(menu, "citekey-presets", |s: &mut Trellis, picked, _| {
+                            if let Some(pattern) = picked {
+                                s.settings.citekey = TextEdit::new(pattern);
+                                s.set(|st| st.citation.citekey_pattern = pattern.to_string());
+                            }
+                        });
+                    },
+                )),
+        ))
+        .child(hint(
+            look,
+            "{auth} {Auth} {AUTH} {year} {shortyear} {title} {Title}",
+        ));
+    if let Some(ex) = example {
+        keys = keys.child(note(look, &tf!("Example: {example}", example = ex)));
+    }
+    keys = keys.child(setting_row(
+        look,
+        t!("Assign citekeys to new papers"),
+        switch(look, "auto-citekey", c.auto_citekey, |s| {
+            s.set(|st| st.citation.auto_citekey = !st.citation.auto_citekey)
+        }),
+    ));
+    col()
+        .w_full()
+        .gap(16.0)
+        .child(heading(
+            look,
+            t!("Citation & Export"),
+            t!("Citekeys, BibTeX fields and note export."),
+        ))
+        .child(keys)
+        .child(group(look, t!("BibTeX Fields")).child(grid))
+        .child(
+            group(look, t!("Note Export"))
+                .child(setting_row(
+                    look,
+                    t!("Format"),
+                    segmented(
+                        look,
+                        "export-format",
+                        &[
+                            (ExportFormat::Auto, t!("Automatic")),
+                            (ExportFormat::Markdown, "Markdown"),
+                            (ExportFormat::TextBundle, "TextBundle"),
+                        ],
+                        c.export_format,
+                        |s, v| s.citation.export_format = v,
+                    ),
+                ))
+                .child(hint(
+                    look,
+                    t!(
+                        "Automatic writes .textbundle when a note carries annotation images, .md otherwise."
+                    ),
+                ))
+                .child(setting_row(
+                    look,
+                    t!("Include annotations"),
+                    switch(look, "include-annotations", c.include_annotations, |s| {
+                        s.set(|st| {
+                            st.citation.include_annotations = !st.citation.include_annotations
+                        })
+                    }),
+                )),
+        )
+        .child(
+            group(look, t!("Automation"))
+                .child(note(
+                    look,
+                    t!(
+                        "Shortcuts and scripts can render papers with your template through the command-line tool, and open papers with trellis:// links."
+                    ),
+                ))
+                .child(copyable(
+                    look,
+                    "cli-pick",
+                    format!("{cli} pick --annotations"),
+                ))
+                .child(copyable(
+                    look,
+                    "cli-render",
+                    format!("{cli} render --citekey vaswani:2017"),
+                ))
+                .child(copyable(
+                    look,
+                    "cli-open",
+                    "open trellis://paper/<id>".into(),
+                )),
+        )
+}
+
+fn ai_section(s: &Trellis, look: &Look) -> El {
+    let p = look.p;
+    let cli = cli_path();
+    let allow = s.store.settings.ai.allow_changes;
+    let prompt = ai::skill_prompt(&cli);
+    let prompt_preview = format!("{}\n…", prompt.split("\n\n").next().unwrap_or_default());
+    let mut c = col().w_full().gap(16.0).child(heading(
+        look,
+        t!("AI"),
+        t!("Let Claude, ChatGPT, Cursor and other AI assistants search, read and cite your library."),
+    ));
+    if !cli.exists() {
+        c = c.child(
+            text(tf!(
+                "The trellis command-line tool is missing from {folder}. Reinstall Trellis, or build it with cargo build -p trellis-cli.",
+                folder = cli
+                    .parent()
+                    .map(|d| d.display().to_string())
+                    .unwrap_or_default()
+            ))
+            .font(look.ty(12.0, 400.0))
+            .color(p.danger)
+            .wrap(),
+        );
+    }
+    let label = |s: &str| {
+        text(s.to_string())
+            .font(look.ty(12.0, 500.0))
+            .color(p.text)
+            .pt(4.0)
+    };
+    c.child(
+        group(look, t!("Access"))
+            .child(setting_row(
+                look,
+                t!("Let assistants change the library"),
+                switch(look, "ai-allow-changes", allow, |s| {
+                    s.set(|st| st.ai.allow_changes = !st.ai.allow_changes)
+                }),
+            ))
+            .child(note(
+                look,
+                t!(
+                    "Assistants can always search, read and cite. With this on they can also write paper notes, tag and file papers, and add papers by DOI, arXiv id or ISBN. They can never delete anything."
+                ),
+            )),
+    )
+    .child(
+        group(look, t!("Connect with MCP"))
+            .child(note(
+                look,
+                t!(
+                    "Trellis serves your library to assistants over the Model Context Protocol. Add it once to each assistant you use; Trellis doesn't need to be running."
+                ),
+            ))
+            .child(label(t!("Claude Code — run in a terminal")))
+            .child(copyable(
+                look,
+                "copy-claude-code",
+                ai::claude_code_command(&cli),
+            ))
+            .child(label(t!("Codex — run in a terminal")))
+            .child(copyable(look, "copy-codex", ai::codex_command(&cli)))
+            .child(label(t!("Claude Desktop, Cursor and other apps")))
+            .child(note(
+                look,
+                t!(
+                    "Add this to the app's MCP configuration. In Claude Desktop: Settings → Developer → Edit Config, then restart Claude."
+                ),
+            ))
+            .child(copyable(look, "copy-config", ai::mcp_config(&cli))),
+    )
+    .child(
+        group(look, t!("Skill"))
+            .child(note(
+                look,
+                t!(
+                    "The Trellis skill teaches your agent how to work with your library: search before answering, cite with your citekeys and never invent references, give page numbers, and write literature reviews and reading notes."
+                ),
+            ))
+            .child(note(
+                look,
+                t!(
+                    "Copy this prompt and send it to Claude Code, Codex or another agent. The skill is inside it; the agent saves it where it keeps skills."
+                ),
+            ))
+            .child(
+                text(prompt_preview)
+                    .font(mono(look))
+                    .color(p.text_secondary)
+                    .wrap()
+                    .w_full()
+                    .padding(8.0)
+                    .radius(7.0)
+                    .fill(p.chip),
+            )
+            .child(row().child(button(
+                look,
+                "copy-skill-prompt",
+                t!("Copy Prompt"),
+                true,
+                move |s, tx| {
+                    tx.copy(prompt.clone());
+                    s.notify(t!("Copied the prompt. Paste it into your agent."));
+                },
+            ))),
+    )
+}
+
+fn sync_section(s: &Trellis, look: &Look) -> El {
+    let p = look.p;
+    let settings = &s.store.settings;
+    let enabled = settings.sync.enabled;
+    let custom = settings.sync.folder.is_some();
+    let folder = crate::sync::folder(settings);
+    let st = &s.sync;
+    let (status, failed) = if !enabled {
+        (String::new(), false)
+    } else if st.running {
+        (t!("Syncing…").to_string(), false)
+    } else if let Some(e) = &st.error {
+        (e.clone(), true)
+    } else if let Some(at) = st.last {
+        (tf!("Last synced {time}", time = at.format("%H:%M")), false)
+    } else {
+        (t!("Not synced yet").to_string(), false)
+    };
+    let mut buttons = row().gap(8.0);
+    if custom {
+        buttons = buttons.child(button(
+            look,
+            "sync-icloud",
+            t!("Use iCloud Drive"),
+            false,
+            |s, _| s.set(|st| st.sync.folder = None),
+        ));
+    }
+    if let Some(f) = folder.clone().filter(|f| f.exists()) {
+        buttons = buttons.child(button(
+            look,
+            "sync-reveal",
+            t!("Show in Finder"),
+            false,
+            move |_, tx| {
+                let _ = tx.reveal_path(&f);
+            },
+        ));
+    }
+    buttons = buttons.child(button(
+        look,
+        "sync-folder",
+        t!("Choose…"),
+        false,
+        |s, tx| {
+            s.choose_path(tx, t!("Use Folder"), true, |st, dir| {
+                st.sync.folder = Some(dir)
+            })
+        },
+    ));
+    let mut icloud = group(look, t!("iCloud Drive"))
+        .child(setting_row(
+            look,
+            t!("Sync this library"),
+            switch(look, "sync-enabled", enabled, |s| {
+                s.set(|st| st.sync.enabled = !st.sync.enabled);
+                if s.store.settings.sync.enabled {
+                    s.start_sync();
+                }
+            }),
+        ))
+        .child(note(
+            look,
+            t!(
+                "Papers, notes, tags, collections, highlights and reading positions sync. PDFs are copied into the sync folder so every Mac can open them. Settings stay on each Mac."
+            ),
+        ))
+        .child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .items_center()
+                .child(
+                    text(
+                        folder
+                            .as_ref()
+                            .map_or("—".to_string(), |f| f.display().to_string()),
+                    )
+                    .font(mono(look))
+                    .color(p.text_secondary)
+                    .truncate_middle()
+                    .shrink()
+                    .grow(1.0),
+                )
+                .child(buttons),
+        );
+    if enabled {
+        let sync_now = button(look, "sync-now", t!("Sync Now"), false, |s, _| {
+            s.start_sync()
+        });
+        icloud = icloud.child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .items_center()
+                .child(
+                    text(status)
+                        .font(look.ty(12.0, 400.0))
+                        .color(if failed { p.danger } else { p.text_secondary })
+                        .wrap()
+                        .shrink()
+                        .grow(1.0),
+                )
+                .child(if st.running {
+                    sync_now.opacity(0.5)
+                } else {
+                    sync_now
+                }),
+        );
+    }
+    let mut c = col()
+        .w_full()
+        .gap(16.0)
+        .child(heading(
+            look,
+            t!("Sync"),
+            t!("Keep your library the same on every Mac you use, through iCloud Drive."),
+        ))
+        .child(icloud);
+    if enabled && !st.devices.is_empty() {
+        let mut devices = group(look, t!("Devices"));
+        for dev in &st.devices {
+            let when = chrono::DateTime::from_timestamp_millis(dev.last_sync)
+                .map(|t| {
+                    t.with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            let name = if dev.this {
+                tf!("{name} (this Mac)", name = dev.name)
+            } else {
+                dev.name.clone()
+            };
+            devices = devices.child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .items_center()
+                    .child(icon(&icons::LAPTOP, 15.0).color(p.text_secondary))
+                    .child(text(name).font(look.body()).color(p.text).grow(1.0))
+                    .child(
+                        text(when)
+                            .font(look.ty(12.0, 400.0))
+                            .color(p.text_secondary),
+                    ),
+            );
+        }
+        c = c.child(devices);
+    }
+    c
+}
+
+fn backup_section(s: &Trellis, look: &Look) -> El {
+    let p = look.p;
+    let dir = s.store.dir.clone();
+    let mut restore = group(look, t!("Backup & Restore"))
+        .child(note(
+            look,
+            t!("A backup holds the library database and settings. Linked PDFs are not included."),
+        ))
+        .child(
+            row()
+                .gap(8.0)
+                .child(button(
+                    look,
+                    "backup",
+                    t!("Back Up Library…"),
+                    false,
+                    |s, tx| s.create_backup(tx),
+                ))
+                .child(button(
+                    look,
+                    "restore",
+                    t!("Restore from Backup…"),
+                    false,
+                    |s, tx| s.choose_backup(tx),
+                )),
+        );
+    if let Some(path) = &s.settings.restore {
+        // Restoring replaces the library: it is asked about here, in place.
+        restore = restore.child(
+            col()
+                .key("restore-confirm")
+                .role("alertdialog")
+                .w_full()
+                .gap(8.0)
+                .padding(12.0)
+                .radius(8.0)
+                .fill(p.chip)
+                .child(
+                    text(t!("Restore this backup?"))
+                        .font(look.ty(13.0, 600.0))
+                        .color(p.text),
+                )
+                .child(
+                    text(path.display().to_string())
+                        .font(mono(look))
+                        .color(p.text_secondary)
+                        .wrap()
+                        .w_full(),
+                )
+                .child(note(
+                    look,
+                    t!(
+                        "The backup will replace your library. This cannot be undone. Sync will pause. When you resume sync, records deleted before the restore can return on other devices."
+                    ),
+                ))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(spacer())
+                        .child(button(
+                            look,
+                            "restore-cancel",
+                            t!("Cancel"),
+                            false,
+                            |s, _| s.settings.restore = None,
+                        ))
+                        .child(
+                            button(look, "restore-ok", t!("Restore"), true, |s, _| {
+                                s.restore_backup()
+                            })
+                            .fill(p.danger),
+                        ),
+                ),
+        );
+    }
+    let reveal = dir.join("library.sqlite");
+    col()
+        .w_full()
+        .gap(16.0)
+        .child(heading(
+            look,
+            t!("Backup"),
+            t!("Keep your library safe, or bring one in from Zotero."),
+        ))
+        .child(restore)
+        .child(
+            group(look, t!("Import from External Sources"))
+                .child(note(
+                    look,
+                    t!(
+                        "Zotero: select the folder containing your zotero.sqlite file. Items, collections (up to three levels), tags and PDF attachments are imported."
+                    ),
+                ))
+                .child(row().child(button(
+                    look,
+                    "zotero",
+                    t!("Import from Zotero…"),
+                    false,
+                    |s, tx| s.import_zotero(tx),
+                ))),
+        )
+        .child(
+            group(look, t!("Library Location")).child(
+                row()
+                    .w_full()
+                    .gap(12.0)
+                    .items_center()
+                    .child(
+                        text(dir.display().to_string())
+                            .font(mono(look))
+                            .color(p.text_secondary)
+                            .truncate_middle()
+                            .shrink()
+                            .grow(1.0),
+                    )
+                    .child(button(
+                        look,
+                        "reveal-lib",
+                        t!("Show in Finder"),
+                        false,
+                        move |_, tx| {
+                            let _ = tx.reveal_path(&reveal);
+                        },
+                    )),
+            ),
+        )
+}
+
+fn nav(s: &Trellis, look: &Look, inset: f32) -> El {
+    let p = look.p;
+    let items: [(Section, &'static Icon, &str); 6] = [
+        (Section::General, &icons::SETTINGS, t!("General")),
+        (Section::Template, &icons::FILE_TEXT, t!("Template")),
+        (Section::Citation, &icons::QUOTE, t!("Citation & Export")),
+        (Section::Ai, &icons::SPARKLES, t!("AI")),
+        (Section::Sync, &icons::CLOUD_SYNC, t!("Sync")),
+        (Section::Backup, &icons::ARCHIVE, t!("Backup")),
+    ];
+    let mut list = col()
+        .key("settings-nav")
+        .role("tablist")
+        .w_full()
+        .h_full()
+        .pt(inset.max(12.0))
+        .px(8.0)
+        .gap(2.0)
+        .radius(12.0)
+        .fill(p.sidebar)
+        .window_drag();
+    for (section, glyph, label) in items {
+        let active = s.settings.section == section;
+        let mut item = row()
+            .key(format!("settings-{label}"))
+            .role("tab")
+            .label(label)
+            .checked(active)
+            .focusable(true)
+            .w_full()
+            .h(look.px(30.0))
+            .px(8.0)
+            .gap(8.0)
+            .items_center()
+            .radius(7.0)
+            .on_press(move |s: &mut Trellis| s.settings.section = section)
+            .child(icon(glyph, 15.0).color(if active {
+                p.accent_text
+            } else {
+                p.text_secondary
+            }))
+            .child(
+                text(label)
+                    .font(look.body())
+                    .color(if active { p.accent_text } else { p.text })
+                    .a11y_hidden(),
+            );
+        item = if active {
+            item.fill(p.sidebar_item_active)
+        } else {
+            item.hover(p.hover)
+        };
+        list = list.child(item);
+    }
+    el().w(200.0).h_full().padding(8.0).child(list)
+}
+
+pub fn view(s: &Trellis, look: &Look, inset: f32) -> El {
+    let p = look.p;
+    let body = match s.settings.section {
+        Section::General => general(s, look),
+        Section::Template => template_section(s, look),
+        Section::Citation => citation(s, look),
+        Section::Ai => ai_section(s, look),
+        Section::Sync => sync_section(s, look),
+        Section::Backup => backup_section(s, look),
+    };
+    let mut root = row()
+        .key("settings")
+        .w_full()
+        .h_full()
+        .fill(p.window)
+        .child(nav(s, look, inset))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .child(
+                    row()
+                        .w_full()
+                        .h(44.0)
+                        .px(24.0)
+                        .items_center()
+                        .window_drag()
+                        .child(
+                            text(t!("Trellis Settings"))
+                                .font(look.ty(13.0, 500.0))
+                                .color(p.text_secondary),
+                        ),
+                )
+                .child(
+                    col()
+                        .key("settings-scroll")
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .scroll(ScrollSpec::default())
+                        .child(el().w_full().max_w(640.0).px(24.0).pb(32.0).child(body)),
+                ),
+        );
+    if let Some(n) = crate::dialogs::notices_view(s, look) {
+        root = root.child(n);
+    }
+    root
 }

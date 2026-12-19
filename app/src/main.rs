@@ -2,52 +2,41 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
-extern crate gpui_kit as gpui;
-
 #[macro_use]
 mod i18n;
 mod actions;
 mod dialogs;
-mod highlights;
+mod icons;
 mod inspector;
 mod jobs;
 mod journal_impact;
-mod library;
 mod menus;
-mod pdf_progress;
+mod ops;
 mod picker;
 mod reader;
 mod settings_window;
+mod sidebar;
+mod state;
 mod sync;
 mod table;
 mod theme;
 mod util;
 mod window_state;
-mod workspace;
 
-use std::cell::RefCell;
 use std::path::PathBuf;
-use std::rc::Rc;
 
-use gpui::{
-    App, AppContext, Bounds, Entity, Global, Size, TitlebarOptions, WindowBounds, WindowHandle,
-    WindowOptions, point, px, size,
+use rune::{
+    App, AppSpec, Chrome, Cx, El, SharedWindowSpec, Tx, WindowPlacement, col, el, row, spacer, text,
 };
-use gpui_component::text::TextView;
-use gpui_component::{Root, WindowExt};
+use rune_kit::shell::SplitView;
 use trellis_core::settings::data_dir;
 use trellis_core::store::Store;
 use uuid::Uuid;
 
-use crate::actions::*;
-use crate::library::Library;
-use crate::workspace::Workspace;
+use crate::state::Trellis;
+use crate::theme::Look;
 
 const HELP: &str = include_str!("../../assets/help.md");
-
-struct MainWindow(WindowHandle<Root>, Entity<Workspace>);
-
-impl Global for MainWindow {}
 
 fn main() {
     tracing_subscriber::fmt()
@@ -58,100 +47,246 @@ fn main() {
         .with_writer(std::io::stderr)
         .init();
 
+    rune::set_app_id("app.trellis.Trellis");
+    rune::url_schemes(["trellis"]);
+
     let args: Vec<String> = std::env::args().collect();
-    let pick = args.iter().any(|a| a == "--pick");
     // Linux and Windows have no trellis:// handler; `trellis open` passes the
     // link as an argument instead.
-    for url in args.iter().filter(|a| a.starts_with("trellis://")) {
-        handle_url(url.clone());
-    }
-    let pick_annotations = args.iter().any(|a| a == "--annotations");
+    let urls: Vec<String> = args
+        .iter()
+        .filter(|a| a.starts_with("trellis://"))
+        .cloned()
+        .collect();
 
-    let dir = data_dir();
-    let store = match Store::open(&dir) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!(
-                "Trellis could not open its library at {}: {e}",
-                dir.display()
-            );
-            std::process::exit(1);
+    let store = if rune::is_headless() {
+        // Headless runs (snapshots, scripted checks) use a throwaway library
+        // with sample papers, never the user's.
+        sample_store()
+    } else {
+        let dir = data_dir();
+        match Store::open(&dir) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!(
+                    "Trellis could not open its library at {}: {e}",
+                    dir.display()
+                );
+                std::process::exit(1);
+            }
         }
     };
-
-    let app = gpui::application().with_assets(gpui::assets::AllAssets);
-    app.on_open_urls(|urls| {
-        for url in urls {
-            handle_url(url);
-        }
-    });
-    app.run(move |cx: &mut App| {
-        gpui::init(cx);
-        theme::load_system_fonts(cx);
-        theme::apply(&store.settings.general, None, cx);
-        i18n::set(&store.settings.general.language);
-        trellis_reader::set_translator(i18n::lookup);
-        if pick {
-            picker::run(store, pick_annotations, cx);
-            return;
-        }
-
-        cx.bind_keys(actions::bindings());
-        actions::install_app_actions(cx);
-        cx.set_menus(actions::menus());
-        cx.on_action(|_: &OpenSettings, cx| settings_window::open(cx));
-        cx.on_action(|_: &About, cx| show_about(cx));
-        cx.on_action(|_: &ShowHelp, cx| open_help(cx));
-
-        let library = Library::install(store, cx);
-        sync::SyncState::install(&library, cx);
-        journal_impact::JournalLookups::install(&library, cx);
-        open_main_window(library, cx);
-
-        cx.activate(true);
-    });
-}
-
-thread_local! {
-    static PENDING_URLS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// URLs arrive outside any app context; they are queued and handled on the
-/// next frame of the main window.
-fn handle_url(url: String) {
-    PENDING_URLS.with(|q| q.borrow_mut().push(url));
-}
-
-fn drain_urls(cx: &mut App) {
-    let urls: Vec<String> = PENDING_URLS.with(|q| std::mem::take(&mut *q.borrow_mut()));
-    if urls.is_empty() {
-        return;
+    i18n::set(&store.settings.general.language);
+    trellis_reader::set_translator(i18n::lookup);
+    if args.iter().any(|a| a == "--pick") {
+        let annotations = args.iter().any(|a| a == "--annotations");
+        picker::run(store, annotations);
     }
-    let Some(MainWindow(handle, ws)) = cx
-        .try_global::<MainWindow>()
-        .map(|m| MainWindow(m.0, m.1.clone()))
-    else {
-        return;
+    let placement = window_state::restore(store.settings.interface.window.as_ref());
+
+    let spec = AppSpec::<Trellis> {
+        min_size: Some(window_state::MIN_SIZE),
+        poll: Some(poll),
+        on_key: Some(actions::on_key),
+        scenes: &[
+            ("library", |_| {}),
+            ("selected", |s| {
+                if let Some(key) = s.rows.get(1).map(|r| r.key.clone()) {
+                    s.table.select(key);
+                    s.sync_selection();
+                    s.inspector.sync(&s.store, &s.selection);
+                }
+            }),
+            // `TRELLIS_SAMPLE_PDF=paper.pdf TrellisApp --snap … --scene reader`
+            ("reader", |s| {
+                if let Some(id) = s.rows.first().map(|r| r.id) {
+                    s.open_reader(id);
+                }
+            }),
+            ("settings-template", |s| {
+                s.settings.section = settings_window::Section::Template
+            }),
+            ("settings-citation", |s| {
+                s.settings.section = settings_window::Section::Citation
+            }),
+            ("settings-ai", |s| {
+                s.settings.section = settings_window::Section::Ai
+            }),
+            ("settings-sync", |s| {
+                s.settings.section = settings_window::Section::Sync
+            }),
+            ("settings-backup", |s| {
+                s.settings.section = settings_window::Section::Backup
+            }),
+            ("dark", |s| {
+                s.store.settings.general.appearance = trellis_core::settings::Appearance::Dark
+            }),
+            ("about", |s| s.modal = Some(state::Modal::About)),
+            ("manual-add", |s| s.open_manual_add()),
+            ("new-collection", |s| s.new_collection_for(None, Vec::new())),
+        ],
+        ..AppSpec::new(
+            "Trellis",
+            window_state::DEFAULT_SIZE,
+            || unreachable!(),
+            view,
+        )
     };
-    let mut files = Vec::new();
-    for url in urls {
+    let chrome = Chrome {
+        full_size_content: true,
+        // Centred in the tab title bar (`reader::TITLE_BAR_H`); the position
+        // is the close button's top left.
+        traffic_lights: Some((16.0, (reader::TITLE_BAR_H - Chrome::TRAFFIC_LIGHT) / 2.0)),
+        drag_regions: true,
+    };
+    let mut app = App::new(spec)
+        .chrome(chrome)
+        .standard_menus()
+        .on_placement(on_placement)
+        .on_open_url(|s: &mut Trellis, url: &str, tx: &mut Tx| s.handle_url(url, tx))
+        .on_open_files(|s: &mut Trellis, paths: &[PathBuf], _: &mut Tx| {
+            s.import_paths(paths.to_vec())
+        });
+    if let Some(p) = placement {
+        app = app.window_placement(p);
+    }
+    let app = actions::menu_items().into_iter().fold(app, App::menu_item);
+    let handle = app.handle();
+    app.init(move || {
+        let mut s = Trellis::new(store);
+        s.handle = Some(handle);
+        s.pending_urls = urls;
+        s
+    })
+    .run();
+}
+
+/// A library in a temporary folder with a few made-up papers, for headless
+/// snapshots and tests.
+fn sample_store() -> Store {
+    use trellis_core::import::Incoming;
+    use trellis_core::model::{Author, Paper};
+    use trellis_core::store::Duplicate;
+    let dir = std::env::temp_dir().join(format!("trellis-sample-{}", Uuid::new_v4()));
+    let mut store = Store::open(&dir).expect("a sample library");
+    let samples = [
+        (
+            "Attention Is All You Need",
+            "Vaswani, Ashish; Shazeer, Noam",
+            2017,
+            "NeurIPS",
+            5,
+        ),
+        (
+            "Deep Residual Learning for Image Recognition",
+            "He, Kaiming; Zhang, Xiangyu",
+            2016,
+            "CVPR",
+            4,
+        ),
+        (
+            "A Mathematical Theory of Communication",
+            "Claude E. Shannon",
+            1948,
+            "Bell System Technical Journal",
+            5,
+        ),
+        (
+            "Generative Adversarial Nets",
+            "Goodfellow, Ian; Pouget-Abadie, Jean",
+            2014,
+            "NeurIPS",
+            3,
+        ),
+        (
+            "Language Models are Few-Shot Learners",
+            "Brown, Tom B.; Mann, Benjamin",
+            2020,
+            "NeurIPS",
+            0,
+        ),
+    ];
+    let coll = store.create_collection("Machine Learning", None).ok();
+    let tag = store.create_tag("to-read", Some("#FF9500".into())).ok();
+    for (title, authors, year, journal, rating) in samples {
+        let mut p = Paper::new(title.to_string());
+        p.authors = Author::parse_list(authors);
+        p.year = Some(year);
+        p.journal = journal.to_string();
+        p.rating = rating;
+        let inc = Incoming {
+            paper: p,
+            tags: Vec::new(),
+        };
+        let colls: Vec<_> = coll.into_iter().filter(|_| year > 2000).collect();
+        let tags: Vec<_> = tag.into_iter().filter(|_| rating == 0).collect();
+        let _ = store.add(inc, &colls, &tags, Duplicate::Skip);
+    }
+    if let Some(pdf) = std::env::var_os("TRELLIS_SAMPLE_PDF").map(PathBuf::from)
+        && let Some(id) = store
+            .lib
+            .view(trellis_core::library::Filter::All, "", Default::default())
+            .first()
+            .copied()
+    {
+        let _ = store.set_pdf(id, Some(pdf));
+    }
+    store
+}
+
+fn poll(s: &mut Trellis, now: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    for url in std::mem::take(&mut s.pending_urls) {
+        s.handle_url(&url, tx);
+        changed = true;
+    }
+    changed | s.poll(now, tx)
+}
+
+fn on_placement(s: &mut Trellis, placement: WindowPlacement, tx: &mut Tx) -> bool {
+    if matches!(tx.window_key(), Some("settings" | "help")) {
+        return false;
+    }
+    let state = window_state::capture(&placement);
+    let i = &mut s.store.settings.interface;
+    if i.window.as_ref() != Some(&state) {
+        i.window = Some(state);
+        s.save_settings();
+    }
+    false
+}
+
+impl Trellis {
+    fn handle_url(&mut self, url: &str, tx: &mut Tx) {
         if let Some(rest) = url.strip_prefix("trellis://paper/") {
             if let Ok(id) = Uuid::parse_str(rest.trim_end_matches('/')) {
-                ws.update(cx, |ws, cx| ws.select_paper(id, cx));
-                handle
-                    .update(cx, |_, window, _| window.activate_window())
-                    .ok();
+                self.select_paper(id, tx);
+                tx.focus_window("main");
             }
         } else if let Some(path) = url.strip_prefix("file://") {
-            files.push(PathBuf::from(percent_decode(path)));
+            self.import_paths(vec![PathBuf::from(percent_decode(path))]);
         }
     }
-    if !files.is_empty() {
-        handle
-            .update(cx, |_, window, cx| {
-                ws.update(cx, |ws, cx| ws.import_paths(files, window, cx))
-            })
-            .ok();
+
+    pub fn open_settings(&mut self, tx: &mut Tx) {
+        tx.open_shared_window(
+            SharedWindowSpec::new("settings", t!("Trellis Settings"), (820.0, 640.0), view)
+                .min_size((680.0, 480.0))
+                .chrome(Chrome {
+                    full_size_content: true,
+                    traffic_lights: Some((14.0, 22.0)),
+                    drag_regions: true,
+                }),
+        );
+    }
+
+    pub fn open_help(&mut self, tx: &mut Tx) {
+        tx.open_shared_window(SharedWindowSpec::new(
+            "help",
+            t!("Trellis Help"),
+            (720.0, 760.0),
+            view,
+        ));
     }
 }
 
@@ -174,156 +309,148 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn open_main_window(library: Entity<Library>, cx: &mut App) {
-    let (window_bounds, display_id) = window_state::restore(
-        library.read(cx).store.settings.interface.window.as_ref(),
-        cx,
-    );
-    let options = WindowOptions {
-        // On macOS the tabs share the title bar with the traffic lights; Linux
-        // and Windows keep their own title bar above the tabs.
-        titlebar: Some(TitlebarOptions {
-            title: Some("Trellis".into()),
-            appears_transparent: cfg!(target_os = "macos"),
-            // Centred in the tab title bar (`reader::TITLE_BAR_H`).
-            traffic_light_position: Some(point(px(16.), px(13.))),
-        }),
-        window_bounds: Some(window_bounds),
-        display_id,
-        window_min_size: Some(Size {
-            width: px(window_state::MIN_SIZE.0),
-            height: px(window_state::MIN_SIZE.1),
-        }),
-        ..Default::default()
-    };
-    // The window opens on the app's next turn; its builder hands the
-    // workspace back through this slot.
-    let workspace: Rc<RefCell<Option<Entity<Workspace>>>> = Rc::default();
-    let built = workspace.clone();
-    let opening = cx.open_window(options, move |window, cx| {
-        theme::reapply(window, cx);
-        window.observe_window_appearance(theme::reapply).detach();
-        let ws = cx.new(|cx| Workspace::new(library.clone(), window, cx));
-        *built.borrow_mut() = Some(ws.clone());
-        let focus = gpui::Focusable::focus_handle(ws.read(cx), cx);
-        window.focus(&focus, cx);
-        cx.new(|cx| Root::new(ws, window, cx))
-    });
-    cx.spawn(async move |cx| {
-        let handle = match opening.await {
-            Ok(h) => h,
-            Err(e) => {
-                eprintln!("Trellis could not open its window: {e}");
-                std::process::exit(1);
-            }
-        };
-        let ws = workspace.borrow_mut().take().expect("window built");
-        cx.update(|cx| cx.set_global(MainWindow(handle, ws)));
-    })
-    .detach();
-    // Poll for queued URL opens; cheap, and keeps URL handling on the main thread.
-    cx.spawn(async move |cx| {
-        loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(250))
-                .await;
-            cx.update(drain_urls);
-        }
-    })
-    .detach();
-    cx.on_window_closed(|cx, _| {
-        if cx.windows().is_empty() {
-            cx.quit();
-        }
-    })
-    .detach();
-}
-
-/// Runs `f` in the main window, if it is open.
-pub(crate) fn with_main_window(cx: &mut App, f: impl FnOnce(&mut gpui::Window, &mut App)) {
-    if let Some(handle) = cx.try_global::<MainWindow>().map(|m| m.0) {
-        handle.update(cx, |_, window, cx| f(window, cx)).ok();
+/// Every window's view: the window's key says which it is.
+fn view(s: &Trellis, cx: &mut Cx<Trellis>) -> El {
+    let look = Look::new(&s.store.settings.general, cx.system_dark());
+    // Headless snapshots of the Settings window: `TRELLIS_SNAP_WINDOW=settings`.
+    let snap = rune::is_headless()
+        .then(|| std::env::var("TRELLIS_SNAP_WINDOW").ok())
+        .flatten();
+    match snap.as_deref().or(cx.window_key()) {
+        Some("settings") => settings_window::view(s, &look, cx.titlebar_inset()),
+        Some("help") => help_view(&look),
+        _ => main_view(s, &look, cx),
     }
 }
 
-fn show_about(cx: &mut App) {
-    let Some(handle) = cx.try_global::<MainWindow>().map(|m| m.0) else {
-        return;
-    };
-    handle
-        .update(cx, |_, window, cx| {
-            window.open_dialog(cx, |dialog, _, cx| {
-                let p = theme::palette(cx);
-                use gpui::{ParentElement, Styled, div};
-                dialog.w(px(320.)).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_2()
-                        .py_4()
-                        .child(util::icon("library").size(px(48.)).text_color(p.accent))
-                        .child(
-                            div()
-                                .text_size(theme::scaled(18.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Trellis"),
-                        )
-                        .child(div().text_color(p.text_secondary).child(tf!(
-                            "Version {version}",
-                            version = env!("CARGO_PKG_VERSION")
-                        )))
-                        .child(
-                            div()
-                                .text_size(theme::scaled(12.))
-                                .text_color(p.text_secondary)
-                                .child(t!("A lightweight reference manager, in Rust and GPUI.")),
-                        ),
-                )
-            });
-        })
-        .ok();
+fn help_view(look: &Look) -> El {
+    let p = look.p;
+    col()
+        .key("help")
+        .w_full()
+        .h_full()
+        .fill(p.window)
+        .scroll(rune::ScrollSpec::default())
+        .child(
+            el().w_full()
+                .px(32.0)
+                .py(24.0)
+                .child(rune_kit::Markdown::new(HELP).build(&look.kit)),
+        )
 }
 
-fn open_help(cx: &mut App) {
-    let options = WindowOptions {
-        titlebar: Some(TitlebarOptions {
-            title: Some(t!("Trellis Help").into()),
-            appears_transparent: false,
-            traffic_light_position: None,
-        }),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(720.), px(760.)),
-            cx,
-        ))),
-        ..Default::default()
+fn main_view(s: &Trellis, look: &Look, cx: &mut Cx<Trellis>) -> El {
+    let p = look.p;
+    let inset = cx.titlebar_inset();
+    let strip = reader::tab_strip(s, look, inset);
+    let body = match s.active_reader_tab() {
+        Some(tab) => reader::view(look, tab),
+        None => library_view(s, look, if strip.is_some() { 0.0 } else { inset }),
     };
-    cx.open_window(options, |window, cx| {
-        let view = cx.new(|_| HelpView);
-        cx.new(|cx| Root::new(view, window, cx))
-    })
-    .detach();
-}
-
-struct HelpView;
-
-impl gpui::Render for HelpView {
-    fn render(
-        &mut self,
-        _: &mut gpui::Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> impl gpui::IntoElement {
-        use gpui::{InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div};
-        let p = theme::palette(cx);
-        div()
-            .id("help")
-            .size_full()
-            .bg(p.window)
-            .text_color(p.text)
-            .overflow_y_scroll()
-            .px_8()
-            .py_6()
-            .child(TextView::markdown("help-md", HELP))
+    let mut root = col()
+        .key("root")
+        .w_full()
+        .h_full()
+        .fill(p.window)
+        .on_drop_files(|s: &mut Trellis, paths: &[PathBuf], _: &mut Tx| {
+            s.import_paths(paths.to_vec())
+        });
+    if let Some(strip) = strip {
+        root = root.child(strip);
     }
+    root = root.child(el().key("body").w_full().grow(1.0).min_h(0.0).child(body));
+    if let Some(n) = dialogs::notices_view(s, look) {
+        root = root.child(n);
+    }
+    if let Some(m) = dialogs::modal_view(s, look) {
+        root = root.child(m);
+    }
+    root
+}
+
+/// Sidebar, paper table and inspector.
+fn library_view(s: &Trellis, look: &Look, inset: f32) -> El {
+    let p = look.p;
+    let count = s.rows.len();
+    let toolbar = row()
+        .key("toolbar")
+        .w_full()
+        .h(52.0)
+        .px(16.0)
+        .gap(8.0)
+        .items_center()
+        .window_drag()
+        .child(
+            text(s.view_title())
+                .font(look.ty(15.0, 600.0))
+                .color(p.text)
+                .truncate()
+                .shrink(),
+        )
+        .child(
+            text(count.to_string())
+                .font(look.ty(11.0, 400.0))
+                .color(p.text_tertiary),
+        )
+        .child(spacer())
+        .child(
+            row()
+                .key("toolbar-capsule")
+                .gap(2.0)
+                .padding(3.0)
+                .radius(16.0)
+                .fill(p.capsule)
+                .border(1.0, p.separator)
+                .child(util::icon_button(
+                    look,
+                    "add-reference",
+                    &icons::PLUS,
+                    t!("Add Reference"),
+                    |_, tx| dialogs::add_reference_menu("add-reference".into(), tx),
+                ))
+                .child(util::icon_button(
+                    look,
+                    "share",
+                    &icons::SHARE,
+                    t!("Export"),
+                    |s, tx| dialogs::share_menu(s, "share".into(), tx),
+                ))
+                .child(util::icon_button(
+                    look,
+                    "toggle-inspector",
+                    &icons::PANEL_RIGHT,
+                    t!("Toggle Inspector"),
+                    |s, _| s.toggle_inspector(),
+                )),
+        );
+    let mut center = col()
+        .key("center")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(p.content)
+        .child(toolbar)
+        .child(
+            el().key("table-host")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(table::view(s, look)),
+        );
+    if !s.pdf_reads.is_empty() {
+        center = center.child(jobs::pdf_reads_view(s, look));
+    }
+    SplitView::new(center)
+        .sidebar(
+            &s.sidebar,
+            |s: &mut Trellis| &mut s.sidebar,
+            sidebar::view(s, look),
+        )
+        .inspector(
+            &s.inspector_pane,
+            |s: &mut Trellis| &mut s.inspector_pane,
+            inspector::view(s, look),
+        )
+        .titlebar_inset(inset)
+        .build(&look.kit)
 }

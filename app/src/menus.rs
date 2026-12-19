@@ -1,32 +1,13 @@
-//! Context menus for papers, collections and tags.
+//! Context menus for papers, collections, tags and the table's columns. They
+//! are the system's own menus: each item has an id, and the pick comes back to
+//! a closure that acts on it.
 
-use gpui::{App, Entity, Window};
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use rune::{PopupAnchor, PopupItem, PopupMenu, Tx};
+use trellis_core::library::Filter;
 use trellis_core::model::{CollectionId, PaperId, TagId};
 
-use crate::library::Library;
-use crate::workspace::Workspace;
-
-/// A menu item that runs `f` on the workspace.
-fn item(
-    label: impl Into<gpui::SharedString>,
-    ws: &Entity<Workspace>,
-    f: impl Fn(&mut Workspace, &mut Window, &mut gpui::Context<Workspace>) + 'static,
-) -> PopupMenuItem {
-    let ws = ws.clone();
-    PopupMenuItem::new(label).on_click(move |_, window, cx| {
-        ws.update(cx, |ws, cx| f(ws, window, cx));
-    })
-}
-
-fn checked_item(
-    label: impl Into<gpui::SharedString>,
-    checked: bool,
-    ws: &Entity<Workspace>,
-    f: impl Fn(&mut Workspace, &mut Window, &mut gpui::Context<Workspace>) + 'static,
-) -> PopupMenuItem {
-    item(label, ws, f).checked(checked)
-}
+use crate::state::Trellis;
+use crate::table::Col;
 
 /// Collections in tree order with their depth, for menus.
 pub fn collection_rows(lib: &trellis_core::library::Library) -> Vec<(CollectionId, String, usize)> {
@@ -46,289 +27,218 @@ pub fn collection_rows(lib: &trellis_core::library::Library) -> Vec<(CollectionI
     out
 }
 
-pub fn paper_menu(
-    menu: PopupMenu,
-    ws: Entity<Workspace>,
-    ids: Vec<PaperId>,
-    window: &mut Window,
-    cx: &mut App,
-) -> PopupMenu {
-    let library = Library::global(cx);
-    let lib = &library.read(cx).store.lib;
+fn item(id: impl Into<String>, title: &str) -> PopupItem {
+    PopupItem::new(id, title)
+}
+
+/// Collections, with each one ticked when every paper is in it.
+pub fn collections_submenu(s: &Trellis, ids: &[PaperId]) -> PopupMenu {
+    let lib = &s.store.lib;
+    let mut m = PopupMenu::new();
+    let rows = collection_rows(lib);
+    if rows.is_empty() {
+        m = m.item(item("none", t!("No collections")).enabled(false));
+    }
+    for (cid, name, depth) in rows {
+        let all = !ids.is_empty()
+            && ids.iter().all(|id| {
+                lib.paper_collections
+                    .get(id)
+                    .is_some_and(|cs| cs.contains(&cid))
+            });
+        m = m.item(
+            item(
+                format!("coll:{cid}:{}", if all { "off" } else { "on" }),
+                &format!("{}{}", "    ".repeat(depth), name),
+            )
+            .checked(all),
+        );
+    }
+    m.separator()
+        .item(item("new-collection", t!("New Collection…")))
+}
+
+/// Tags, with each one ticked when every paper has it.
+pub fn tags_submenu(s: &Trellis, ids: &[PaperId]) -> PopupMenu {
+    let lib = &s.store.lib;
+    let mut m = PopupMenu::new();
+    if lib.tags.is_empty() {
+        m = m.item(item("none", t!("No tags")).enabled(false));
+    }
+    for t in &lib.tags {
+        let all = !ids.is_empty()
+            && ids
+                .iter()
+                .all(|id| lib.paper_tags.get(id).is_some_and(|ts| ts.contains(&t.id)));
+        m = m.item(
+            item(
+                format!("tag:{}:{}", t.id, if all { "off" } else { "on" }),
+                &t.name,
+            )
+            .checked(all),
+        );
+    }
+    m.separator().item(item("new-tag", t!("New Tag…")))
+}
+
+/// Applies a pick from [`collections_submenu`] or [`tags_submenu`]; false if
+/// it was neither.
+pub fn apply_filing(s: &mut Trellis, ids: &[PaperId], picked: &str) -> bool {
+    let parts: Vec<&str> = picked.split(':').collect();
+    match parts.as_slice() {
+        ["coll", id, on] => {
+            if let Ok(c) = CollectionId::parse_str(id) {
+                s.set_collection(ids, c, *on == "on");
+            }
+            true
+        }
+        ["tag", id, on] => {
+            if let Ok(t) = TagId::parse_str(id) {
+                s.set_tag(ids, t, *on == "on");
+            }
+            true
+        }
+        ["new-collection"] => {
+            s.new_collection_for(None, ids.to_vec());
+            true
+        }
+        ["new-tag"] => {
+            s.new_tag_for(ids.to_vec());
+            true
+        }
+        _ => false,
+    }
+}
+
+pub fn paper_menu(s: &mut Trellis, ids: Vec<PaperId>, anchor: PopupAnchor, tx: &mut Tx) {
+    if ids.is_empty() {
+        return;
+    }
+    let lib = &s.store.lib;
     let single = ids.len() == 1;
     let has_pdf = ids
         .iter()
         .filter_map(|id| lib.paper(*id))
         .any(|p| p.has_pdf());
-
-    let collections = collection_rows(lib);
-    let in_all = |c: CollectionId| {
-        ids.iter().all(|id| {
-            lib.paper_collections
-                .get(id)
-                .is_some_and(|cs| cs.contains(&c))
-        })
-    };
-    let tags: Vec<(TagId, String, bool)> = lib
-        .tags
-        .iter()
-        .map(|t| {
-            let all = ids
-                .iter()
-                .all(|id| lib.paper_tags.get(id).is_some_and(|ts| ts.contains(&t.id)));
-            (t.id, t.name.clone(), all)
-        })
-        .collect();
     let rating = if single {
         lib.paper(ids[0]).map(|p| p.rating).unwrap_or(0)
     } else {
         u8::MAX
     };
-
-    let coll_menu = {
-        let ws = ws.clone();
-        let ids = ids.clone();
-        let collections: Vec<_> = collections
-            .iter()
-            .map(|(id, name, depth)| (*id, name.clone(), *depth, in_all(*id)))
-            .collect();
-        PopupMenu::build(window, cx, move |mut m, _, _| {
-            if collections.is_empty() {
-                m = m.item(PopupMenuItem::label(t!("No collections")));
-            }
-            for (cid, name, depth, checked) in &collections {
-                let ids = ids.clone();
-                let cid = *cid;
-                let on = *checked;
-                let label = format!("{}{}", "    ".repeat(*depth), name);
-                m = m.item(checked_item(label, on, &ws, move |ws, _, cx| {
-                    ws.set_collection(&ids, cid, !on, cx)
-                }));
-            }
-            m = m.separator();
-            let ids2 = ids.clone();
-            m.item(item(t!("New Collection…"), &ws, move |ws, window, cx| {
-                ws.new_collection_for(None, ids2.clone(), window, cx)
-            }))
-        })
-    };
-
-    let tag_menu = {
-        let ws = ws.clone();
-        let ids = ids.clone();
-        PopupMenu::build(window, cx, move |mut m, _, _| {
-            if tags.is_empty() {
-                m = m.item(PopupMenuItem::label(t!("No tags")));
-            }
-            for (tid, name, checked) in &tags {
-                let ids = ids.clone();
-                let tid = *tid;
-                let on = *checked;
-                m = m.item(checked_item(name.clone(), on, &ws, move |ws, _, cx| {
-                    ws.set_tag(&ids, tid, !on, cx)
-                }));
-            }
-            m = m.separator();
-            let ids2 = ids.clone();
-            m.item(item(t!("New Tag…"), &ws, move |ws, window, cx| {
-                ws.new_tag_for(ids2.clone(), window, cx)
-            }))
-        })
-    };
-
-    let rating_menu = {
-        let ws = ws.clone();
-        let ids = ids.clone();
-        PopupMenu::build(window, cx, move |mut m, _, _| {
-            for r in (0..=5u8).rev() {
-                let ids = ids.clone();
-                let label = if r == 0 {
-                    t!("Unrated").to_string()
-                } else {
-                    format!("{}{}", "★".repeat(r as usize), "☆".repeat(5 - r as usize))
-                };
-                m = m.item(checked_item(label, rating == r, &ws, move |ws, _, cx| {
-                    ws.set_rating(&ids, r, cx)
-                }));
-            }
-            m
-        })
-    };
-
-    let export_menu = {
-        let ws = ws.clone();
-        let ids = ids.clone();
-        PopupMenu::build(window, cx, move |m, _, _| {
-            let (a, b, c) = (ids.clone(), ids.clone(), ids.clone());
-            m.item(item(
-                t!("Markdown / TextBundle…"),
-                &ws,
-                move |ws, window, cx| ws.export_notes(a.clone(), window, cx),
-            ))
-            .item(item(t!("BibTeX…"), &ws, move |ws, window, cx| {
-                ws.export_bibtex(b.clone(), window, cx)
-            }))
-            .item(item(t!("RIS…"), &ws, move |ws, window, cx| {
-                ws.export_ris(c.clone(), window, cx)
-            }))
-        })
-    };
-
-    let i = ids.clone();
-    let mut menu = menu
-        .item(item(t!("Open PDF"), &ws, {
-            let i = i.clone();
-            move |ws, window, cx| ws.open_pdfs(&i, window, cx)
-        }))
-        .item(
-            item(t!("Reveal in Finder"), &ws, {
-                let i = i.clone();
-                move |ws, window, cx| ws.reveal_pdfs(&i, window, cx)
-            })
-            .disabled(!has_pdf),
-        );
+    let mut rating_menu = PopupMenu::new();
+    for r in (0..=5u8).rev() {
+        let label = if r == 0 {
+            t!("Unrated").to_string()
+        } else {
+            format!("{}{}", "★".repeat(r as usize), "☆".repeat(5 - r as usize))
+        };
+        rating_menu = rating_menu.item(item(format!("rate:{r}"), &label).checked(rating == r));
+    }
+    let export_menu = PopupMenu::new()
+        .item(item("export-notes", t!("Markdown / TextBundle…")))
+        .item(item("export-bibtex", t!("BibTeX…")))
+        .item(item("export-ris", t!("RIS…")));
+    let mut menu = PopupMenu::new()
+        .item(item("open", t!("Open PDF")))
+        .item(item("reveal", t!("Reveal in Finder")).enabled(has_pdf));
     if single {
-        let id = ids[0];
         menu = menu.item(item(
+            "replace",
             if has_pdf {
                 t!("Replace PDF…")
             } else {
                 t!("Attach PDF…")
             },
-            &ws,
-            move |ws, window, cx| ws.replace_pdf(id, window, cx),
         ));
     }
-    menu.separator()
-        .item(item(t!("Refresh Metadata"), &ws, {
-            let i = i.clone();
-            move |ws, window, cx| ws.refresh_metadata(i.clone(), window, cx)
-        }))
+    let menu = menu
+        .separator()
+        .item(item("refresh", t!("Refresh Metadata")))
+        .item(item("rename", t!("Rename PDF")).enabled(has_pdf))
+        .item(item("organize", t!("Organize PDF")).enabled(has_pdf))
+        .separator()
+        .submenu(t!("Collections"), collections_submenu(s, &ids))
+        .submenu(t!("Tags"), tags_submenu(s, &ids))
+        .submenu(t!("Rating"), rating_menu)
+        .separator()
+        .item(item("copy-md", t!("Copy as Markdown")))
+        .item(item("copy-bib", t!("Copy BibTeX")))
+        .item(item("copy-ris", t!("Copy RIS")))
+        .item(item("copy-key", t!("Copy Citekey")))
+        .submenu(t!("Export"), export_menu)
+        .separator()
         .item(
-            item(t!("Rename PDF"), &ws, {
-                let i = i.clone();
-                move |ws, window, cx| ws.rename_pdfs(&i, window, cx)
-            })
-            .disabled(!has_pdf),
-        )
-        .item(
-            item(t!("Organize PDF"), &ws, {
-                let i = i.clone();
-                move |ws, window, cx| ws.organize_pdfs(&i, window, cx)
-            })
-            .disabled(!has_pdf),
-        )
-        .separator()
-        .item(PopupMenuItem::submenu(t!("Collections"), coll_menu))
-        .item(PopupMenuItem::submenu(t!("Tags"), tag_menu))
-        .item(PopupMenuItem::submenu(t!("Rating"), rating_menu))
-        .separator()
-        .item(item(t!("Copy as Markdown"), &ws, {
-            let i = i.clone();
-            move |ws, window, cx| ws.copy_markdown(&i, window, cx)
-        }))
-        .item(item(t!("Copy BibTeX"), &ws, {
-            let i = i.clone();
-            move |ws, window, cx| ws.copy_bibtex(&i, window, cx)
-        }))
-        .item(item(t!("Copy RIS"), &ws, {
-            let i = i.clone();
-            move |ws, window, cx| ws.copy_ris(&i, window, cx)
-        }))
-        .item(item(t!("Copy Citekey"), &ws, {
-            let i = i.clone();
-            move |ws, window, cx| ws.copy_citekeys(&i, window, cx)
-        }))
-        .item(PopupMenuItem::submenu(t!("Export"), export_menu))
-        .separator()
-        .item(item(
-            if single {
-                t!("Delete Paper…")
-            } else {
-                t!("Delete Papers…")
-            },
-            &ws,
-            move |ws, window, cx| ws.confirm_delete(i.clone(), window, cx),
-        ))
+            item(
+                "delete",
+                if single {
+                    t!("Delete Paper…")
+                } else {
+                    t!("Delete Papers…")
+                },
+            )
+            .destructive(true),
+        );
+    tx.popup_menu(menu, anchor, move |s: &mut Trellis, picked, tx: &mut Tx| {
+        let Some(picked) = picked else { return };
+        let ids = ids.clone();
+        match picked {
+            "open" => s.open_pdfs(&ids, tx),
+            "reveal" => s.reveal_pdfs(&ids, tx),
+            "replace" => s.replace_pdf(ids[0], tx),
+            "refresh" => s.refresh_metadata(ids),
+            "rename" => s.rename_pdfs(&ids),
+            "organize" => s.organize_pdfs(&ids),
+            "copy-md" => s.copy_markdown(&ids, tx),
+            "copy-bib" => s.copy_bibtex(&ids, tx),
+            "copy-ris" => s.copy_ris(&ids, tx),
+            "copy-key" => s.copy_citekeys(&ids, tx),
+            "export-notes" => s.export_notes(ids, tx),
+            "export-bibtex" => s.export_bibtex(ids, tx),
+            "export-ris" => s.export_ris(ids, tx),
+            "delete" => s.confirm_delete(ids),
+            other => {
+                if let Some(r) = other.strip_prefix("rate:").and_then(|r| r.parse().ok()) {
+                    s.set_rating(&ids, r);
+                } else {
+                    apply_filing(s, &ids, other);
+                }
+            }
+        }
+    });
 }
 
-pub fn collection_menu(
-    menu: PopupMenu,
-    ws: Entity<Workspace>,
-    id: CollectionId,
-    cx: &mut App,
-) -> PopupMenu {
-    let library = Library::global(cx);
-    let lib = &library.read(cx).store.lib;
+pub fn collection_menu(s: &mut Trellis, id: CollectionId, anchor: PopupAnchor, tx: &mut Tx) {
+    let lib = &s.store.lib;
     let include = lib.collection(id).is_some_and(|c| c.include_children);
     let has_parent = lib.collection(id).is_some_and(|c| c.parent.is_some());
     let can_nest = lib.collection_depth(id) < trellis_core::model::MAX_COLLECTION_DEPTH;
-    let mut menu = menu
-        .item(
-            item(t!("New Subcollection…"), &ws, move |ws, window, cx| {
-                ws.new_collection_for(Some(id), Vec::new(), window, cx)
-            })
-            .disabled(!can_nest),
-        )
-        .item(item(t!("Rename…"), &ws, move |ws, window, cx| {
-            ws.rename_collection(id, window, cx)
-        }))
-        .item(checked_item(
-            t!("Show Papers from Subcollections"),
-            include,
-            &ws,
-            move |ws, _, cx| ws.set_include_children(id, !include, cx),
-        ));
+    let mut menu = PopupMenu::new()
+        .item(item("sub", t!("New Subcollection…")).enabled(can_nest))
+        .item(item("rename", t!("Rename…")))
+        .item(item("include", t!("Show Papers from Subcollections")).checked(include));
     if has_parent {
-        menu = menu.item(item(t!("Move to Top Level"), &ws, move |ws, _, cx| {
-            ws.move_collection(id, None, usize::MAX, cx)
-        }));
+        menu = menu.item(item("top", t!("Move to Top Level")));
     }
-    menu.item(item(t!("Export BibTeX…"), &ws, move |ws, window, cx| {
-        let ids = ws.papers_in(trellis_core::library::Filter::Collection(id), cx);
-        ws.export_bibtex(ids, window, cx)
-    }))
-    .separator()
-    .item(item(
-        t!("Delete Collection…"),
-        &ws,
-        move |ws, window, cx| ws.confirm_delete_collection(id, window, cx),
-    ))
-}
-
-pub fn tag_menu(menu: PopupMenu, ws: Entity<Workspace>, id: TagId, cx: &mut App) -> PopupMenu {
-    let library = Library::global(cx);
-    let current = library
-        .read(cx)
-        .store
-        .lib
-        .tag(id)
-        .and_then(|t| t.color.clone());
-    let mut menu = menu
-        .item(item(t!("Rename…"), &ws, move |ws, window, cx| {
-            ws.rename_tag(id, window, cx)
-        }))
+    let menu = menu
+        .item(item("bibtex", t!("Export BibTeX…")))
         .separator()
-        .item(PopupMenuItem::label(t!("Color")));
-    for (name, hex) in TAG_COLORS {
-        let checked = current.as_deref() == Some(hex);
-        menu = menu.item(checked_item(
-            crate::i18n::t(name),
-            checked,
-            &ws,
-            move |ws, _, cx| ws.set_tag_color(id, Some(hex.to_string()), cx),
-        ));
-    }
-    menu.item(checked_item(
-        t!("None"),
-        current.is_none(),
-        &ws,
-        move |ws, _, cx| ws.set_tag_color(id, None, cx),
-    ))
-    .separator()
-    .item(item(t!("Delete Tag…"), &ws, move |ws, window, cx| {
-        ws.confirm_delete_tag(id, window, cx)
-    }))
+        .item(item("delete", t!("Delete Collection…")).destructive(true));
+    tx.popup_menu(
+        menu,
+        anchor,
+        move |s: &mut Trellis, picked, tx: &mut Tx| match picked {
+            Some("sub") => s.new_collection_for(Some(id), Vec::new()),
+            Some("rename") => s.rename_collection(id),
+            Some("include") => s.set_include_children(id, !include),
+            Some("top") => s.move_collection(id, None, usize::MAX),
+            Some("bibtex") => {
+                let ids = s.papers_in(Filter::Collection(id));
+                s.export_bibtex(ids, tx)
+            }
+            Some("delete") => s.confirm_delete_collection(id),
+            _ => {}
+        },
+    );
 }
 
 /// The colours a tag can have, named for the menu.
@@ -342,3 +252,47 @@ pub const TAG_COLORS: [(&str, &str); 8] = [
     ("Purple", "#AF52DE"),
     ("Gray", "#8E8E93"),
 ];
+
+pub fn tag_menu(s: &mut Trellis, id: TagId, anchor: PopupAnchor, tx: &mut Tx) {
+    let current = s.store.lib.tag(id).and_then(|t| t.color.clone());
+    let mut colors = PopupMenu::new();
+    for (name, hex) in TAG_COLORS {
+        colors = colors.item(
+            item(format!("color:{hex}"), crate::i18n::t(name))
+                .checked(current.as_deref() == Some(hex)),
+        );
+    }
+    let colors = colors.item(item("color:", t!("None")).checked(current.is_none()));
+    let menu = PopupMenu::new()
+        .item(item("rename", t!("Rename…")))
+        .submenu(t!("Color"), colors)
+        .separator()
+        .item(item("delete", t!("Delete Tag…")).destructive(true));
+    tx.popup_menu(
+        menu,
+        anchor,
+        move |s: &mut Trellis, picked, _| match picked {
+            Some("rename") => s.rename_tag(id),
+            Some("delete") => s.confirm_delete_tag(id),
+            Some(other) => {
+                if let Some(hex) = other.strip_prefix("color:") {
+                    s.set_tag_color(id, (!hex.is_empty()).then(|| hex.to_string()));
+                }
+            }
+            None => {}
+        },
+    );
+}
+
+/// Right-clicking the header offers the columns.
+pub fn columns_menu(s: &mut Trellis, anchor: PopupAnchor, tx: &mut Tx) {
+    let mut menu = PopupMenu::new().item(item("label", t!("Columns")).enabled(false));
+    for col in Col::ALL.into_iter().filter(|c| *c != Col::Title) {
+        menu = menu.item(item(col.key(), col.name()).checked(s.columns.contains(&col)));
+    }
+    tx.popup_menu(menu, anchor, |s: &mut Trellis, picked, _| {
+        if let Some(col) = picked.and_then(Col::from_key) {
+            s.toggle_column(col);
+        }
+    });
+}

@@ -1,12 +1,18 @@
-//! **Text layer** (`markup` feature): a page's text and per-character rectangles,
-//! read by running hayro's interpreter over the page (Trellis patch; see
-//! `engine`) — no rasterization.
+//! A page's text and per-character rectangles, read by running hayro's
+//! interpreter over the page (see `engine`), without rasterizing it. It gives
+//! the reader its selectable text layer ([`PageText::positioned`]), finds
+//! highlights' quotes and search matches on the page, and turns a selection
+//! into a quote.
 //!
 //! This is the substrate for text-anchored markup. A host can take a quote stored in
 //! a note, [`PageText::locate`] it on the page, and draw a highlight over the
 //! returned rectangles — all in **normalized** (0..1) page coordinates, so it's
 //! independent of zoom and display DPI. Matching ignores whitespace, so a quote
 //! survives the small spacing quirks of PDF text extraction.
+
+use std::ops::Range;
+
+use rune::PositionedText;
 
 use crate::Document;
 
@@ -33,13 +39,6 @@ impl NormRect {
     }
 }
 
-/// A point in normalized page coordinates (0..1 of width/height, top-left origin).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NormPoint {
-    pub x: f32,
-    pub y: f32,
-}
-
 /// The result of a drag selection: the selected text (as a single-line quote), which
 /// occurrence of that quote on the page it is (so it re-locates unambiguously), and
 /// the rects to draw while selecting.
@@ -50,18 +49,13 @@ pub struct Selection {
     pub rects: Vec<NormRect>,
 }
 
-/// Squared distance from a normalized point to a rect (0 if inside).
-fn dist2(p: NormPoint, r: NormRect) -> f32 {
-    let dx = (r.x - p.x).max(p.x - r.right()).max(0.0);
-    let dy = (r.y - p.y).max(p.y - r.bottom()).max(0.0);
-    dx * dx + dy * dy
-}
-
 /// One extracted glyph cluster: its text (usually one char; a ligature may be
 /// several) and its bounding rect on the page.
 struct Run {
     text: String,
     rect: NormRect,
+    /// The break between two lines (its text is a space).
+    line_break: bool,
 }
 
 /// Extract the text layer of page `index` (0-based). Interprets the page without drawing —
@@ -70,9 +64,13 @@ struct Run {
 pub fn extract_page_text(doc: &Document, index: usize) -> Option<PageText> {
     let runs = crate::engine::page_chars(doc, index)?
         .into_iter()
-        .map(|(text, (x, y, w, h))| Run {
-            text,
-            rect: NormRect { x, y, w, h },
+        .map(|c| {
+            let (x, y, w, h) = c.rect;
+            Run {
+                text: c.text,
+                rect: NormRect { x, y, w, h },
+                line_break: c.line_break,
+            }
         })
         .collect();
     Some(PageText::new(runs))
@@ -89,6 +87,13 @@ pub struct PageText {
     /// so byte offsets from `find` / slicing map straight to runs, even across
     /// multi-byte chars).
     owner: Vec<usize>,
+    /// The page's text as the selectable layer shows it: runs in order, line
+    /// breaks as newlines.
+    shown: String,
+    /// One normalized `[x, y, w, h]` per char of `shown` (zero for breaks).
+    shown_rects: Vec<[f32; 4]>,
+    /// The run each byte of `shown` belongs to.
+    shown_run: Vec<usize>,
 }
 
 impl PageText {
@@ -112,11 +117,77 @@ impl PageText {
                 }
             }
         }
+        let mut shown = String::new();
+        let mut shown_rects = Vec::new();
+        let mut shown_run = Vec::new();
+        for (ri, run) in runs.iter().enumerate() {
+            if run.line_break {
+                if !shown.is_empty() && !shown.ends_with('\n') {
+                    if shown.ends_with(' ') {
+                        shown.pop();
+                        shown_rects.pop();
+                        shown_run.pop();
+                    }
+                    shown.push('\n');
+                    shown_rects.push([0.0; 4]);
+                    shown_run.push(ri);
+                }
+                continue;
+            }
+            // Each char of a ligature takes an equal share of its box.
+            let n = run.text.chars().count().max(1) as f32;
+            let r = run.rect;
+            for (i, ch) in run.text.chars().enumerate() {
+                shown.push(ch);
+                shown_rects.push(if ch.is_whitespace() {
+                    [0.0; 4]
+                } else {
+                    [r.x + r.w * i as f32 / n, r.y, r.w / n, r.h]
+                });
+                shown_run.extend(std::iter::repeat_n(ri, ch.len_utf8()));
+            }
+        }
         Self {
             runs,
             letters,
             owner,
+            shown,
+            shown_rects,
+            shown_run,
         }
+    }
+
+    /// The selectable text layer for a page `width` by `height` points.
+    pub fn positioned(&self, width: f32, height: f32) -> PositionedText {
+        let rects: Vec<[f32; 4]> = self
+            .shown_rects
+            .iter()
+            .map(|r| [r[0] * width, r[1] * height, r[2] * width, r[3] * height])
+            .collect();
+        PositionedText::new(self.shown.clone(), rects).view_box(width, height)
+    }
+
+    /// The selection of `bytes` of [`positioned`](Self::positioned)'s text, as
+    /// a one-line quote, which occurrence of it on the page it is, and the
+    /// rects to draw. `None` if it selects no text.
+    pub fn select_bytes(&self, bytes: Range<usize>) -> Option<Selection> {
+        let end = bytes.end.min(self.shown_run.len());
+        if bytes.start >= end {
+            return None;
+        }
+        let lo = self.shown_run[bytes.start];
+        let hi = self.shown_run[end - 1];
+        let quote = self.runs_text(lo, hi);
+        if quote.trim().is_empty() {
+            return None;
+        }
+        let occurrence = self.occurrence_at(lo, &quote);
+        let ids: Vec<usize> = (lo..=hi).collect();
+        Some(Selection {
+            quote,
+            occurrence,
+            rects: self.group_lines(&ids),
+        })
     }
 
     /// Whether the page has any extractable text (false for pure scans with no OCR
@@ -214,7 +285,6 @@ impl PageText {
     /// Every (non-overlapping) case- and whitespace-insensitive match of `needle` on
     /// the page, each as one normalized rect per line it spans (for find-in-PDF).
     /// Matches are returned in reading order. (`search` feature.)
-    #[cfg(feature = "search")]
     pub fn find_matches(&self, needle: &str) -> Vec<Vec<NormRect>> {
         let key = Self::search_key(needle);
         if key.is_empty() {
@@ -236,7 +306,11 @@ impl PageText {
     /// Merge a set of run indices into one rect per text line (runs sharing a
     /// baseline), so a multi-line match yields one box per line.
     fn group_lines(&self, run_ids: &[usize]) -> Vec<NormRect> {
-        let mut rects: Vec<NormRect> = run_ids.iter().map(|&i| self.runs[i].rect).collect();
+        let mut rects: Vec<NormRect> = run_ids
+            .iter()
+            .filter(|&&i| !self.runs[i].line_break)
+            .map(|&i| self.runs[i].rect)
+            .collect();
         // Reading order: top-to-bottom, then left-to-right.
         rects.sort_by(|a, b| {
             a.y.partial_cmp(&b.y)
@@ -267,68 +341,6 @@ impl PageText {
         lines
     }
 
-    /// The index of the run nearest a normalized point (0 distance if inside it).
-    fn nearest_run(&self, p: NormPoint) -> Option<usize> {
-        self.runs
-            .iter()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| {
-                dist2(p, a.rect)
-                    .partial_cmp(&dist2(p, b.rect))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .map(|(i, _)| i)
-    }
-
-    /// Trellis patch: the glyph under `p`, allowing a hair of slack around it.
-    fn run_at(&self, p: NormPoint) -> Option<usize> {
-        let i = self.nearest_run(p)?;
-        let r = self.runs[i].rect;
-        let slack = (r.h * 0.25).max(0.002);
-        (self.runs[i].text != " " && dist2(p, r) <= slack * slack).then_some(i)
-    }
-
-    /// Trellis patch: whether `p` is over text, for the I-beam cursor.
-    pub fn is_over_text(&self, p: NormPoint) -> bool {
-        self.run_at(p).is_some()
-    }
-
-    /// Trellis patch: the word under `p`, as the two points to pass to
-    /// [`select`](Self::select) (the centres of its first and last glyphs).
-    /// Letters, digits and apostrophes make a word, on one line and without a
-    /// gap; a punctuation mark on its own is selected alone. `None` off text.
-    pub fn word_at(&self, p: NormPoint) -> Option<(NormPoint, NormPoint)> {
-        let i = self.run_at(p)?;
-        let wordy = |run: &Run| {
-            run.text
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '\'' | '’' | '_'))
-        };
-        let joined = |a: &Run, b: &Run| {
-            let h = a.rect.h.max(b.rect.h).max(0.001);
-            (a.rect.center_y() - b.rect.center_y()).abs() <= h * 0.6
-                && b.rect.x - a.rect.right() <= h * 0.3
-        };
-        let (mut lo, mut hi) = (i, i);
-        if wordy(&self.runs[i]) {
-            while lo > 0 && wordy(&self.runs[lo - 1]) && joined(&self.runs[lo - 1], &self.runs[lo])
-            {
-                lo -= 1;
-            }
-            while hi + 1 < self.runs.len()
-                && wordy(&self.runs[hi + 1])
-                && joined(&self.runs[hi], &self.runs[hi + 1])
-            {
-                hi += 1;
-            }
-        }
-        let centre = |r: NormRect| NormPoint {
-            x: r.x + r.w / 2.0,
-            y: r.center_y(),
-        };
-        Some((centre(self.runs[lo].rect), centre(self.runs[hi].rect)))
-    }
-
     /// The text of runs `lo..=hi` joined into one line (gaps and line breaks become
     /// spaces), suitable for storing as a one-line quote.
     fn runs_text(&self, lo: usize, hi: usize) -> String {
@@ -344,7 +356,12 @@ impl PageText {
         if key.is_empty() {
             return 0;
         }
-        let start = self.owner.iter().position(|&r| r == lo).unwrap_or(0);
+        // The first letter at or after run `lo` (a selection may begin on a space).
+        let start = self
+            .owner
+            .iter()
+            .position(|&r| r >= lo)
+            .unwrap_or(self.letters.len());
         // Trellis patch: count overlapping matches, as `locate` finds them —
         // `str::matches` skips overlaps, so in repetitive text a highlight was
         // drawn over a different occurrence than the one selected.
@@ -362,42 +379,6 @@ impl PageText {
         }
         count
     }
-
-    /// The text a drag from `from` to `to` covers, for copying: line breaks kept,
-    /// each line's spaces collapsed. `None` if there's no text there.
-    pub fn selected_text(&self, from: NormPoint, to: NormPoint) -> Option<String> {
-        let i0 = self.nearest_run(from)?;
-        let i1 = self.nearest_run(to)?;
-        let raw = Self::join_runs(&self.runs[i0.min(i1)..=i0.max(i1)], true);
-        let text = raw
-            .lines()
-            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
-            .collect::<Vec<_>>()
-            .join("\n");
-        (!text.trim().is_empty()).then_some(text)
-    }
-
-    /// Resolve a drag from `from` to `to` into a [`Selection`]: the run range between
-    /// the nearest glyphs (draw order ≈ reading order), its one-line quote, the
-    /// occurrence index, and the rects to draw. `None` if there's no text or the
-    /// selection is empty.
-    pub fn select(&self, from: NormPoint, to: NormPoint) -> Option<Selection> {
-        let i0 = self.nearest_run(from)?;
-        let i1 = self.nearest_run(to)?;
-        let (lo, hi) = (i0.min(i1), i0.max(i1));
-        let quote = self.runs_text(lo, hi);
-        if quote.trim().is_empty() {
-            return None;
-        }
-        let occurrence = self.occurrence_at(lo, &quote);
-        let ids: Vec<usize> = (lo..=hi).collect();
-        let rects = self.group_lines(&ids);
-        Some(Selection {
-            quote,
-            occurrence,
-            rects,
-        })
-    }
 }
 
 #[cfg(test)]
@@ -408,6 +389,20 @@ mod tests {
         Run {
             text: text.to_string(),
             rect: NormRect { x, y, w, h },
+            line_break: false,
+        }
+    }
+
+    fn line_break() -> Run {
+        Run {
+            text: " ".into(),
+            rect: NormRect {
+                x: 0.0,
+                y: 0.0,
+                w: 0.0,
+                h: 0.0,
+            },
+            line_break: true,
         }
     }
 
@@ -415,7 +410,9 @@ mod tests {
     fn sample() -> PageText {
         PageText::new(vec![
             run("Hello", 0.10, 0.10, 0.10, 0.02),
+            run(" ", 0.20, 0.10, 0.02, 0.02),
             run("World", 0.22, 0.10, 0.10, 0.02),
+            line_break(),
             run("second", 0.10, 0.14, 0.12, 0.02),
         ])
     }
@@ -423,24 +420,19 @@ mod tests {
     #[test]
     fn locate_ignores_case_and_whitespace() {
         let pt = sample();
-        // "hello world" with a space matches "Hello"+"World" (no space stored).
         let rects = pt.locate("hello world", 0);
         assert_eq!(rects.len(), 1); // one line
         let r = rects[0];
-        // Spans from Hello's x to World's right edge.
         assert!((r.x - 0.10).abs() < 1e-4);
         assert!((r.right() - 0.32).abs() < 1e-4);
     }
 
     #[test]
-    fn selected_text_keeps_line_breaks() {
+    fn the_text_layer_breaks_lines_and_boxes_every_char() {
         let pt = sample();
-        let from = NormPoint { x: 0.11, y: 0.11 };
-        let to = NormPoint { x: 0.2, y: 0.15 };
-        assert_eq!(
-            pt.selected_text(from, to).as_deref(),
-            Some("Hello World\nsecond")
-        );
+        let layer = pt.positioned(600.0, 800.0);
+        assert_eq!(layer.text(), "Hello World\nsecond");
+        assert_eq!(layer.char_count(), "Hello World\nsecond".chars().count());
     }
 
     #[test]
@@ -461,87 +453,38 @@ mod tests {
 
     #[test]
     fn multi_line_match_yields_a_rect_per_line() {
-        // "Helloworldsecond" spans two lines (Hello+World on line 1, second on line 2).
         let rects = sample().locate("HelloWorldsecond", 0);
         assert_eq!(rects.len(), 2);
         assert!(rects[0].y < rects[1].y);
     }
 
     #[test]
-    fn text_reconstruction_inserts_space_and_newline() {
-        let t = sample().text();
-        assert_eq!(t, "Hello World\nsecond");
-    }
-
-    #[test]
-    fn letter_spacing_keeps_words_whole_and_recorded_space_breaks_them() {
-        // Tracked "Counters for": the letters have small intra-word gaps that must NOT
-        // split (the old 0.25*line_h gap heuristic mis-read them as spaces — "Co u nte
-        // rs"), and the PDF's own space glyph (text " ", sitting low at the baseline so
-        // its center_y differs from the letters') provides the single word break —
-        // without forcing a line break (it must be excluded from the baseline compare).
-        let mut runs = Vec::new();
-        for (i, c) in "Counters".chars().enumerate() {
-            runs.push(run(
-                &c.to_string(),
-                0.10 + i as f32 * 0.025,
-                0.10,
-                0.02,
-                0.02,
-            ));
-        }
-        runs.push(run(" ", 0.30, 0.125, 0.002, 0.002));
-        for (i, c) in "for".chars().enumerate() {
-            runs.push(run(
-                &c.to_string(),
-                0.31 + i as f32 * 0.025,
-                0.10,
-                0.02,
-                0.02,
-            ));
-        }
-        let pt = PageText::new(runs);
-        assert_eq!(pt.text(), "Counters for");
-        // And a drag across both words yields the same clean, single-spaced quote.
-        let sel = pt
-            .select(
-                NormPoint { x: 0.105, y: 0.11 },
-                NormPoint { x: 0.370, y: 0.11 },
-            )
-            .unwrap();
-        assert_eq!(sel.quote, "Counters for");
-    }
-
-    #[test]
-    fn select_spans_runs_into_a_quote() {
+    fn a_selection_becomes_a_one_line_quote() {
         let pt = sample();
-        // Drag from inside "Hello" to inside "World".
-        let sel = pt
-            .select(
-                NormPoint { x: 0.12, y: 0.11 },
-                NormPoint { x: 0.27, y: 0.11 },
-            )
-            .unwrap();
-        assert_eq!(sel.quote, "Hello World");
+        // "llo World\nsec"
+        let sel = pt.select_bytes(2..15).unwrap();
+        assert_eq!(sel.quote, "Hello World second");
         assert_eq!(sel.occurrence, 0);
-        assert_eq!(sel.rects.len(), 1);
+        assert_eq!(sel.rects.len(), 2);
+        assert!(
+            pt.select_bytes(5..6).is_none(),
+            "a space alone selects nothing"
+        );
     }
 
     #[test]
-    fn select_occurrence_counts_earlier_matches() {
+    fn a_selection_counts_earlier_matches() {
         let pt = PageText::new(vec![
             run("cat", 0.1, 0.1, 0.06, 0.02),
+            line_break(),
             run("cat", 0.1, 0.2, 0.06, 0.02),
         ]);
-        // Selecting the second "cat" reports occurrence 1.
-        let sel = pt
-            .select(NormPoint { x: 0.12, y: 0.2 }, NormPoint { x: 0.14, y: 0.2 })
-            .unwrap();
+        // The second "cat", after "cat\n".
+        let sel = pt.select_bytes(4..7).unwrap();
         assert_eq!(sel.quote, "cat");
         assert_eq!(sel.occurrence, 1);
     }
 
-    #[cfg(feature = "search")]
     #[test]
     fn find_matches_returns_all_occurrences_in_reading_order() {
         let pt = PageText::new(vec![
@@ -549,10 +492,10 @@ mod tests {
             run("dog", 0.1, 0.2, 0.06, 0.02),
             run("cat", 0.1, 0.3, 0.06, 0.02),
         ]);
-        let ms = pt.find_matches("CAT"); // case-insensitive
+        let ms = pt.find_matches("CAT");
         assert_eq!(ms.len(), 2);
-        assert_eq!(ms[0][0].y, 0.1); // first occurrence, top
-        assert_eq!(ms[1][0].y, 0.3); // second, lower
+        assert_eq!(ms[0][0].y, 0.1);
+        assert_eq!(ms[1][0].y, 0.3);
         assert!(pt.find_matches("zebra").is_empty());
     }
 }

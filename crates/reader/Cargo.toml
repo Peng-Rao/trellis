@@ -6,17 +6,9 @@ rust-version.workspace = true
 # Began as gpui-pdf 0.8.3 by packetThrower (MIT, see LICENSE); see README.md.
 license = "MIT"
 publish.workspace = true
-description = "The PDF reader in Trellis's tabs: virtualized pages, search, outline, selection and highlights."
-
-[features]
-default = []
-markup = []
-search = ["markup"]
+description = "The PDF reader in Trellis's tabs, on Rune: pages, text selection, search, outline and highlights."
 
 [dependencies]
-# GPUI through gpui-kit on the GPUI Fast backend, as the app uses it, so app
-# and reader share one GPUI runtime.
-gpui = { package = "gpui-kit", version = "=1.0.0", default-features = false, features = ["gpui-fast"] }
+rune.workspace = true
 trellis-pdfdoc.workspace = true
-image = "0.25"
-log = "0.4"
+tracing.workspace = true

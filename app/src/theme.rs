@@ -1,80 +1,39 @@
-//! Trellis's palette, on top of gpui-component's theme.
+//! Trellis's palette and type, and the rune-kit `Kit` built from them.
 
-use gpui::{App, Global, Hsla, Rgba, Window, WindowAppearance, rgb, rgba};
-use gpui_component::{Theme, ThemeMode};
+use rune::{Color, TextStyle};
+use rune_kit::{Kit, PaletteSeed};
 use trellis_core::settings::{Appearance, DEFAULT_FONT_SIZE, General};
 
-/// Express design dimensions relative to the window's current base font.
-pub fn scaled(design_px: f32) -> gpui::Rems {
-    gpui::rems(design_px / f32::from(DEFAULT_FONT_SIZE))
-}
-
-#[cfg(target_os = "macos")]
-pub const SERIF: &str = ".New York";
-#[cfg(target_os = "macos")]
-pub const MONO: &str = ".SF NS Mono";
-#[cfg(target_os = "windows")]
-pub const SERIF: &str = "Georgia";
-#[cfg(target_os = "windows")]
-pub const MONO: &str = "Consolas";
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub const SERIF: &str = "DejaVu Serif";
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub const MONO: &str = "DejaVu Sans Mono";
-
-/// New York and SF Mono ship with macOS but are hidden from font listings,
-/// so they are loaded from their files. Nothing is bundled. Other platforms
-/// use fonts the system lists.
-pub fn load_system_fonts(cx: &mut App) {
-    if !cfg!(target_os = "macos") {
-        return;
-    }
-    let fonts: Vec<std::borrow::Cow<'static, [u8]>> = [
-        "/System/Library/Fonts/NewYork.ttf",
-        "/System/Library/Fonts/NewYorkItalic.ttf",
-        "/System/Library/Fonts/SFNSMono.ttf",
-    ]
-    .iter()
-    .filter_map(|p| std::fs::read(p).ok())
-    .map(std::borrow::Cow::Owned)
-    .collect();
-    if let Err(e) = cx.text_system().add_fonts(fonts) {
-        tracing::warn!("system fonts unavailable: {e}");
-    }
-}
-
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,
-    pub window: Hsla,
-    pub sidebar: Hsla,
-    pub sidebar_item_active: Hsla,
-    pub content: Hsla,
-    pub inspector: Hsla,
-    pub text: Hsla,
-    pub text_secondary: Hsla,
-    pub text_tertiary: Hsla,
-    pub separator: Hsla,
-    pub accent: Hsla,
-    pub accent_text: Hsla,
-    pub selection: Hsla,
-    pub on_selection: Hsla,
-    pub hover: Hsla,
-    pub star: Hsla,
-    pub chip: Hsla,
-    pub capsule: Hsla,
-    pub drop: Hsla,
+    pub window: Color,
+    pub sidebar: Color,
+    pub sidebar_item_active: Color,
+    pub content: Color,
+    pub inspector: Color,
+    pub text: Color,
+    pub text_secondary: Color,
+    pub text_tertiary: Color,
+    pub separator: Color,
+    pub accent: Color,
+    pub accent_text: Color,
+    pub selection: Color,
+    pub on_selection: Color,
+    pub hover: Color,
+    pub star: Color,
+    pub chip: Color,
+    pub capsule: Color,
+    pub drop: Color,
+    pub danger: Color,
 }
 
-impl Global for Palette {}
-
-fn c(v: u32) -> Hsla {
-    Hsla::from(rgb(v))
+fn c(v: u32) -> Color {
+    Color::srgb(v)
 }
 
-fn ca(v: u32) -> Hsla {
-    let r: Rgba = rgba(v);
-    Hsla::from(r)
+fn ca(v: u32) -> Color {
+    Color::srgba(v)
 }
 
 impl Palette {
@@ -99,6 +58,7 @@ impl Palette {
             chip: ca(0x0000000D),
             capsule: ca(0xFFFFFFE6),
             drop: ca(0x0A64E133),
+            danger: c(0xD92D20),
         }
     }
 
@@ -123,80 +83,118 @@ impl Palette {
             chip: ca(0xFFFFFF14),
             capsule: ca(0x2C2C2EE6),
             drop: ca(0x3B82F640),
+            danger: c(0xF97066),
+        }
+    }
+
+    /// The palette for the user's appearance setting, given the system's.
+    pub fn for_appearance(appearance: Appearance, system_dark: bool) -> Self {
+        if is_dark(appearance, system_dark) {
+            Self::dark()
+        } else {
+            Self::light()
         }
     }
 }
 
-/// Re-applies the user's appearance, e.g. after the system switched light/dark.
-pub fn reapply(window: &mut Window, cx: &mut App) {
-    let library = crate::library::Library::global(cx);
-    let general = library.read(cx).store.settings.general.clone();
-    apply(&general, Some(window), cx);
-}
-
-pub fn palette(cx: &App) -> Palette {
-    *cx.global::<Palette>()
-}
-
-fn is_dark(appearance: Appearance, system: WindowAppearance) -> bool {
+pub fn is_dark(appearance: Appearance, system_dark: bool) -> bool {
     match appearance {
         Appearance::Light => false,
         Appearance::Dark => true,
-        Appearance::System => matches!(
-            system,
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        ),
+        Appearance::System => system_dark,
     }
 }
 
-/// Applies the appearance to both Trellis's palette and the component theme.
-pub fn apply(general: &General, window: Option<&mut Window>, cx: &mut App) {
-    let dark = is_dark(general.appearance, cx.window_appearance());
-    let p = if dark {
-        Palette::dark()
-    } else {
-        Palette::light()
-    };
-    cx.set_global(p);
-    Theme::change(
-        if dark {
-            ThemeMode::Dark
-        } else {
-            ThemeMode::Light
-        },
-        window,
-        cx,
-    );
-    let theme = Theme::global_mut(cx);
-    theme.font_size = gpui::px(f32::from(general.font_size));
-    theme.shadow = true;
-    // Components read either the resolved colors or the tokens, so both are set.
-    macro_rules! set {
-        ($($field:ident = $value:expr),+ $(,)?) => {
-            $(
-                theme.colors.$field = $value;
-                theme.tokens.$field = $value.into();
-            )+
-        };
+/// Everything a view needs to draw: the palette, the type scale and the kit.
+#[derive(Clone)]
+pub struct Look {
+    pub p: Palette,
+    /// The user's font size over the design size (13 points).
+    pub scale: f32,
+    pub kit: Kit,
+}
+
+impl Look {
+    pub fn new(general: &General, system_dark: bool) -> Self {
+        let p = Palette::for_appearance(general.appearance, system_dark);
+        let scale = f32::from(general.font_size) / f32::from(DEFAULT_FONT_SIZE);
+        let kit = Kit::from_palette(PaletteSeed {
+            bg: p.window,
+            fg: p.text,
+            accent: p.accent,
+        })
+        .with_text_scale(scale);
+        Self { p, scale, kit }
     }
-    set!(
-        accent = p.hover,
-        primary = p.accent,
-        ring = p.accent,
-        background = p.window,
-        table = p.content,
-        table_head = p.content,
-        table_even = p.content,
-        table_active = p.selection,
-        table_active_border = gpui::transparent_black(),
-        table_hover = p.hover,
-        table_row_border = gpui::transparent_black(),
-        tab_active_foreground = p.accent_text,
-        list_active = p.sidebar_item_active,
-        list_active_border = gpui::transparent_black(),
-        selection = p.accent.opacity(0.3),
-        popover = if p.dark { c(0x2A2A2C) } else { c(0xFFFFFF) },
-        input = p.separator,
-    );
-    cx.refresh_windows();
+
+    /// Text at `size` design points and `weight`, scaled to the user's font size.
+    pub fn ty(&self, size: f32, weight: f32) -> TextStyle {
+        TextStyle::new(size * self.scale, weight)
+    }
+
+    pub fn body(&self) -> TextStyle {
+        self.ty(13.0, 400.0)
+    }
+
+    pub fn small(&self) -> TextStyle {
+        self.ty(11.0, 400.0)
+    }
+
+    /// A design length scaled to the user's font size.
+    pub fn px(&self, design: f32) -> f32 {
+        design * self.scale
+    }
+}
+
+pub fn parse_hex(hex: &str) -> Option<Color> {
+    let h = hex.trim_start_matches('#');
+    let v = u32::from_str_radix(h, 16).ok()?;
+    (h.len() == 6).then(|| Color::srgb(v))
+}
+
+/// The colour of a paper type's icon: one hue per family (blue articles, amber
+/// books, violet conference work, red-orange preprints, …), a deeper shade on
+/// light backgrounds and a lighter one on dark.
+pub fn type_color(t: trellis_core::model::PaperType, dark: bool) -> Color {
+    use trellis_core::model::PaperType;
+    // (light, dark)
+    let (light, dark_shade) = match t {
+        PaperType::Article => (0x2563eb, 0x60a5fa),
+        PaperType::Book => (0xb45309, 0xfbbf24),
+        PaperType::InBook | PaperType::InCollection => (0xd97706, 0xfcd34d),
+        PaperType::InProceedings => (0x7c3aed, 0xa78bfa),
+        PaperType::Proceedings => (0x6d28d9, 0xc4b5fd),
+        PaperType::Thesis => (0x0f766e, 0x2dd4bf),
+        PaperType::Report => (0x475569, 0x94a3b8),
+        PaperType::Online => (0x0e7490, 0x22d3ee),
+        PaperType::Dataset => (0x047857, 0x34d399),
+        PaperType::Software => (0x4338ca, 0x818cf8),
+        PaperType::Patent => (0xbe123c, 0xfb7185),
+        PaperType::Manuscript => (0xbe185d, 0xf472b6),
+        PaperType::Preprint => (0xc2410c, 0xfb923c),
+        PaperType::Misc => (0x6b7280, 0x9ca3af),
+    };
+    Color::srgb(if dark { dark_shade } else { light })
+}
+
+pub fn type_icon(t: trellis_core::model::PaperType) -> &'static rune::Icon {
+    use crate::icons::*;
+    use trellis_core::model::PaperType;
+    match t {
+        PaperType::Article => &NEWSPAPER,
+        PaperType::Book => &BOOK,
+        PaperType::InBook => &BOOK_OPEN,
+        PaperType::InCollection => &BOOK_COPY,
+        PaperType::InProceedings => &PRESENTATION,
+        PaperType::Proceedings => &BOOK_MARKED,
+        PaperType::Thesis => &GRADUATION_CAP,
+        PaperType::Report => &CLIPBOARD_LIST,
+        PaperType::Online => &GLOBE,
+        PaperType::Dataset => &DATABASE,
+        PaperType::Software => &FILE_CODE,
+        PaperType::Patent => &FILE_BADGE,
+        PaperType::Manuscript => &FILE_PEN,
+        PaperType::Preprint => &FILE_CLOCK,
+        PaperType::Misc => &FILE_TEXT,
+    }
 }

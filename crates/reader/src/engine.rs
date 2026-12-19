@@ -1,16 +1,17 @@
-//! Trellis patch: documents are read and rendered through Trellis's
-//! `trellis-pdfdoc` crate, which wraps the pure-Rust `hayro` and is shared
-//! with the rest of Trellis. Everything that reads a document lives here:
-//! parsing, page sizes, rasterizing, and the raw material for the outline,
-//! links and text layer. The viewer above it is unchanged.
+//! Everything that reads a document: parsing, page sizes, rasterizing, and the
+//! raw material for the outline, links and text layer.
 //!
-//! A document is `Send + Sync` and needs no lock, so the background render
-//! tasks run side by side.
+//! Pages are drawn by Rune's `PdfPreview` on macOS (CoreGraphics), and by
+//! hayro through `trellis-pdfdoc` elsewhere, or when CoreGraphics refuses a
+//! file (password-protected, or over its 64 MiB limit). Text, outline and
+//! links always come from `trellis-pdfdoc`.
+//!
+//! A document is `Send + Sync` and needs no lock, so page renders run side by
+//! side on worker threads.
 
 use std::sync::Arc;
 
-use gpui::RenderImage;
-use image::{Frame, RgbaImage};
+use rune::PdfPreview;
 use trellis_pdfdoc::{LinkTarget, OpenError, Rect};
 
 use crate::LoadError;
@@ -19,9 +20,11 @@ use crate::LoadError;
 /// origin at the top left.
 pub(crate) type NormBox = (f32, f32, f32, f32);
 
-/// A parsed PDF, shared via `Arc` with the background render tasks.
+/// A parsed PDF, shared via `Arc` with the render workers.
 pub struct Document {
     doc: trellis_pdfdoc::Document,
+    /// CoreGraphics' handle on the same bytes, where it took them.
+    preview: Option<PdfPreview>,
     /// Each page's displayed size, for normalizing positions.
     sizes: Vec<(f32, f32)>,
 }
@@ -30,6 +33,11 @@ impl Document {
     /// The number of pages.
     pub fn page_count(&self) -> usize {
         self.doc.page_count()
+    }
+
+    /// Whether pages are drawn by the system (CoreGraphics) rather than hayro.
+    pub fn system_rendered(&self) -> bool {
+        self.preview.is_some()
     }
 
     /// `(x, y, w, h)` of a display-point rect on page `index`, as fractions
@@ -45,18 +53,33 @@ impl Document {
     }
 }
 
-pub(crate) fn parse(bytes: Arc<Vec<u8>>, password: &str) -> Result<Arc<Document>, LoadError> {
-    let bytes = Arc::try_unwrap(bytes).unwrap_or_else(|shared| (*shared).clone());
-    let opened = trellis_pdfdoc::guard(|| match trellis_pdfdoc::open(bytes, password) {
-        Ok(doc) => Ok(Ok(doc)),
-        Err(e) => Ok(Err(e)),
-    })
-    .map_err(|why| LoadError::Other(format!("parse PDF: {why}")))?;
+pub(crate) fn parse(bytes: Vec<u8>, password: &str) -> Result<Arc<Document>, LoadError> {
+    // One copy of the file, read by both CoreGraphics and hayro. CoreGraphics
+    // opens only unlocked files; hayro still reads their text.
+    let bytes: Arc<[u8]> = Arc::from(bytes);
+    let preview = if PdfPreview::is_supported() && password.is_empty() {
+        PdfPreview::open(bytes.clone()).ok()
+    } else {
+        None
+    };
+    let opened =
+        trellis_pdfdoc::guard(
+            || match trellis_pdfdoc::open_shared(bytes.clone(), password) {
+                Ok(doc) => Ok(Ok(doc)),
+                Err(e) => Ok(Err(e)),
+            },
+        )
+        .map_err(|why| LoadError::Other(format!("parse PDF: {why}")))?;
     match opened {
-        Ok(doc) => Ok(Arc::new(Document {
-            sizes: doc.page_sizes(),
-            doc,
-        })),
+        Ok(doc) => {
+            // The two readers must agree on the pages, or positions would drift.
+            let preview = preview.filter(|p| p.page_count() == doc.page_count());
+            Ok(Arc::new(Document {
+                sizes: doc.page_sizes(),
+                preview,
+                doc,
+            }))
+        }
         Err(OpenError::Locked) => Err(LoadError::Locked),
         Err(OpenError::Invalid(why)) => Err(LoadError::Other(format!("parse PDF: {why}"))),
     }
@@ -67,26 +90,45 @@ pub(crate) fn page_dims(doc: &Document) -> Vec<(f32, f32)> {
     doc.sizes.clone()
 }
 
-/// Rasterize page `idx` (0-based) at `scale` pixels per point, onto white,
-/// as the BGRA image GPUI paints.
-pub(crate) fn render_page(
-    doc: &Document,
-    idx: usize,
-    scale: f32,
-) -> Result<Arc<RenderImage>, String> {
+/// A rasterized page: straight-alpha RGBA, composited onto white.
+pub struct Bitmap {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Rasterize page `idx` (0-based) so its longer edge is `max_edge` pixels.
+pub(crate) fn render_page(doc: &Document, idx: usize, max_edge: u32) -> Result<Bitmap, String> {
+    let max_edge = max_edge.clamp(16, PdfPreview::MAX_EDGE_PX);
+    if let Some(preview) = &doc.preview {
+        match preview.rasterize(idx, max_edge) {
+            Ok(page) => {
+                return Ok(Bitmap {
+                    width: page.width,
+                    height: page.height,
+                    rgba: page.rgba,
+                });
+            }
+            Err(e) => tracing::debug!("CoreGraphics could not draw page {idx}: {e}"),
+        }
+    }
+    let (w, h) = doc
+        .sizes
+        .get(idx)
+        .copied()
+        .ok_or_else(|| format!("no page {idx}"))?;
+    let scale = max_edge as f32 / w.max(h).max(1.0);
     let bitmap = trellis_pdfdoc::guard(|| {
         doc.doc
             .render(idx, scale, true)
             .ok_or_else(|| format!("no page {idx}"))
     })
     .map_err(|why| format!("render page {idx}: {why}"))?;
-    let mut bgra = bitmap.rgba;
-    for px in bgra.as_chunks_mut::<4>().0 {
-        px.swap(0, 2);
-    }
-    let buf = RgbaImage::from_raw(bitmap.width.max(1), bitmap.height.max(1), bgra)
-        .ok_or_else(|| "bad pixel buffer".to_string())?;
-    Ok(Arc::new(RenderImage::new(vec![Frame::new(buf)])))
+    Ok(Bitmap {
+        width: bitmap.width.max(1),
+        height: bitmap.height.max(1),
+        rgba: bitmap.rgba,
+    })
 }
 
 /// A bookmark, flattened depth-first: `(title, depth, 0-based page)`.
@@ -127,20 +169,27 @@ pub(crate) fn links(doc: &Document) -> Vec<Vec<(NormBox, RawLinkTarget)>> {
         .collect()
 }
 
+/// A glyph cluster in reading order: its text, normalized box, and whether
+/// it is the break between two lines.
+pub(crate) struct Char {
+    pub text: String,
+    pub rect: NormBox,
+    pub line_break: bool,
+}
+
 /// Page `index`'s characters in reading order with their normalized boxes;
-/// word and line breaks come back as a single space. `None` if the page
-/// doesn't exist.
-#[cfg(feature = "markup")]
-pub(crate) fn page_chars(doc: &Document, index: usize) -> Option<Vec<(String, NormBox)>> {
+/// word breaks come back as a space. `None` if the page doesn't exist.
+pub(crate) fn page_chars(doc: &Document, index: usize) -> Option<Vec<Char>> {
     let glyphs = trellis_pdfdoc::guard(|| Ok(doc.doc.glyphs(index)))
         .ok()
         .flatten()?;
     Some(
         glyphs
             .into_iter()
-            .map(|g| {
-                let rect = doc.normalize(index, g.rect);
-                (g.text, rect)
+            .map(|g| Char {
+                rect: doc.normalize(index, g.rect),
+                text: g.text,
+                line_break: g.line_break,
             })
             .collect(),
     )

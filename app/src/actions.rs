@@ -1,220 +1,234 @@
-use gpui::{Action, App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
+//! The menu bar and the keyboard shortcuts. Each command is listed once: the
+//! native menus take their items from it, and keys the menus did not take
+//! (Linux has no menu bar) are matched against it in `on_key`.
 
-gpui::actions!(
-    trellis,
-    [
-        About,
-        OpenSettings,
-        Quit,
-        Hide,
-        HideOthers,
-        ShowAll,
-        Minimize,
-        Zoom,
-        ImportFiles,
-        AddByDoi,
-        ManualAdd,
-        ExportNotes,
-        ExportBibtex,
-        ExportRis,
-        CopyMarkdown,
-        CopyBibtex,
-        CopyRis,
-        CopyCitekey,
-        OpenPdf,
-        RevealPdf,
-        ReplacePdf,
-        RefreshMetadata,
-        RenamePdf,
-        OrganizePdf,
-        DeletePapers,
-        SelectAllPapers,
-        FocusSearch,
-        ToggleSidebar,
-        ToggleInspector,
-        NewCollection,
-        NewTag,
-        ShowHelp,
-        CloseTab,
-        NextTab,
-        PrevTab,
-        ShowLibrary,
-        Undo,
-        Redo,
-        Cut,
-        Copy,
-        Paste,
-        SelectAll,
-    ]
-);
+use rune::{Chord, Key, KeyEvent, MenuItem, Tx};
 
-/// ⌘ on macOS, Ctrl on Linux and Windows.
-const SECONDARY: &str = if cfg!(target_os = "macos") {
-    "cmd"
-} else {
-    "ctrl"
-};
+use crate::state::Trellis;
 
-/// A binding whose `secondary-` stands for [`SECONDARY`]. (GPUI only resolves
-/// `secondary` when told the OS, which `KeyBinding::new` is not.) The few
-/// strings this builds live for the whole run, so they are leaked.
-fn bind<A: Action>(keys: &str, action: A, context: Option<&str>) -> KeyBinding {
-    let keys: &'static str = Box::leak(keys.replace("secondary", SECONDARY).into_boxed_str());
-    KeyBinding::new(keys, action, context)
+pub struct Command {
+    /// The menu it is in; `None` is the app menu.
+    pub menu: Option<&'static str>,
+    pub title: &'static str,
+    /// `mod` is ⌘ on macOS and Ctrl elsewhere.
+    pub keys: Option<&'static str>,
+    pub run: fn(&mut Trellis, &mut Tx),
+    /// A line above it in its menu.
+    pub separator_before: bool,
 }
 
-/// Key bindings. Paper actions are scoped to the table so typing in a field
-/// never deletes or opens a paper.
-pub fn bindings() -> Vec<KeyBinding> {
-    let mut bindings = vec![
-        bind("secondary-,", OpenSettings, None),
-        bind("secondary-q", Quit, None),
-        bind("secondary-m", Minimize, None),
-        bind("secondary-o", ImportFiles, None),
-        bind("secondary-shift-d", AddByDoi, None),
-        bind("secondary-n", ManualAdd, None),
-        bind("secondary-e", ExportNotes, None),
-        bind("secondary-shift-b", ExportBibtex, None),
-        bind("secondary-shift-c", CopyMarkdown, None),
-        bind("secondary-alt-c", CopyBibtex, None),
-        bind("secondary-f", FocusSearch, None),
-        bind("secondary-alt-s", ToggleSidebar, None),
-        bind("secondary-alt-i", ToggleInspector, None),
-        bind("secondary-shift-n", NewCollection, None),
-        bind("secondary-r", RefreshMetadata, None),
-        bind("secondary-shift-r", RevealPdf, None),
-        bind("secondary-w", CloseTab, None),
-        KeyBinding::new("ctrl-tab", NextTab, None),
-        KeyBinding::new("ctrl-shift-tab", PrevTab, None),
-        bind("secondary-shift-]", NextTab, None),
-        bind("secondary-shift-[", PrevTab, None),
-        bind("secondary-1", ShowLibrary, None),
-        KeyBinding::new("enter", OpenPdf, Some("PaperTable")),
-        KeyBinding::new("backspace", DeletePapers, Some("PaperTable")),
-        KeyBinding::new("delete", DeletePapers, Some("PaperTable")),
-        bind("secondary-backspace", DeletePapers, Some("PaperTable")),
-        bind("secondary-a", SelectAllPapers, Some("PaperTable")),
-    ];
-    if cfg!(target_os = "macos") {
-        bindings.extend([
-            KeyBinding::new("cmd-h", Hide, None),
-            KeyBinding::new("cmd-alt-h", HideOthers, None),
-        ]);
+const fn cmd(
+    menu: Option<&'static str>,
+    title: &'static str,
+    keys: Option<&'static str>,
+    run: fn(&mut Trellis, &mut Tx),
+) -> Command {
+    Command {
+        menu,
+        title,
+        keys,
+        run,
+        separator_before: false,
     }
-    bindings
 }
 
-pub fn menus() -> Vec<Menu> {
-    let menu = |name: &str, items: Vec<MenuItem>| Menu {
-        name: name.to_string().into(),
-        items,
-        disabled: false,
-    };
+const fn sep(mut c: Command) -> Command {
+    c.separator_before = true;
+    c
+}
+
+/// Every command, in menu order. Titles are English: menus translate them.
+pub fn commands() -> Vec<Command> {
+    let file = Some("File");
+    let edit = Some("Edit");
+    let view = Some("View");
+    let paper = Some("Paper");
+    let help = Some("Help");
     vec![
-        menu(
-            "Trellis",
-            vec![
-                MenuItem::action(t!("About Trellis"), About),
-                MenuItem::separator(),
-                MenuItem::action(t!("Settings…"), OpenSettings),
-                MenuItem::separator(),
-                MenuItem::os_submenu(t!("Services"), SystemMenuType::Services),
-                MenuItem::separator(),
-                MenuItem::action(t!("Hide Trellis"), Hide),
-                MenuItem::action(t!("Hide Others"), HideOthers),
-                MenuItem::action(t!("Show All"), ShowAll),
-                MenuItem::separator(),
-                MenuItem::action(t!("Quit Trellis"), Quit),
-            ],
-        ),
-        menu(
-            t!("File"),
-            vec![
-                MenuItem::action(t!("Import Files…"), ImportFiles),
-                MenuItem::action(t!("Add via DOI…"), AddByDoi),
-                MenuItem::action(t!("Manual Add…"), ManualAdd),
-                MenuItem::separator(),
-                MenuItem::action(t!("New Collection…"), NewCollection),
-                MenuItem::action(t!("New Tag…"), NewTag),
-                MenuItem::separator(),
-                MenuItem::action(t!("Export Notes…"), ExportNotes),
-                MenuItem::action(t!("Export BibTeX…"), ExportBibtex),
-                MenuItem::action(t!("Export RIS…"), ExportRis),
-                MenuItem::separator(),
-                MenuItem::action(t!("Close Tab"), CloseTab),
-            ],
-        ),
-        menu(
-            t!("Edit"),
-            vec![
-                MenuItem::os_action(t!("Undo"), Undo, OsAction::Undo),
-                MenuItem::os_action(t!("Redo"), Redo, OsAction::Redo),
-                MenuItem::separator(),
-                MenuItem::os_action(t!("Cut"), Cut, OsAction::Cut),
-                MenuItem::os_action(t!("Copy"), Copy, OsAction::Copy),
-                MenuItem::os_action(t!("Paste"), Paste, OsAction::Paste),
-                MenuItem::os_action(t!("Select All"), SelectAll, OsAction::SelectAll),
-                MenuItem::separator(),
-                MenuItem::action(t!("Find"), FocusSearch),
-            ],
-        ),
-        menu(
-            t!("View"),
-            vec![
-                MenuItem::action(t!("Toggle Sidebar"), ToggleSidebar),
-                MenuItem::action(t!("Toggle Inspector"), ToggleInspector),
-                MenuItem::separator(),
-                MenuItem::action(t!("Show Library"), ShowLibrary),
-                MenuItem::action(t!("Show Previous Tab"), PrevTab),
-                MenuItem::action(t!("Show Next Tab"), NextTab),
-            ],
-        ),
-        menu(
-            t!("Paper"),
-            vec![
-                MenuItem::action(t!("Open PDF"), OpenPdf),
-                MenuItem::action(t!("Reveal in Finder"), RevealPdf),
-                MenuItem::action(t!("Replace PDF…"), ReplacePdf),
-                MenuItem::separator(),
-                MenuItem::action(t!("Refresh Metadata"), RefreshMetadata),
-                MenuItem::action(t!("Rename PDF"), RenamePdf),
-                MenuItem::action(t!("Organize PDF"), OrganizePdf),
-                MenuItem::separator(),
-                MenuItem::action(t!("Copy as Markdown"), CopyMarkdown),
-                MenuItem::action(t!("Copy BibTeX"), CopyBibtex),
-                MenuItem::action(t!("Copy RIS"), CopyRis),
-                MenuItem::action(t!("Copy Citekey"), CopyCitekey),
-                MenuItem::separator(),
-                MenuItem::action(t!("Delete"), DeletePapers),
-            ],
-        ),
-        menu(
-            t!("Window"),
-            vec![
-                MenuItem::action(t!("Minimize"), Minimize),
-                MenuItem::action(t!("Zoom"), Zoom),
-            ],
-        ),
-        menu(
-            t!("Help"),
-            vec![MenuItem::action(t!("Trellis Help"), ShowHelp)],
-        ),
+        cmd(None, "Settings…", Some("mod+,"), |s, tx| {
+            s.open_settings(tx)
+        }),
+        cmd(file, "Import Files…", Some("mod+o"), |s, tx| {
+            s.import_files_prompt(tx)
+        }),
+        cmd(file, "Add via DOI…", Some("mod+shift+d"), |s, _| {
+            s.add_by_doi()
+        }),
+        cmd(file, "Manual Add…", Some("mod+n"), |s, _| {
+            s.open_manual_add()
+        }),
+        sep(cmd(
+            file,
+            "New Collection…",
+            Some("mod+shift+n"),
+            |s, _| s.new_collection_for(None, Vec::new()),
+        )),
+        cmd(file, "New Tag…", None, |s, _| s.new_tag_for(Vec::new())),
+        sep(cmd(file, "Export Notes…", Some("mod+e"), |s, tx| {
+            let ids = s.selection_or_view();
+            s.export_notes(ids, tx)
+        })),
+        cmd(file, "Export BibTeX…", Some("mod+shift+b"), |s, tx| {
+            let ids = s.selection_or_view();
+            s.export_bibtex(ids, tx)
+        }),
+        cmd(file, "Export RIS…", None, |s, tx| {
+            let ids = s.selection_or_view();
+            s.export_ris(ids, tx)
+        }),
+        sep(cmd(file, "Close Tab", Some("mod+w"), |s, tx| {
+            if s.active_tab.is_some() {
+                s.close_active_reader();
+            } else {
+                tx.close_window();
+            }
+        })),
+        cmd(edit, "Find", Some("mod+f"), |s, tx| s.focus_search(tx)),
+        cmd(view, "Toggle Sidebar", Some("mod+alt+s"), |s, _| {
+            s.toggle_sidebar()
+        }),
+        cmd(view, "Toggle Inspector", Some("mod+alt+i"), |s, _| {
+            s.toggle_inspector()
+        }),
+        sep(cmd(view, "Show Library", Some("mod+1"), |s, _| {
+            s.activate_reader(None)
+        })),
+        cmd(view, "Show Previous Tab", Some("mod+shift+["), |s, _| {
+            s.cycle_reader(false)
+        }),
+        cmd(view, "Show Next Tab", Some("mod+shift+]"), |s, _| {
+            s.cycle_reader(true)
+        }),
+        cmd(paper, "Open PDF", None, |s, tx| {
+            let ids = s.selection.clone();
+            s.open_pdfs(&ids, tx)
+        }),
+        cmd(paper, "Reveal in Finder", Some("mod+shift+r"), |s, tx| {
+            let ids = s.selection.clone();
+            s.reveal_pdfs(&ids, tx)
+        }),
+        cmd(paper, "Replace PDF…", None, |s, tx| {
+            if let Some(id) = s.primary() {
+                s.replace_pdf(id, tx)
+            }
+        }),
+        sep(cmd(paper, "Refresh Metadata", Some("mod+r"), |s, _| {
+            let ids = s.selection.clone();
+            s.refresh_metadata(ids)
+        })),
+        cmd(paper, "Rename PDF", None, |s, _| {
+            let ids = s.selection.clone();
+            s.rename_pdfs(&ids)
+        }),
+        cmd(paper, "Organize PDF", None, |s, _| {
+            let ids = s.selection.clone();
+            s.organize_pdfs(&ids)
+        }),
+        sep(cmd(
+            paper,
+            "Copy as Markdown",
+            Some("mod+shift+c"),
+            |s, tx| {
+                let ids = s.selection.clone();
+                s.copy_markdown(&ids, tx)
+            },
+        )),
+        cmd(paper, "Copy BibTeX", Some("mod+alt+c"), |s, tx| {
+            let ids = s.selection.clone();
+            s.copy_bibtex(&ids, tx)
+        }),
+        cmd(paper, "Copy RIS", None, |s, tx| {
+            let ids = s.selection.clone();
+            s.copy_ris(&ids, tx)
+        }),
+        cmd(paper, "Copy Citekey", None, |s, tx| {
+            let ids = s.selection.clone();
+            s.copy_citekeys(&ids, tx)
+        }),
+        sep(cmd(paper, "Delete", None, |s, _| {
+            let ids = s.selection.clone();
+            s.confirm_delete(ids)
+        })),
+        cmd(help, "Trellis Help", None, |s, tx| s.open_help(tx)),
     ]
 }
 
-pub fn install_app_actions(cx: &mut App) {
-    cx.on_action(|_: &Quit, cx| cx.quit());
-    cx.on_action(|_: &Hide, cx| cx.hide());
-    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
-    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-    cx.on_action(|_: &Minimize, cx| {
-        if let Some(w) = cx.active_window() {
-            w.update(cx, |_, window, _| window.minimize_window()).ok();
+/// The menu bar, from [`commands`], titles translated.
+pub fn menu_items() -> Vec<MenuItem<Trellis>> {
+    let mut items = vec![
+        MenuItem::about(t!("About Trellis"), |s: &mut Trellis, _| {
+            s.modal = Some(crate::state::Modal::About)
+        })
+        .id("about"),
+    ];
+    for (i, c) in commands().into_iter().enumerate() {
+        let place = |item: MenuItem<Trellis>| match c.menu {
+            Some(menu) => item.menu(crate::i18n::t(menu)),
+            None => item,
+        };
+        if c.separator_before {
+            items.push(place(MenuItem::separator()));
         }
-    });
-    cx.on_action(|_: &Zoom, cx| {
-        if let Some(w) = cx.active_window() {
-            w.update(cx, |_, window, _| window.zoom_window()).ok();
+        let mut item = MenuItem::new(crate::i18n::t(c.title), c.run).id(format!("cmd-{i}"));
+        if let Some(keys) = c.keys
+            && let Ok(shortcut) = keys.parse()
+        {
+            item = item.key_equivalent(shortcut);
         }
-    });
+        items.push(place(item));
+    }
+    items
+}
+
+/// Keys nothing else took: the commands' shortcuts, then the table's own.
+pub fn on_key(s: &mut Trellis, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    for c in commands() {
+        if let Some(keys) = c.keys
+            && let Ok(chord) = keys.parse::<Chord>()
+            && chord.matches_tx(ev, tx)
+        {
+            (c.run)(s, tx);
+            return true;
+        }
+    }
+    if s.modal.is_some() || tx.text_focused() || s.active_tab.is_some() {
+        return false;
+    }
+    if s.active_tab.is_some() {
+        let is = |keys: &str| keys.parse::<Chord>().is_ok_and(|c| c.matches_tx(ev, tx));
+        let done = if is("mod+=") || is("mod+shift+=") {
+            s.with_active_reader(|r| r.zoom_in())
+        } else if is("mod+-") {
+            s.with_active_reader(|r| r.zoom_out())
+        } else if is("mod+0") {
+            s.with_active_reader(|r| r.set_fit(trellis_reader::Fit::Width))
+        } else {
+            false
+        };
+        if done {
+            return true;
+        }
+    }
+    match ev.key {
+        Key::Backspace | Key::Delete if !s.selection.is_empty() => {
+            let ids = s.selection.clone();
+            s.confirm_delete(ids);
+            true
+        }
+        _ => false,
+    }
+}
+
+impl Trellis {
+    /// ⌘F: the library's search, or the PDF's in a reader tab.
+    pub fn focus_search(&mut self, tx: &mut Tx) {
+        if self.active_tab.is_some() {
+            self.toggle_reader_search(tx);
+            return;
+        }
+        if !self.sidebar.is_open() {
+            self.sidebar.set_open(true);
+        }
+        tx.focus("search", true);
+    }
 }

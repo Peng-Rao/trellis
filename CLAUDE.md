@@ -1,29 +1,33 @@
 # Trellis
 
-A reference manager for macOS, Linux and Windows, in Rust on GPUI. README.md
+A reference manager for macOS, Linux and Windows, in Rust on Rune. README.md
 describes the features; its Architecture section maps the crates.
 
 ## Rules
 
 - **Safe Rust only.** Don't add `unsafe` blocks, `unsafe impl`,
   `#[allow(unsafe_code)]`, or dependencies whose use from Trellis needs them.
-  Choose a pure-Rust crate over a C binding (PDFs are read and rendered by
-  `hayro` for this reason). Every crate root has `#![forbid(unsafe_code)]`;
-  new crates start with it too. If a task seems to need `unsafe`, stop and ask.
-- **Exact pins for pre-1.0 UI and PDF crates** (`gpui-kit`, `gpui-component`,
-  `hayro`). Upgrade them on purpose, together with every crate that shares
-  their types.
-- **GPUI Fast only.** `gpui-kit` runs with `default-features = false` and the
-  `gpui-fast` feature; nothing may enable its default `gpui-pre` backend (the
-  official GPUI crates), or two GPUI runtimes end up in the build. The reader
-  in `crates/reader` reaches GPUI through `gpui-kit` the same way.
+  Prefer a pure-Rust crate over a C binding. Every crate root has
+  `#![forbid(unsafe_code)]`; new crates start with it too. If a task seems to
+  need `unsafe`, stop and ask.
+- **Rune** (github.com/anomalyco/rune) is the UI framework. It is pre-release
+  and published only as git revisions of its `dev` branch: `rune` and
+  `rune-kit` name the same URL and the same `rev` in the workspace
+  `Cargo.toml`, or two copies get built. Bump them together, on purpose.
+- **Exact pins for pre-1.0 PDF crates** (`hayro`). Upgrade on purpose.
+- **PDFs:** pages in the reader are drawn by Rune's `PdfPreview` on macOS
+  (CoreGraphics) and by hayro elsewhere; text, outline, links, metadata and
+  annotations always come from hayro through `trellis-pdfdoc`.
 - **Rust 1.100 or later** (`rust-version` in the workspace `Cargo.toml`).
-- **The reader** (`crates/reader`) began as gpui-pdf 0.8.3 (MIT): keep its
-  `LICENSE`. Mark each change from that release with a `Trellis patch` comment
-  and describe it in its `README.md`.
-- Keep network and PDF work off GPUI's executor: run it on the `blocking` pool.
-- `trellis-core` stays free of GPUI. Anything that is not drawing belongs there
-  or in `trellis-pdf` / `trellis-pdfdoc`.
+- **The reader** (`crates/reader`) keeps its text-layer and outline code from
+  gpui-pdf 0.8.3 (MIT): keep its `LICENSE`.
+- The UI thread never blocks: slow work (network, PDFs) runs on Rune's task
+  pool (`Trellis::spawn`, the reader's `Job`s) and hands results back.
+- `trellis-core` stays free of the UI. Anything that is not drawing belongs
+  there or in `trellis-pdf` / `trellis-pdfdoc`.
+- Check views headlessly: debug builds take `--snap out.png --scene <name>`
+  and use a throwaway sample library (`TRELLIS_SAMPLE_PDF` attaches a PDF,
+  `TRELLIS_SNAP_WINDOW=settings` draws the Settings window), never the user's.
 
 ## Before committing
 

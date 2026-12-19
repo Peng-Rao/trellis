@@ -204,8 +204,8 @@ pub enum PdfFit {
     Page,
 }
 
-/// Where the main window was and how big, in points from the top left of its
-/// display, and which display.
+/// Where the main window was and how big: its frame's top left and its
+/// content's size, in the desktop's physical pixels divided by `scale`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WindowState {
     pub x: f32,
@@ -219,6 +219,10 @@ pub struct WindowState {
     /// The display's UUID; a missing display falls back to the main one.
     #[serde(default)]
     pub display: Option<String>,
+    /// Physical pixels per point on the window's display. Saved by Trellis
+    /// 0.3 and later; an older entry without it is not restored.
+    #[serde(default)]
+    pub scale: Option<f64>,
 }
 
 impl Default for Interface {

@@ -1,383 +1,538 @@
-//! The toolbar menus and the dialogs for adding papers.
+//! The main window's dialogs, the toolbar's menus and the notices in the
+//! corner.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
-use futures::channel::oneshot;
-use gpui::{App, AppContext, Context, Entity, FontWeight, ParentElement, Styled, Window, div, px};
-use gpui_component::WindowExt;
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::checkbox::Checkbox;
-use gpui_component::input::{Input, InputState};
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use rune::{
+    Color, El, PopupAnchor, PopupItem, PopupMenu, TextEdit, Tx, col, el, icon, row, spacer, text,
+    text_input,
+};
 use trellis_core::import::Incoming;
 use trellis_core::model::{Author, Paper};
-use trellis_core::store::Duplicate;
+use trellis_core::store::{AddOutcome, Duplicate};
 
-use crate::theme::{palette, scaled};
-use crate::util::{icon, notify, prompt_text};
-use crate::workspace::Workspace;
+use crate::icons;
+use crate::state::{Modal, Trellis};
+use crate::theme::Look;
+use crate::util::button;
 
-fn rich_item(
-    icon_name: &'static str,
-    title: &'static str,
-    subtitle: &'static str,
-    ws: &Entity<Workspace>,
-    f: fn(&mut Workspace, &mut Window, &mut Context<Workspace>),
-) -> PopupMenuItem {
-    let ws = ws.clone();
-    PopupMenuItem::element(move |_, cx| {
-        let p = palette(cx);
-        div()
-            .flex()
-            .items_start()
-            .gap_3()
-            .py_1()
-            .w(px(250.))
-            .child(
-                div()
-                    .pt(px(2.))
-                    .child(icon(icon_name).size(px(16.)).text_color(p.text_secondary)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(scaled(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(scaled(11.))
-                            .text_color(p.text_secondary)
-                            .child(subtitle),
-                    ),
-            )
-    })
-    .on_click(move |_, window, cx| ws.update(cx, |ws, cx| f(ws, window, cx)))
+/// Manual Add's fields.
+pub struct Form {
+    pub title: TextEdit,
+    pub authors: TextEdit,
+    pub year: TextEdit,
+    pub source: TextEdit,
+    pub doi: TextEdit,
 }
 
-pub fn add_reference_menu(
-    menu: PopupMenu,
-    ws: Entity<Workspace>,
-    _: &mut Window,
-    _: &mut Context<PopupMenu>,
-) -> PopupMenu {
-    menu.item(PopupMenuItem::element(|_, cx| {
-        let p = palette(cx);
-        div()
-            .flex()
-            .flex_col()
-            .py_1()
-            .child(
-                div()
-                    .text_size(scaled(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(t!("Add Reference")),
-            )
-            .child(
-                div()
-                    .text_size(scaled(11.))
-                    .text_color(p.text_secondary)
-                    .child(t!("Import files or create a paper from an identifier.")),
-            )
-    }))
-    .separator()
-    .item(rich_item(
-        "file-text",
-        t!("Import Files…"),
-        t!("PDFs, folders of PDFs, .bib or .ris files"),
-        &ws,
-        |ws, window, cx| ws.import_files_prompt(window, cx),
-    ))
-    .item(rich_item(
-        "search",
-        t!("Add via DOI…"),
-        t!("Fetch metadata from a DOI, arXiv id or ISBN"),
-        &ws,
-        add_by_doi,
-    ))
-    .item(rich_item(
-        "pencil",
-        t!("Manual Add…"),
-        t!("Create a paper by typing its details"),
-        &ws,
-        manual_add,
-    ))
-}
-
-pub fn share_menu(
-    menu: PopupMenu,
-    ws: Entity<Workspace>,
-    _: &mut Window,
-    cx: &mut Context<PopupMenu>,
-) -> PopupMenu {
-    let targets = {
-        let w = ws.read(cx);
-        if w.selection.is_empty() {
-            w.papers_in(w.filter, cx)
-        } else {
-            w.selection.clone()
+impl Form {
+    fn new() -> Self {
+        let mut title = TextEdit::new("");
+        title.focused = true;
+        Self {
+            title,
+            authors: TextEdit::new(""),
+            year: TextEdit::new(""),
+            source: TextEdit::new(""),
+            doi: TextEdit::new(""),
         }
+    }
+}
+
+impl Trellis {
+    pub fn close_modal(&mut self, tx: &mut Tx) {
+        // A duplicate question closed without an answer skips the paper.
+        if matches!(self.modal, Some(Modal::Duplicate { .. })) {
+            self.answer_duplicate(Duplicate::Skip, false, tx);
+            return;
+        }
+        self.modal = None;
+    }
+
+    /// Return, or the dialog's main button.
+    pub fn submit_modal(&mut self, tx: &mut Tx) {
+        match self.modal.take() {
+            Some(Modal::Prompt { field, on_ok, .. }) => {
+                let text = field.text.trim().to_string();
+                if !text.is_empty() {
+                    on_ok(self, text, tx);
+                }
+            }
+            Some(Modal::Confirm { check, on_ok, .. }) => {
+                on_ok(self, check.is_some_and(|(_, on)| on), tx);
+            }
+            Some(Modal::Form(f)) => self.manual_add(*f, tx),
+            Some(Modal::Duplicate { all, title }) => {
+                self.modal = Some(Modal::Duplicate { all, title });
+                self.answer_duplicate(Duplicate::Replace, all, tx);
+            }
+            Some(Modal::Highlight(edit)) => self.save_highlight(*edit),
+            Some(Modal::About) | None => {}
+        }
+    }
+
+    pub fn add_by_doi(&mut self) {
+        self.prompt(
+            t!("Add via DOI"),
+            t!("10.48550/arXiv.1706.03762, 1706.03762 or an ISBN"),
+            "",
+            t!("Add"),
+            |s, text, _| s.add_identifier(text),
+        );
+    }
+
+    pub fn open_manual_add(&mut self) {
+        self.modal = Some(Modal::Form(Box::new(Form::new())));
+    }
+
+    fn manual_add(&mut self, f: Form, tx: &mut Tx) {
+        let title = f.title.text.trim().to_string();
+        if title.is_empty() {
+            self.modal = Some(Modal::Form(Box::new(f)));
+            tx.focus("form-title", true);
+            return;
+        }
+        let mut paper = Paper::new(title);
+        paper.authors = Author::parse_list(f.authors.text.trim());
+        paper.year = f.year.text.trim().parse().ok();
+        paper.journal = f.source.text.trim().to_string();
+        paper.doi = trellis_core::identifiers::normalize_doi(f.doi.text.trim());
+        let (colls, tags) = self.inherited();
+        let inc = Incoming {
+            paper,
+            tags: Vec::new(),
+        };
+        if let Some(outcome) = self.add_incoming(inc, &colls, &tags, Duplicate::Skip) {
+            self.select_paper(outcome.id(), tx);
+            if matches!(outcome, AddOutcome::Skipped(_)) {
+                self.notify(t!("Already in your library"));
+            }
+        }
+    }
+
+    fn form(&mut self) -> Option<&mut Form> {
+        match &mut self.modal {
+            Some(Modal::Form(f)) => Some(f),
+            _ => None,
+        }
+    }
+}
+
+fn field(look: &Look, label: &str, input: El) -> El {
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(
+            text(label.to_string())
+                .font(look.ty(11.0, 400.0))
+                .color(look.p.text_secondary),
+        )
+        .child(input)
+}
+
+fn input(look: &Look, key: &str, edit: &TextEdit, placeholder: &str) -> El {
+    let p = look.p;
+    text_input(edit, look.body())
+        .key(key.to_string())
+        .label(placeholder.to_string())
+        .placeholder(placeholder.to_string(), p.text_tertiary)
+        .single_line()
+        .align_y(rune::Align::Center)
+        .color(p.text)
+        .w_full()
+        .h(look.px(30.0))
+        .px(8.0)
+        .radius(6.0)
+        .fill(p.window)
+        .border(1.0, p.separator)
+        .focus_border(p.accent)
+}
+
+fn form_input(
+    look: &Look,
+    key: &'static str,
+    edit: &TextEdit,
+    placeholder: &str,
+    access: fn(&mut Form) -> &mut TextEdit,
+) -> El {
+    input(look, key, edit, placeholder)
+        .on_edit(move |s: &mut Trellis| {
+            let f = s.form().expect("the form is open");
+            access(f)
+        })
+        .on_submit(|s: &mut Trellis, tx: &mut Tx| s.submit_modal(tx))
+}
+
+/// The dialog in front of the window, if one is open.
+pub fn modal_view(s: &Trellis, look: &Look) -> Option<El> {
+    let p = look.p;
+    let modal = s.modal.as_ref()?;
+    let title_el = |t: &str| {
+        text(t.to_string())
+            .key("modal-title")
+            .role("heading")
+            .font(look.ty(15.0, 600.0))
+            .color(p.text)
     };
+    let mut dialog = col()
+        .key("dialog")
+        .role("dialog")
+        .labelled_by("modal-title")
+        .w(440.0)
+        .max_w_full()
+        .padding(20.0)
+        .gap(14.0)
+        .radius(12.0)
+        .fill(if p.dark {
+            Color::srgb(0x2A2A2C)
+        } else {
+            Color::WHITE
+        })
+        .border(1.0, p.separator)
+        .shadow(12.0, 28.0, Color::BLACK.alpha(0.25))
+        .modal_tx(true, |s: &mut Trellis, tx: &mut Tx| s.close_modal(tx))
+        .on_escape(|s: &mut Trellis, tx: &mut Tx| s.close_modal(tx));
+    let cancel = button(look, "modal-cancel", t!("Cancel"), false, |s, tx| {
+        s.close_modal(tx)
+    });
+    let footer = |ok: El| {
+        row()
+            .w_full()
+            .gap(8.0)
+            .child(spacer())
+            .child(cancel.clone())
+            .child(ok.default_button())
+    };
+    match modal {
+        Modal::Prompt {
+            title,
+            field: edit,
+            placeholder,
+            ok,
+            ..
+        } => {
+            dialog = dialog
+                .child(title_el(title))
+                .child(
+                    input(look, "prompt-field", edit, placeholder)
+                        .on_edit(|s: &mut Trellis| match &mut s.modal {
+                            Some(Modal::Prompt { field, .. }) => field,
+                            _ => unreachable!("the prompt is open"),
+                        })
+                        .on_submit(|s: &mut Trellis, tx: &mut Tx| s.submit_modal(tx)),
+                )
+                .child(footer(button(look, "modal-ok", ok, true, |s, tx| {
+                    s.submit_modal(tx)
+                })));
+        }
+        Modal::Confirm {
+            title,
+            body,
+            ok,
+            check,
+            ..
+        } => {
+            dialog = dialog.child(title_el(title)).child(
+                text(body.clone())
+                    .font(look.body())
+                    .color(p.text_secondary)
+                    .wrap(),
+            );
+            if let Some((label, on)) = check {
+                dialog = dialog.child(checkbox(look, "modal-check", label, *on, |s| {
+                    if let Some(Modal::Confirm {
+                        check: Some((_, on)),
+                        ..
+                    }) = &mut s.modal
+                    {
+                        *on = !*on;
+                    }
+                }));
+            }
+            dialog = dialog.child(footer(
+                button(look, "modal-ok", ok, true, |s, tx| s.submit_modal(tx)).fill(p.danger),
+            ));
+        }
+        Modal::Duplicate { title, all } => {
+            dialog = dialog
+                .child(title_el(t!("Duplicate Paper")))
+                .child(
+                    text(tf!("“{title}” is already in your library.", title = title))
+                        .font(look.body())
+                        .color(p.text_secondary)
+                        .wrap(),
+                )
+                .child(checkbox(
+                    look,
+                    "apply-all",
+                    t!("Apply to all duplicates in this import"),
+                    *all,
+                    |s| {
+                        if let Some(Modal::Duplicate { all, .. }) = &mut s.modal {
+                            *all = !*all;
+                        }
+                    },
+                ))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(spacer())
+                        .child(button(look, "dup-skip", t!("Skip"), false, |s, tx| {
+                            let all = matches!(s.modal, Some(Modal::Duplicate { all: true, .. }));
+                            s.answer_duplicate(Duplicate::Skip, all, tx)
+                        }))
+                        .child(
+                            button(look, "dup-replace", t!("Replace"), true, |s, tx| {
+                                s.submit_modal(tx)
+                            })
+                            .default_button(),
+                        ),
+                );
+        }
+        Modal::Form(f) => {
+            dialog = dialog
+                .w(460.0)
+                .child(title_el(t!("Manual Add")))
+                .child(field(
+                    look,
+                    t!("Title"),
+                    form_input(look, "form-title", &f.title, t!("Title (required)"), |f| {
+                        &mut f.title
+                    }),
+                ))
+                .child(field(
+                    look,
+                    t!("Authors"),
+                    form_input(
+                        look,
+                        "form-authors",
+                        &f.authors,
+                        t!("Authors, e.g. Vaswani, Ashish; Shazeer, Noam"),
+                        |f| &mut f.authors,
+                    ),
+                ))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(12.0)
+                        .child(el().w(90.0).child(field(
+                            look,
+                            t!("Year"),
+                            form_input(look, "form-year", &f.year, t!("Year"), |f| &mut f.year),
+                        )))
+                        .child(el().grow(1.0).child(field(
+                            look,
+                            t!("Source"),
+                            form_input(
+                                look,
+                                "form-source",
+                                &f.source,
+                                t!("Journal or venue"),
+                                |f| &mut f.source,
+                            ),
+                        ))),
+                )
+                .child(field(
+                    look,
+                    t!("DOI"),
+                    form_input(look, "form-doi", &f.doi, t!("DOI"), |f| &mut f.doi),
+                ))
+                .child(footer(button(
+                    look,
+                    "modal-ok",
+                    t!("Add"),
+                    true,
+                    |s, tx| s.submit_modal(tx),
+                )));
+        }
+        Modal::Highlight(edit) => {
+            dialog = dialog
+                .w(460.0)
+                .child(title_el(&tf!(
+                    "Highlight · page {page}",
+                    page = edit.highlight.page_index + 1
+                )))
+                .child(crate::reader::highlight_dialog(edit, look));
+        }
+        Modal::About => {
+            dialog = dialog
+                .w(320.0)
+                .items_center()
+                .child(icon(&icons::LIBRARY, 48.0).color(p.accent))
+                .child(title_el("Trellis"))
+                .child(
+                    text(tf!(
+                        "Version {version}",
+                        version = env!("CARGO_PKG_VERSION")
+                    ))
+                    .font(look.body())
+                    .color(p.text_secondary),
+                )
+                .child(
+                    text(t!("A lightweight reference manager, in Rust and Rune."))
+                        .font(look.ty(12.0, 400.0))
+                        .color(p.text_secondary)
+                        .wrap(),
+                )
+                .child(
+                    button(look, "modal-ok", t!("OK"), true, |s, tx| s.close_modal(tx))
+                        .default_button(),
+                );
+        }
+    }
+    Some(
+        el().key("modal-backdrop")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .center()
+            .fill(Color::BLACK.alpha(0.3))
+            .child(dialog),
+    )
+}
+
+fn checkbox(look: &Look, key: &str, label: &str, on: bool, toggle: fn(&mut Trellis)) -> El {
+    checkbox_with(look, key, label, on, toggle)
+}
+
+/// A checkbox with its label; pressing either runs `toggle`.
+pub fn checkbox_with(
+    look: &Look,
+    key: &str,
+    label: &str,
+    on: bool,
+    toggle: impl Fn(&mut Trellis) + 'static,
+) -> El {
+    let p = look.p;
+    row()
+        .key(key.to_string())
+        .role("checkbox")
+        .label(label.to_string())
+        .checked(on)
+        .focusable(true)
+        .gap(8.0)
+        .items_center()
+        .on_press(move |s: &mut Trellis| toggle(s))
+        .child(
+            el().size(16.0, 16.0)
+                .radius(4.0)
+                .center()
+                .fill(if on { p.accent } else { Color::TRANSPARENT })
+                .border(1.0, if on { p.accent } else { p.text_tertiary })
+                .child(if on {
+                    icon(&icons::CHECK, 12.0).color(Color::WHITE)
+                } else {
+                    el()
+                }),
+        )
+        .child(
+            text(label.to_string())
+                .font(look.body())
+                .color(p.text)
+                .a11y_hidden(),
+        )
+}
+
+/// The toolbar's + menu.
+pub fn add_reference_menu(anchor: PopupAnchor, tx: &mut Tx) {
+    let menu = PopupMenu::new()
+        .item(PopupItem::new("heading", t!("Add Reference")).enabled(false))
+        .separator()
+        .item(PopupItem::new("import", t!("Import Files…")))
+        .item(PopupItem::new("doi", t!("Add via DOI…")))
+        .item(PopupItem::new("manual", t!("Manual Add…")));
+    tx.popup_menu(
+        menu,
+        anchor,
+        |s: &mut Trellis, picked, tx: &mut Tx| match picked {
+            Some("import") => s.import_files_prompt(tx),
+            Some("doi") => s.add_by_doi(),
+            Some("manual") => s.open_manual_add(),
+            _ => {}
+        },
+    );
+}
+
+/// The toolbar's export menu, for the selection or else the papers in view.
+pub fn share_menu(s: &Trellis, anchor: PopupAnchor, tx: &mut Tx) {
+    let targets = s.selection_or_view();
     let n = targets.len();
     let heading = if n == 1 {
         t!("Export 1 paper").to_string()
     } else {
         tf!("Export {n} papers", n = n)
     };
-    let entry = |label: &'static str,
-                 ws: &Entity<Workspace>,
-                 targets: &Vec<trellis_core::model::PaperId>,
-                 f: fn(
-        &mut Workspace,
-        Vec<trellis_core::model::PaperId>,
-        &mut Window,
-        &mut Context<Workspace>,
-    )| {
-        let ws = ws.clone();
-        let targets = targets.clone();
-        PopupMenuItem::new(label)
-            .disabled(targets.is_empty())
-            .on_click(move |_, window, cx| {
-                ws.update(cx, |ws, cx| f(ws, targets.clone(), window, cx))
-            })
-    };
-    menu.item(PopupMenuItem::label(heading))
-        .item(entry(
-            t!("Markdown / TextBundle…"),
-            &ws,
-            &targets,
-            |ws, ids, w, cx| ws.export_notes(ids, w, cx),
-        ))
-        .item(entry(t!("BibTeX…"), &ws, &targets, |ws, ids, w, cx| {
-            ws.export_bibtex(ids, w, cx)
-        }))
-        .item(entry(t!("RIS…"), &ws, &targets, |ws, ids, w, cx| {
-            ws.export_ris(ids, w, cx)
-        }))
+    let some = !targets.is_empty();
+    let menu = PopupMenu::new()
+        .item(PopupItem::new("heading", heading).enabled(false))
+        .item(PopupItem::new("notes", t!("Markdown / TextBundle…")).enabled(some))
+        .item(PopupItem::new("bibtex", t!("BibTeX…")).enabled(some))
+        .item(PopupItem::new("ris", t!("RIS…")).enabled(some))
         .separator()
-        .item(entry(
-            t!("Copy as Markdown"),
-            &ws,
-            &targets,
-            |ws, ids, w, cx| ws.copy_markdown(&ids, w, cx),
-        ))
-        .item(entry(t!("Copy BibTeX"), &ws, &targets, |ws, ids, w, cx| {
-            ws.copy_bibtex(&ids, w, cx)
-        }))
-        .item(entry(t!("Copy RIS"), &ws, &targets, |ws, ids, w, cx| {
-            ws.copy_ris(&ids, w, cx)
-        }))
-}
-
-pub fn add_by_doi(_: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-    let ws = cx.entity();
-    prompt_text(
-        window,
-        cx,
-        t!("Add via DOI"),
-        t!("10.48550/arXiv.1706.03762, 1706.03762 or an ISBN"),
-        "",
-        t!("Add"),
-        move |text, window, cx| {
-            ws.update(cx, |ws, cx| {
-                crate::jobs::add_identifier(text, ws, window, cx)
-            });
-        },
-    );
-}
-
-struct ManualFields {
-    title: Entity<InputState>,
-    authors: Entity<InputState>,
-    year: Entity<InputState>,
-    source: Entity<InputState>,
-    doi: Entity<InputState>,
-}
-
-pub fn manual_add(_: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-    let mk = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Workspace>| {
-        cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
-    };
-    let f = Rc::new(ManualFields {
-        title: mk(t!("Title (required)"), window, cx),
-        authors: mk(
-            t!("Authors, e.g. Vaswani, Ashish; Shazeer, Noam"),
-            window,
-            cx,
-        ),
-        year: mk(t!("Year"), window, cx),
-        source: mk(t!("Journal or venue"), window, cx),
-        doi: mk(t!("DOI"), window, cx),
+        .item(PopupItem::new("copy-md", t!("Copy as Markdown")).enabled(some))
+        .item(PopupItem::new("copy-bib", t!("Copy BibTeX")).enabled(some))
+        .item(PopupItem::new("copy-ris", t!("Copy RIS")).enabled(some));
+    tx.popup_menu(menu, anchor, move |s: &mut Trellis, picked, tx: &mut Tx| {
+        let ids = targets.clone();
+        match picked {
+            Some("notes") => s.export_notes(ids, tx),
+            Some("bibtex") => s.export_bibtex(ids, tx),
+            Some("ris") => s.export_ris(ids, tx),
+            Some("copy-md") => s.copy_markdown(&ids, tx),
+            Some("copy-bib") => s.copy_bibtex(&ids, tx),
+            Some("copy-ris") => s.copy_ris(&ids, tx),
+            _ => {}
+        }
     });
-    f.title.update(cx, |s, cx| s.focus(window, cx));
-    let ws = cx.entity();
-    window.open_dialog(cx, move |dialog, _, cx| {
-        let p = palette(cx);
-        let field = |label: &'static str, input: &Entity<InputState>| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
+}
+
+/// Notices stacked in the bottom right corner.
+pub fn notices_view(s: &Trellis, look: &Look) -> Option<El> {
+    if s.notices.is_empty() {
+        return None;
+    }
+    let p = look.p;
+    let mut stack = col()
+        .key("notices")
+        .role("status")
+        .gap(8.0)
+        .items_end()
+        .pin(None, None, Some(16.0), Some(16.0));
+    for n in &s.notices {
+        let id = n.id;
+        stack = stack.child(
+            row()
+                .key(format!("notice-{id}"))
+                .max_w(360.0)
+                .px(14.0)
+                .py(10.0)
+                .gap(8.0)
+                .items_center()
+                .radius(10.0)
+                .fill(if p.dark {
+                    Color::srgb(0x2C2C2E)
+                } else {
+                    Color::WHITE
+                })
+                .border(1.0, p.separator)
+                .shadow(6.0, 18.0, Color::BLACK.alpha(0.18))
+                .on_press(move |s: &mut Trellis| s.notices.retain(|n| n.id != id))
                 .child(
-                    div()
-                        .text_size(scaled(11.))
-                        .text_color(p.text_secondary)
-                        .child(label),
-                )
-                .child(Input::new(input))
-        };
-        let f2 = f.clone();
-        let ws = ws.clone();
-        dialog
-            .title(t!("Manual Add"))
-            .w(px(460.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .py_2()
-                    .child(field(t!("Title"), &f.title))
-                    .child(field(t!("Authors"), &f.authors))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_3()
-                            .child(div().w(px(90.)).child(field(t!("Year"), &f.year)))
-                            .child(div().flex_1().child(field(t!("Source"), &f.source))),
-                    )
-                    .child(field(t!("DOI"), &f.doi)),
-            )
-            .footer(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        Button::new("cancel")
-                            .label(t!("Cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(Button::new("add").primary().label(t!("Add")).on_click(
-                        move |_, window, cx| {
-                            let read = |e: &Entity<InputState>, cx: &App| {
-                                e.read(cx).value().trim().to_string()
-                            };
-                            let title = read(&f2.title, cx);
-                            if title.is_empty() {
-                                return;
-                            }
-                            let mut paper = Paper::new(title);
-                            paper.authors = Author::parse_list(&read(&f2.authors, cx));
-                            paper.year = read(&f2.year, cx).parse().ok();
-                            paper.journal = read(&f2.source, cx);
-                            paper.doi =
-                                trellis_core::identifiers::normalize_doi(&read(&f2.doi, cx));
-                            window.close_dialog(cx);
-                            ws.update(cx, |ws, cx| {
-                                let (colls, tags) = ws.inherited();
-                                let inc = Incoming {
-                                    paper,
-                                    tags: Vec::new(),
-                                };
-                                if let Some(outcome) =
-                                    ws.add_incoming(inc, &colls, &tags, Duplicate::Skip, cx)
-                                {
-                                    ws.select_paper(outcome.id(), cx);
-                                    if matches!(
-                                        outcome,
-                                        trellis_core::store::AddOutcome::Skipped(_)
-                                    ) {
-                                        notify(window, cx, t!("Already in your library"));
-                                    }
-                                }
-                            });
+                    icon(
+                        if n.error {
+                            &icons::CIRCLE_ALERT
+                        } else {
+                            &icons::CHECK
                         },
-                    )),
-            )
-    });
-}
-
-/// Asks what to do with a duplicate; the answer goes down `tx`.
-pub fn duplicate_dialog(
-    window: &mut Window,
-    cx: &mut App,
-    title: String,
-    tx: oneshot::Sender<(Duplicate, bool)>,
-) {
-    let tx = Rc::new(RefCell::new(Some(tx)));
-    let all = cx.new(|_| false);
-    let send = {
-        let tx = tx.clone();
-        let all = all.clone();
-        Rc::new(
-            move |choice: Duplicate, window: &mut Window, cx: &mut App| {
-                let apply_all = *all.read(cx);
-                if let Some(tx) = tx.borrow_mut().take() {
-                    let _ = tx.send((choice, apply_all));
-                }
-                window.close_dialog(cx);
-            },
-        )
-    };
-    window.open_dialog(cx, move |dialog, _, cx| {
-        let p = palette(cx);
-        let checked = *all.read(cx);
-        let all2 = all.clone();
-        let (s1, s2) = (send.clone(), send.clone());
-        let tx_close = tx.clone();
-        dialog
-            .title(t!("Duplicate Paper"))
-            .w(px(440.))
-            .on_close(move |_, _, _| {
-                if let Some(tx) = tx_close.borrow_mut().take() {
-                    let _ = tx.send((Duplicate::Skip, false));
-                }
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .py_1()
-                    .child(
-                        div()
-                            .text_color(p.text_secondary)
-                            .child(tf!("“{title}” is already in your library.", title = title)),
+                        14.0,
                     )
-                    .child(
-                        Checkbox::new("apply-all")
-                            .label(t!("Apply to all duplicates in this import"))
-                            .checked(checked)
-                            .on_click(move |v, _, cx| {
-                                all2.update(cx, |a, cx| {
-                                    *a = *v;
-                                    cx.notify();
-                                })
-                            }),
-                    ),
-            )
-            .footer(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        Button::new("skip")
-                            .label(t!("Skip"))
-                            .on_click(move |_, window, cx| s1(Duplicate::Skip, window, cx)),
-                    )
-                    .child(
-                        Button::new("replace")
-                            .primary()
-                            .label(t!("Replace"))
-                            .on_click(move |_, window, cx| s2(Duplicate::Replace, window, cx)),
-                    ),
-            )
-    });
+                    .color(if n.error { p.danger } else { p.accent }),
+                )
+                .child(
+                    text(n.text.clone())
+                        .font(look.body())
+                        .color(p.text)
+                        .wrap()
+                        .shrink(),
+                ),
+        );
+    }
+    Some(stack)
 }

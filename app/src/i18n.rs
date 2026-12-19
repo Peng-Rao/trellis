@@ -25,7 +25,7 @@ macro_rules! tf {
 }
 
 pub struct Language {
-    /// BCP 47, as gpui-component's own translations name it.
+    /// BCP 47.
     pub code: &'static str,
     /// In the language itself, as the language menu shows it.
     pub name: &'static str,
@@ -72,9 +72,6 @@ pub const LANGUAGES: &[Language] = &[
 
 /// Index into [`LANGUAGES`] of the language in use.
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
-/// Bumped on every change, so views can refresh text they keep, such as
-/// input placeholders.
-static REVISION: AtomicUsize = AtomicUsize::new(0);
 
 type Table = HashMap<String, &'static str>;
 
@@ -148,16 +145,10 @@ fn match_locale(locale: &str) -> Option<&'static str> {
         .map(|lang| lang.code)
 }
 
-/// Switches the interface language, ours and gpui-component's.
+/// Switches the interface language.
 pub fn set(preference: &str) {
     let i = resolve(preference);
     CURRENT.store(i, Ordering::Relaxed);
-    REVISION.fetch_add(1, Ordering::Relaxed);
-    gpui_component::set_locale(LANGUAGES[i].code);
-}
-
-pub fn revision() -> usize {
-    REVISION.load(Ordering::Relaxed)
 }
 
 #[cfg(test)]
@@ -174,7 +165,11 @@ mod tests {
         let mut keys: Vec<&'static str> = PaperType::ALL.iter().map(|t| t.label()).collect();
         keys.extend(OrganizeScheme::ALL.iter().map(|s| s.label()));
         keys.extend(AnnotationKind::ALL.iter().map(|k| k.label()));
-        keys.extend(crate::highlights::COLORS.iter().map(|c| c.1));
+        keys.extend(crate::reader::COLORS.iter().map(|c| c.1));
+        for c in crate::actions::commands() {
+            keys.push(c.title);
+            keys.extend(c.menu);
+        }
         keys.extend(crate::menus::TAG_COLORS.iter().map(|c| c.0));
         keys.extend(trellis_reader::UI_STRINGS.iter().copied());
         keys

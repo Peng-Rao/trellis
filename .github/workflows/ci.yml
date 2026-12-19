@@ -48,7 +48,7 @@ jobs:
         with:
           cache-on-failure: true
 
-      # GPUI's Linux backend (X11 and Wayland) links against these.
+      # Rune's Linux backend (X11 and Wayland) loads these.
       - name: Install Linux libraries
         if: runner.os == 'Linux'
         run: |

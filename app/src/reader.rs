@@ -1,516 +1,563 @@
-//! PDF tabs beside the library, as in Zotero: each open paper gets a tab
-//! rendered by trellis-reader, and the page it shows is saved as the paper's
-//! reading progress.
+//! PDF tabs: the strip above the window, and the reader each tab shows.
+//!
+//! Highlights and notes made in a PDF are kept in the library, never written
+//! into the PDF, and appear beside the PDF's own annotations in the inspector
+//! and in exported notes.
 
-use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
 
-use gpui::prelude::FluentBuilder;
-use gpui::{
-    AnyElement, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    Task, WeakEntity, Window, WindowControlArea, div, px,
-};
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{Disableable, Sizable};
-use trellis_core::model::{PaperId, ReadingPosition};
+use rune::{Color, El, TextEdit, Tx, col, el, icon, row, spacer, text, text_input};
+use trellis_core::model::{Highlight, PaperId, ReadingPosition};
 use trellis_core::settings::PdfFit;
-use trellis_reader::{FitMode, PdfEvent, PdfStyle, PdfView};
+use trellis_reader::{Fit, Mark, PdfReader, ReaderEvent};
 
-use crate::theme::{Palette, palette, scaled};
-use crate::util::{icon, notify_error};
-use crate::workspace::Workspace;
+use crate::icons;
+use crate::state::{Modal, Trellis};
+use crate::theme::{Look, parse_hex};
+use crate::util::button;
 
-/// Height of the title bar that holds the tabs. `main.rs` places the traffic
-/// lights so they sit centred in it.
-pub const TITLE_BAR_H: f32 = 40.;
-/// Where the first tab starts: clear of the traffic lights on macOS.
-const TABS_LEFT: f32 = if cfg!(target_os = "macos") { 84. } else { 8. };
-/// How often an open tab's page is read back from the viewer.
-const TRACK_EVERY: Duration = Duration::from_millis(300);
-/// How often to retry restoring the saved page while the viewer lays out.
-const RESUME_EVERY: Duration = Duration::from_millis(50);
+/// The title bar's height; on macOS the traffic lights sit centred in it.
+pub const TITLE_BAR_H: f32 = 38.0;
+
+/// The highlight colours, as Zotero offers them: `(#RRGGBB, name)`.
+pub const COLORS: [(&str, &str); 8] = [
+    ("#ffd400", "Yellow"),
+    ("#ff6666", "Red"),
+    ("#5fb236", "Green"),
+    ("#2ea8e5", "Blue"),
+    ("#a28ae5", "Purple"),
+    ("#e56eee", "Magenta"),
+    ("#f19837", "Orange"),
+    ("#aaaaaa", "Gray"),
+];
 
 pub struct ReaderTab {
-    pub paper: PaperId,
+    pub id: PaperId,
+    pub title: String,
     pub path: PathBuf,
-    pub title: SharedString,
-    pub view: Entity<PdfView>,
-    /// The page the viewer last showed, once the saved page has been restored.
-    pub position: Option<ReadingPosition>,
-    _track: Task<()>,
-    /// Remembers the zoom the reader picks, for the next tab.
-    _zoom: Subscription,
+    pub reader: PdfReader,
+    /// The reading position last saved.
+    position: Option<ReadingPosition>,
 }
 
-/// The viewer reads its colors at paint time, outside any GPUI context, so the
-/// workspace copies the palette in here every frame.
-#[derive(Clone, Default)]
-pub struct SharedPdfStyle(Rc<Cell<PdfStyle>>);
-
-impl SharedPdfStyle {
-    pub fn update(&self, p: &Palette) {
-        self.0.set(PdfStyle {
-            bg: p.content,
-            border: p.separator,
-            placeholder_bg: p.hover,
-            placeholder_fg: p.text_tertiary,
-            header_fg: p.text,
-            header_muted: p.text_secondary,
-        });
-    }
+/// A highlight open for editing.
+pub struct HighlightEdit {
+    pub highlight: Highlight,
+    pub note: TextEdit,
 }
 
-fn reading_position(view: &PdfView) -> Option<ReadingPosition> {
-    let page = view.current_page()?;
-    Some(ReadingPosition {
-        page: u32::try_from(page + 1).ok()?,
-        total: u32::try_from(view.page_count()).ok()?,
-    })
+fn color(hex: &str) -> Color {
+    parse_hex(hex).unwrap_or(Color::srgb(0xFFD400))
 }
 
-impl Workspace {
+impl Trellis {
     pub fn active_reader_tab(&self) -> Option<&ReaderTab> {
-        let id = self.active_reader?;
-        self.reader_tabs.iter().find(|t| t.paper == id)
+        let id = self.active_tab?;
+        self.tabs.iter().find(|t| t.id == id)
+    }
+
+    fn tab_mut(&mut self, id: PaperId) -> Option<&mut ReaderTab> {
+        self.tabs.iter_mut().find(|t| t.id == id)
     }
 
     /// Opens the paper's PDF in a tab, or brings its tab forward.
-    pub fn open_reader(&mut self, id: PaperId, window: &mut Window, cx: &mut Context<Self>) {
-        let lib = &self.library.read(cx).store.lib;
+    pub fn open_reader(&mut self, id: PaperId) {
+        let lib = &self.store.lib;
         let Some(paper) = lib.paper(id) else { return };
         let Some(path) = paper.pdf_path.clone().filter(|p| p.is_file()) else {
-            notify_error(window, cx, t!("The PDF file is missing."));
+            self.error(t!("The PDF file is missing."));
             return;
         };
-        let title: SharedString = if paper.title.trim().is_empty() {
+        let title = if paper.title.trim().is_empty() {
             path.file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default()
-                .into()
         } else {
-            paper.title.clone().into()
+            paper.title.clone()
         };
         let saved = lib.reading_positions.get(&id).copied();
-
-        if let Some(tab) = self.reader_tabs.iter().find(|t| t.paper == id) {
+        if let Some(tab) = self.tabs.iter().find(|t| t.id == id) {
             if tab.path == path {
-                self.activate_reader(Some(id), window, cx);
+                self.active_tab = Some(id);
                 return;
             }
             // The paper's PDF was replaced since the tab opened.
-            self.close_reader(id, window, cx);
+            self.close_reader(id);
         }
-
-        let (fit, zoom) = {
-            let i = &self.library.read(cx).store.settings.interface;
-            (i.pdf_fit, i.pdf_zoom)
+        let i = &self.store.settings.interface;
+        let (zoom, fit) = match i.pdf_fit {
+            PdfFit::Width => (None, Some(Fit::Width)),
+            PdfFit::Page => (None, Some(Fit::Page)),
+            PdfFit::None if i.pdf_zoom.is_finite() && i.pdf_zoom > 0.0 => (Some(i.pdf_zoom), None),
+            PdfFit::None => (None, Some(Fit::Width)),
         };
-        let style = self.pdf_style.clone();
-        let external = path.clone();
-        let ws = cx.weak_entity();
-        let view = cx.new(|cx| {
-            let mut view = PdfView::new(
-                path.clone(),
-                Rc::new(move || style.0.get()),
-                Rc::new(|| 1.0),
-                cx,
-            );
-            view.set_on_open_external(Rc::new(move |_, cx| cx.open_with_system(&external)));
-            // Open the way the last PDF was left.
-            match fit {
-                PdfFit::Width => view.set_fit(Some(FitMode::Width), cx),
-                PdfFit::Page => view.set_fit(Some(FitMode::Page), cx),
-                PdfFit::None if zoom.is_finite() && (zoom - 1.0).abs() > 0.001 => {
-                    view.set_zoom(zoom, cx)
-                }
-                PdfFit::None => {}
-            }
-            crate::highlights::connect(&mut view, ws, id, cx);
-            view
-        });
-        let track = self.track_reading(id, path.clone(), view.downgrade(), saved, cx);
-        let zoom = cx.subscribe(&view, |ws, view, event: &PdfEvent, cx| {
-            if matches!(event, PdfEvent::ZoomChanged) {
-                ws.remember_zoom(&view, cx);
-            }
-        });
-        self.reader_tabs.push(ReaderTab {
-            paper: id,
-            path,
+        let page = saved.map_or(0, |p| p.page.saturating_sub(1) as usize);
+        let mut reader = PdfReader::new(format!("pdf-{id}"), path.clone(), page, zoom, fit);
+        reader.set_palette(
+            COLORS
+                .iter()
+                .map(|(hex, name)| (hex.to_string(), color(hex), crate::i18n::t(name)))
+                .collect(),
+        );
+        self.tabs.push(ReaderTab {
+            id,
             title,
-            view,
-            position: None,
-            _track: track,
-            _zoom: zoom,
+            path,
+            reader,
+            position: saved,
         });
-        self.sync_highlights(id, cx);
-        self.activate_reader(Some(id), window, cx);
+        self.sync_highlights(id);
+        self.active_tab = Some(id);
     }
 
-    /// Saves the zoom and fit mode the reader picked in `view`.
-    fn remember_zoom(&mut self, view: &Entity<PdfView>, cx: &mut Context<Self>) {
-        let (fit, zoom) = {
-            let v = view.read(cx);
-            let fit = match v.fit_mode() {
-                Some(FitMode::Width) => PdfFit::Width,
-                Some(FitMode::Page) => PdfFit::Page,
-                None => PdfFit::None,
-            };
-            (fit, v.zoom())
-        };
-        self.library.update(cx, |l, cx| {
-            let i = &mut l.store.settings.interface;
-            if i.pdf_fit != fit || (fit == PdfFit::None && (i.pdf_zoom - zoom).abs() > 0.001) {
-                i.pdf_fit = fit;
-                if fit == PdfFit::None {
-                    i.pdf_zoom = zoom;
-                }
-                l.save_settings(cx);
-            }
-        });
-    }
-
-    /// Polls the viewer for its page: restores the saved page once the viewer
-    /// has laid out, then records every page change.
-    fn track_reading(
-        &self,
-        id: PaperId,
-        path: PathBuf,
-        view: WeakEntity<PdfView>,
-        saved: Option<ReadingPosition>,
-        cx: &mut Context<Self>,
-    ) -> Task<()> {
-        cx.spawn(async move |ws, cx| {
-            let mut resume = saved.filter(|p| p.page > 1).map(|p| p.page as usize - 1);
-            // Like Zotero, show the outline beside a PDF that has one.
-            let mut show_outline = true;
-            loop {
-                let wait = if resume.is_some() {
-                    RESUME_EVERY
-                } else {
-                    TRACK_EVERY
-                };
-                cx.background_executor().timer(wait).await;
-                let Ok(pos) = view.update(cx, |view, cx| {
-                    view.current_page()?;
-                    if std::mem::take(&mut show_outline) && view.has_outline() {
-                        view.toggle_toc(cx);
-                    }
-                    if let Some(page) = resume.take() {
-                        view.go_to_page(page, cx);
-                        return None;
-                    }
-                    reading_position(view)
-                }) else {
-                    break;
-                };
-                if let Some(pos) = pos
-                    && ws
-                        .update(cx, |ws, cx| ws.note_reading_position(id, &path, pos, cx))
-                        .is_err()
-                {
-                    break;
-                }
-            }
-        })
-    }
-
-    fn note_reading_position(
-        &mut self,
-        id: PaperId,
-        path: &Path,
-        pos: ReadingPosition,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(tab) = self.reader_tabs.iter_mut().find(|t| t.paper == id)
-            && tab.position != Some(pos)
-        {
-            tab.position = Some(pos);
-            cx.notify();
-        }
-        let lib = &self.library.read(cx).store.lib;
-        if lib.paper(id).and_then(|p| p.pdf_path.as_deref()) == Some(path)
-            && lib.reading_positions.get(&id) != Some(&pos)
-        {
-            self.library.update(cx, |l, cx| {
-                l.mutate(cx, |s| s.save_reading_position(id, pos));
-            });
+    /// Shows the paper's highlights in its tab, if it has one open.
+    pub fn sync_highlights(&mut self, paper: PaperId) {
+        let marks: Vec<Mark> = self
+            .store
+            .highlights(paper)
+            .iter()
+            .map(|h| Mark {
+                id: h.id,
+                page: h.page_index as usize,
+                quote: h.quote.clone(),
+                occurrence: h.occurrence as usize,
+                color: color(&h.color),
+            })
+            .collect();
+        if let Some(tab) = self.tab_mut(paper) {
+            tab.reader.set_highlights(marks);
         }
     }
 
-    pub fn close_reader(&mut self, id: PaperId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ix) = self.reader_tabs.iter().position(|t| t.paper == id) else {
+    pub fn activate_reader(&mut self, id: Option<PaperId>) {
+        self.active_tab = id.filter(|id| self.tabs.iter().any(|t| t.id == *id));
+    }
+
+    pub fn close_reader(&mut self, id: PaperId) {
+        let Some(pos) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
-        let tab = self.reader_tabs.remove(ix);
-        // Save the page shown right now rather than the last poll's, but only
-        // once the saved page has been restored, so it is never overwritten by
-        // page 1.
-        if tab.position.is_some()
-            && let Some(pos) = reading_position(tab.view.read(cx))
-        {
-            self.note_reading_position(id, &tab.path, pos, cx);
-        }
-        tab.view.update(cx, |v, cx| v.release(window, cx));
-        if self.active_reader == Some(id) {
-            let next = self
-                .reader_tabs
-                .get(ix)
-                .or_else(|| ix.checked_sub(1).and_then(|i| self.reader_tabs.get(i)))
-                .map(|t| t.paper);
-            self.activate_reader(next, window, cx);
-        }
-        cx.notify();
-    }
-
-    pub fn close_active_reader(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.active_reader {
-            self.close_reader(id, window, cx);
+        self.tabs.remove(pos);
+        if self.active_tab == Some(id) {
+            self.active_tab = self
+                .tabs
+                .get(pos)
+                .or_else(|| self.tabs.get(pos.wrapping_sub(1)))
+                .map(|t| t.id);
         }
     }
 
-    /// Shows a paper's tab, or the library with `None`.
-    pub fn activate_reader(
-        &mut self,
-        id: Option<PaperId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let previous = self.active_reader;
-        self.active_reader = id.filter(|id| self.reader_tabs.iter().any(|t| t.paper == *id));
-        // Only the tab on screen keeps its rendered pages: a hidden one would
-        // hold tens of megabytes of bitmaps and GPU textures for nothing.
-        if previous != self.active_reader
-            && let Some(tab) = self.reader_tabs.iter().find(|t| Some(t.paper) == previous)
-        {
-            tab.view.update(cx, |v, cx| v.evict_pages(window, cx));
+    pub fn close_active_reader(&mut self) {
+        if let Some(id) = self.active_tab {
+            self.close_reader(id);
         }
-        match self.active_reader_tab() {
-            Some(tab) => window.focus(&tab.view.focus_handle(cx), cx),
-            None => window.focus(&self.focus_handle(cx), cx),
-        }
-        cx.notify();
     }
 
-    /// Steps through the tabs, the library first, wrapping at either end.
-    pub fn cycle_reader(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows the next (or previous) tab, the library counting as the first.
+    pub fn cycle_reader(&mut self, forward: bool) {
         let order: Vec<Option<PaperId>> = std::iter::once(None)
-            .chain(self.reader_tabs.iter().map(|t| Some(t.paper)))
+            .chain(self.tabs.iter().map(|t| Some(t.id)))
             .collect();
         let at = order
             .iter()
-            .position(|t| *t == self.active_reader)
+            .position(|t| *t == self.active_tab)
             .unwrap_or(0);
+        let n = order.len();
         let next = if forward {
-            (at + 1) % order.len()
+            (at + 1) % n
         } else {
-            (at + order.len() - 1) % order.len()
+            (at + n - 1) % n
         };
-        self.activate_reader(order[next], window, cx);
+        self.active_tab = order[next];
     }
 
     /// Closes tabs whose paper was deleted or lost its PDF.
-    pub fn close_stale_readers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let lib = &self.library.read(cx).store.lib;
+    pub fn close_stale_readers(&mut self) {
         let stale: Vec<PaperId> = self
-            .reader_tabs
+            .tabs
             .iter()
-            .filter(|t| lib.paper(t.paper).is_none_or(|p| p.pdf_path.is_none()))
-            .map(|t| t.paper)
+            .filter(|t| self.store.lib.paper(t.id).is_none_or(|p| !p.has_pdf()))
+            .map(|t| t.id)
             .collect();
         for id in stale {
-            self.close_reader(id, window, cx);
+            self.close_reader(id);
         }
     }
 
-    /// The window's title bar: traffic lights, then the library tab (named
-    /// after the collection being shown), then one tab per open PDF.
-    pub fn render_tab_strip(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        let library_active = self.active_reader.is_none();
-        let mut strip = div()
-            .id("reader-tabs")
-            .h(px(TITLE_BAR_H))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_1()
-            .pl(px(TABS_LEFT))
-            .pr_2()
-            .bg(p.sidebar)
-            .border_b_1()
-            .border_color(p.separator)
-            .window_control_area(WindowControlArea::Drag)
-            .child(
-                tab_shell("tab-library", library_active, &p)
-                    .flex_none()
-                    .w(px(200.))
-                    .pr_2p5()
-                    .child(
-                        icon("folder")
-                            .size(px(14.))
-                            .flex_none()
-                            .text_color(p.accent_text),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(self.view_title(cx)),
-                    )
-                    .on_click(
-                        cx.listener(|ws, _, window, cx| ws.activate_reader(None, window, cx)),
-                    ),
-            );
-        for tab in &self.reader_tabs {
-            strip = strip.child(self.render_tab(tab, &p, cx));
+    pub fn toggle_reader_search(&mut self, tx: &mut Tx) {
+        if let Some(id) = self.active_tab
+            && let Some(tab) = self.tab_mut(id)
+        {
+            tab.reader.toggle_find(tx);
         }
-        strip
     }
 
-    fn render_tab(&self, tab: &ReaderTab, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let id = tab.paper;
-        let active = self.active_reader == Some(id);
-        let percent = tab.position.map(ReadingPosition::percent);
-        let title = tab.title.clone();
-        tab_shell(SharedString::from(format!("tab-{id}")), active, p)
-            .relative()
-            .flex_1()
-            .min_w(px(96.))
-            .max_w(px(240.))
-            .child(
-                icon("file-text")
-                    .size(px(14.))
-                    .flex_none()
-                    .text_color(if active {
-                        p.accent_text
-                    } else {
-                        p.text_secondary
-                    }),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .child(tab.title.clone()),
-            )
-            .child(
-                Button::new(SharedString::from(format!("close-{id}")))
-                    .ghost()
-                    .xsmall()
-                    .icon(icon("x"))
-                    .tooltip(t!("Close Tab"))
-                    .on_click(cx.listener(move |ws, _, window, cx| {
-                        cx.stop_propagation();
-                        ws.close_reader(id, window, cx);
-                    })),
-            )
-            // How far into the paper you are, as a hairline along the tab's foot.
-            .when_some(percent, |d, percent| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .bottom_0()
-                        .h(px(2.))
-                        .w(gpui::relative(percent as f32 / 100.))
-                        .bg(p.accent.opacity(if active { 0.9 } else { 0.5 })),
-                )
-            })
-            .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
-            })
-            .on_click(
-                cx.listener(move |ws, _, window, cx| ws.activate_reader(Some(id), window, cx)),
-            )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(move |ws, _, window, cx| ws.close_reader(id, window, cx)),
-            )
-            .into_any_element()
-    }
-
-    /// The active tab's viewer above a slim footer: the outline toggle and the
-    /// reading position.
-    pub fn render_reader(&self, tab: &ReaderTab, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        // Read the viewer directly so the label follows scrolling frame by
-        // frame; the saved progress catches up on the next poll.
-        let live = reading_position(tab.view.read(cx)).filter(|_| tab.position.is_some());
-        let label = match live.or(tab.position) {
-            Some(pos) => tf!(
-                "Page {page} of {total} · {percent}%",
-                page = pos.page,
-                total = pos.total,
-                percent = pos.percent()
-            ),
-            None => t!("Opening…").into(),
+    /// Runs `f` on the active tab's reader; false without one.
+    pub fn with_active_reader(&mut self, f: impl FnOnce(&mut PdfReader)) -> bool {
+        let Some(id) = self.active_tab else {
+            return false;
         };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(p.content)
-            .child(div().flex_1().min_h_0().child(tab.view.clone()))
-            .child(
-                div()
-                    .h(px(30.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .pl_2()
-                    .pr_4()
-                    .border_t_1()
-                    .border_color(p.separator)
-                    .text_xs()
-                    .text_color(p.text_secondary)
-                    .child({
-                        let view = tab.view.clone();
-                        Button::new("toggle-outline")
-                            .ghost()
-                            .xsmall()
-                            .icon(icon("list-tree"))
-                            .tooltip(t!("Toggle Outline"))
-                            .disabled(!tab.view.read(cx).has_outline())
-                            .on_click(move |_, _, cx| view.update(cx, |v, cx| v.toggle_toc(cx)))
-                    })
-                    .child(label),
-            )
+        match self.tab_mut(id) {
+            Some(tab) => {
+                f(&mut tab.reader);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Starts the readers' work, answers what they report, and saves where
+    /// each is. Called from `poll`; true when something changed.
+    pub fn poll_readers(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        let active = self.active_tab;
+        let ids: Vec<PaperId> = self.tabs.iter().map(|t| t.id).collect();
+        for id in ids {
+            let Some(tab) = self.tab_mut(id) else {
+                continue;
+            };
+            if active != Some(id) {
+                // A tab out of sight keeps its place and text, not its pages.
+                tab.reader.release();
+                continue;
+            }
+            tab.reader.apply_scroll(tx);
+            let jobs = tab.reader.take_jobs();
+            let events = tab.reader.take_events();
+            let position = tab.reader.current_page().map(|p| ReadingPosition {
+                page: p as u32 + 1,
+                total: tab.reader.page_count() as u32,
+            });
+            let moved = position.is_some() && position != tab.position;
+            if moved {
+                tab.position = position;
+            }
+            let path = tab.path.clone();
+            let view = (tab.reader.fit(), tab.reader.zoom(), tab.reader.is_ready());
+            for job in jobs {
+                self.spawn(
+                    "pdf",
+                    move || job.run(),
+                    move |s, done, _| {
+                        if let Some(tab) = s.tab_mut(id) {
+                            tab.reader.finish(done);
+                        }
+                    },
+                );
+            }
+            for event in events {
+                changed = true;
+                self.reader_event(id, event, tx);
+            }
+            if moved && let Some(pos) = position {
+                changed = true;
+                self.note_reading_position(id, &path, pos);
+            }
+            if active == Some(id) && view.2 {
+                self.remember_zoom(view.0, view.1);
+            }
+        }
+        changed
+    }
+
+    fn note_reading_position(&mut self, id: PaperId, path: &std::path::Path, pos: ReadingPosition) {
+        let lib = &self.store.lib;
+        if lib.paper(id).and_then(|p| p.pdf_path.as_deref()) == Some(path)
+            && lib.reading_positions.get(&id) != Some(&pos)
+        {
+            self.mutate(|s| s.save_reading_position(id, pos));
+        }
+    }
+
+    /// Saves the zoom and fit the reader was left at, for the next PDF.
+    fn remember_zoom(&mut self, fit: Option<Fit>, zoom: f32) {
+        let fit = match fit {
+            Some(Fit::Width) => PdfFit::Width,
+            Some(Fit::Page) => PdfFit::Page,
+            None => PdfFit::None,
+        };
+        let i = &mut self.store.settings.interface;
+        if i.pdf_fit != fit || (fit == PdfFit::None && (i.pdf_zoom - zoom).abs() > 0.001) {
+            i.pdf_fit = fit;
+            if fit == PdfFit::None {
+                i.pdf_zoom = zoom;
+            }
+            self.save_settings();
+        }
+    }
+
+    fn reader_event(&mut self, paper: PaperId, event: ReaderEvent, tx: &mut Tx) {
+        match event {
+            ReaderEvent::Highlight {
+                page,
+                quote,
+                occurrence,
+                color,
+                note,
+            } => {
+                let highlight = Highlight {
+                    id: 0,
+                    paper_id: paper,
+                    page_index: page as u32,
+                    quote,
+                    occurrence: occurrence as u32,
+                    color: color.unwrap_or_else(|| COLORS[0].0.to_string()),
+                    note: String::new(),
+                    created: chrono::Utc::now().timestamp(),
+                };
+                let Some(saved) = self.mutate(|s| s.add_highlight(highlight)) else {
+                    return;
+                };
+                self.sync_highlights(paper);
+                if note {
+                    self.edit_highlight(paper, saved.id, true);
+                }
+            }
+            ReaderEvent::HighlightClicked(id) => self.edit_highlight(paper, id, false),
+            ReaderEvent::Copy(text) => tx.copy(text),
+            ReaderEvent::OpenUrl(url) => {
+                if ["http://", "https://", "mailto:"]
+                    .iter()
+                    .any(|p| url.starts_with(p))
+                {
+                    let _ = tx.open_url(&url);
+                }
+            }
+        }
+    }
+
+    /// Opens a highlight to change its colour, write its note, or delete it.
+    pub fn edit_highlight(&mut self, paper: PaperId, id: i64, focus_note: bool) {
+        let Some(highlight) = self
+            .store
+            .highlights(paper)
+            .into_iter()
+            .find(|h| h.id == id)
+        else {
+            return;
+        };
+        let mut note = TextEdit::new(highlight.note.clone());
+        note.focused = focus_note;
+        self.modal = Some(Modal::Highlight(Box::new(HighlightEdit {
+            highlight,
+            note,
+        })));
+    }
+
+    pub fn save_highlight(&mut self, edit: HighlightEdit) {
+        let mut h = edit.highlight;
+        h.note = edit.note.text.trim_end().to_string();
+        let paper = h.paper_id;
+        self.mutate(|s| s.update_highlight(&h));
+        self.sync_highlights(paper);
+    }
+
+    pub fn delete_highlight(&mut self, h: &Highlight) {
+        let paper = h.paper_id;
+        self.mutate(|s| s.delete_highlight(h));
+        self.sync_highlights(paper);
     }
 }
 
-fn tab_shell(
-    id: impl Into<gpui::ElementId>,
+/// The highlight dialog's body.
+pub fn highlight_dialog(edit: &HighlightEdit, look: &Look) -> El {
+    let p = look.p;
+    let current = edit.highlight.color.clone();
+    let swatches = row()
+        .key("highlight-colors")
+        .gap(8.0)
+        .children(COLORS.iter().map(|(hex, name)| {
+            let hex = hex.to_string();
+            let selected = current.eq_ignore_ascii_case(&hex);
+            el().key(format!("highlight-color-{hex}"))
+                .role("radio")
+                .label(crate::i18n::t(name))
+                .help(crate::i18n::t(name))
+                .checked(selected)
+                .size(20.0, 20.0)
+                .radius(10.0)
+                .fill(color(&hex))
+                .border(2.0, if selected { p.text } else { p.separator })
+                .on_press(move |s: &mut Trellis| {
+                    if let Some(Modal::Highlight(e)) = &mut s.modal {
+                        e.highlight.color = hex.clone();
+                    }
+                })
+        }));
+    let note = text_input(&edit.note, look.body())
+        .key("highlight-note")
+        .label(t!("Add a note…"))
+        .placeholder(t!("Add a note…"), p.text_tertiary)
+        .return_inserts_newline(true)
+        .color(p.text)
+        .w_full()
+        .min_h(look.px(80.0))
+        .padding(8.0)
+        .radius(6.0)
+        .fill(p.window)
+        .border(1.0, p.separator)
+        .focus_border(p.accent)
+        .on_edit(|s: &mut Trellis| match &mut s.modal {
+            Some(Modal::Highlight(e)) => &mut e.note,
+            _ => unreachable!("the highlight dialog is open"),
+        });
+    col()
+        .w_full()
+        .gap(12.0)
+        .child(
+            text(format!("“{}”", edit.highlight.quote))
+                .font(look.body())
+                .color(p.text_secondary)
+                .wrap(),
+        )
+        .child(swatches)
+        .child(note)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(button(
+                    look,
+                    "highlight-delete",
+                    t!("Delete"),
+                    false,
+                    |s, _| {
+                        if let Some(Modal::Highlight(e)) = s.modal.take() {
+                            s.delete_highlight(&e.highlight);
+                        }
+                    },
+                ))
+                .child(spacer())
+                .child(button(
+                    look,
+                    "modal-cancel",
+                    t!("Cancel"),
+                    false,
+                    |s, tx| s.close_modal(tx),
+                ))
+                .child(
+                    button(look, "modal-ok", t!("Save"), true, |s, tx| {
+                        s.submit_modal(tx)
+                    })
+                    .default_button(),
+                ),
+        )
+}
+
+fn tab(
+    look: &Look,
+    key: String,
+    label: &str,
     active: bool,
-    p: &Palette,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id.into())
-        .h(px(28.))
-        .flex()
+    on_press: impl Fn(&mut Trellis) + 'static,
+    close: Option<PaperId>,
+) -> El {
+    let p = look.p;
+    let mut t = row()
+        .key(key)
+        .role("tab")
+        .label(label.to_string())
+        .checked(active)
+        .h(28.0)
+        .max_w(220.0)
+        .px(10.0)
+        .gap(6.0)
         .items_center()
-        .gap_1p5()
-        .pl_2p5()
-        .pr_1()
-        .rounded(px(6.))
-        .overflow_hidden()
-        .text_size(scaled(12.5))
-        .cursor_pointer()
-        .map(|d| {
-            if active {
-                d.bg(p.sidebar_item_active).text_color(p.text)
-            } else {
-                d.text_color(p.text_secondary).hover(|s| s.bg(p.hover))
-            }
-        })
+        .radius(7.0)
+        .on_press(on_press)
+        .child(
+            text(label.to_string())
+                .font(look.ty(12.0, if active { 600.0 } else { 400.0 }))
+                .color(if active { p.text } else { p.text_secondary })
+                .truncate()
+                .shrink(),
+        );
+    t = if active {
+        t.fill(p.chip)
+    } else {
+        t.hover(p.hover)
+    };
+    if let Some(id) = close {
+        t = t.child(
+            el().key(format!("close-{id}"))
+                .role("button")
+                .label(t!("Close Tab"))
+                .size(16.0, 16.0)
+                .center()
+                .radius(4.0)
+                .hover(p.hover)
+                .on_press(move |s: &mut Trellis| s.close_reader(id))
+                .child(icon(&icons::X, 11.0).color(p.text_secondary)),
+        );
+    }
+    t
+}
+
+/// The tab strip, or nothing while no PDF is open.
+pub fn tab_strip(s: &Trellis, look: &Look, inset: f32) -> Option<El> {
+    if s.tabs.is_empty() {
+        return None;
+    }
+    let mut strip = row()
+        .key("tab-strip")
+        .w_full()
+        .h(TITLE_BAR_H)
+        // Clear of the traffic lights, with a gap like the one between tabs.
+        .pl(if inset > 0.0 { inset + 12.0 } else { 8.0 })
+        .pr(8.0)
+        .gap(4.0)
+        .items_center()
+        .window_drag()
+        .child(tab(
+            look,
+            "tab-library".into(),
+            t!("Library"),
+            s.active_tab.is_none(),
+            |s| s.activate_reader(None),
+            None,
+        ));
+    for t in &s.tabs {
+        let id = t.id;
+        strip = strip.child(tab(
+            look,
+            format!("tab-{id}"),
+            &t.title,
+            s.active_tab == Some(id),
+            move |s| s.activate_reader(Some(id)),
+            Some(id),
+        ));
+    }
+    Some(strip)
+}
+
+/// The reader for the active tab.
+pub fn view(look: &Look, tab: &ReaderTab) -> El {
+    let p = look.p;
+    let style = trellis_reader::Style {
+        background: if p.dark {
+            Color::srgb(0x161616)
+        } else {
+            Color::srgb(0xE9E9EA)
+        },
+        bar: p.window,
+        text: p.text,
+        secondary: p.text_secondary,
+        accent: p.accent,
+        hover: p.hover,
+        chip: p.chip,
+        separator: p.separator,
+        danger: p.danger,
+        selection: p.accent.alpha(0.35),
+        body: look.body(),
+        small: look.ty(12.0, 400.0),
+    };
+    let id = tab.id;
+    let access: trellis_reader::Access<Trellis> = Rc::new(move |s: &mut Trellis| {
+        s.tabs
+            .iter_mut()
+            .find(|t| t.id == id)
+            .map(|t| &mut t.reader)
+    });
+    trellis_reader::view(&tab.reader, &style, access)
 }

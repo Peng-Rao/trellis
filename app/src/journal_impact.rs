@@ -2,83 +2,48 @@
 //! at a time, whenever papers with journals not yet looked up appear. See
 //! `trellis_core::journals` for what the number is.
 
-use std::time::Duration;
-
-use gpui::{App, AppContext, Context, Entity, Global, Task, WeakEntity};
 use trellis_core::journals::{self, JournalImpact};
 
-use crate::library::Library;
+use crate::state::Trellis;
 
 /// Journals looked up per batch; each takes one or two requests to OpenAlex.
 const BATCH: usize = 12;
 /// How long after a change to look, so an import of many papers is one pass.
-const SETTLE: Duration = Duration::from_secs(2);
-/// How long to wait after OpenAlex could not be reached.
-const RETRY: Duration = Duration::from_secs(10 * 60);
+const SETTLE: f64 = 2.0;
+/// How long to wait after OpenAlex could not be reached, in seconds.
+const RETRY: f64 = 10.0 * 60.0;
 
-struct LookupsHandle(#[allow(dead_code)] Entity<JournalLookups>);
-
-/// Keeps the lookups alive for as long as the app runs.
-impl Global for LookupsHandle {}
-
+#[derive(Default)]
 pub struct JournalLookups {
-    library: Entity<Library>,
     running: bool,
-    /// Asked to look again while a batch was running.
-    again: bool,
-    soon: Option<Task<()>>,
-    offline_until: Option<std::time::Instant>,
+    /// When to look next, in poll seconds.
+    next: Option<f64>,
+    offline_until: Option<f64>,
 }
 
-impl JournalLookups {
-    pub fn install(library: &Entity<Library>, cx: &mut App) {
-        let entity = cx.new(|cx: &mut Context<JournalLookups>| {
-            cx.observe(library, |this: &mut JournalLookups, _, cx| {
-                this.start_soon(cx)
-            })
-            .detach();
-            let mut this = JournalLookups {
-                library: library.clone(),
-                running: false,
-                again: false,
-                soon: None,
-                offline_until: None,
-            };
-            this.start_soon(cx);
-            this
-        });
-        cx.set_global(LookupsHandle(entity));
+impl Trellis {
+    /// Looks again shortly, after the library changed.
+    pub fn journals_soon(&mut self) {
+        let due = self.now + SETTLE;
+        if self.journals.next.is_none_or(|n| n > due) {
+            self.journals.next = Some(due);
+        }
     }
 
-    fn start_soon(&mut self, cx: &mut Context<Self>) {
-        if self.soon.is_some() {
-            return;
+    /// Starts a batch when one is due. Called from `poll`; returns when to
+    /// call again.
+    pub fn journals_tick(&mut self) -> Option<f64> {
+        let next = self.journals.next?;
+        if self.now < next || self.journals.running {
+            return Some(next);
         }
-        self.soon = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
-            cx.background_executor().timer(SETTLE).await;
-            this.update(cx, |this, cx| {
-                this.soon = None;
-                this.start(cx);
-            })
-            .ok();
-        }));
-    }
-
-    fn start(&mut self, cx: &mut Context<Self>) {
-        if self.running {
-            self.again = true;
-            return;
-        }
-        if self
-            .offline_until
-            .is_some_and(|t| std::time::Instant::now() < t)
-        {
-            return;
+        self.journals.next = None;
+        if self.journals.offline_until.is_some_and(|t| self.now < t) {
+            self.journals.next = self.journals.offline_until;
+            return self.journals.next;
         }
         let now = chrono::Utc::now().timestamp();
         let wanted: Vec<(String, String)> = self
-            .library
-            .read(cx)
             .store
             .lib
             .journals_to_look_up(now)
@@ -86,12 +51,12 @@ impl JournalLookups {
             .take(BATCH)
             .collect();
         if wanted.is_empty() {
-            return;
+            return None;
         }
-        self.running = true;
-        self.again = false;
-        cx.spawn(async move |this: WeakEntity<Self>, cx| {
-            let (found, offline) = blocking::unblock(move || {
+        self.journals.running = true;
+        self.spawn(
+            "journal impact",
+            move || {
                 let mut found: Vec<JournalImpact> = Vec::new();
                 for (journal, doi) in wanted {
                     match journals::lookup(&doi, &journal) {
@@ -100,24 +65,18 @@ impl JournalLookups {
                     }
                 }
                 (found, false)
-            })
-            .await;
-            this.update(cx, |this, cx| {
-                this.running = false;
+            },
+            |s, (found, offline), _| {
+                s.journals.running = false;
                 if offline {
-                    this.offline_until = Some(std::time::Instant::now() + RETRY);
+                    s.journals.offline_until = Some(s.now + RETRY);
                 }
                 if !found.is_empty() {
-                    // Saving notifies the library, which starts the next batch.
-                    this.library.update(cx, |l, cx| {
-                        l.mutate(cx, |s| s.save_journal_metrics(&found));
-                    });
-                } else if this.again {
-                    this.start_soon(cx);
+                    // Saving changes the library, which looks for the next batch.
+                    s.mutate(|st| st.save_journal_metrics(&found));
                 }
-            })
-            .ok();
-        })
-        .detach();
+            },
+        );
+        None
     }
 }

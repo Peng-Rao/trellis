@@ -1,22 +1,15 @@
-//! The center pane's paper list: a gpui-component data table whose delegate
-//! owns the multi-row selection.
+//! The center pane's paper list, on rune-kit's virtualized table.
 
-use gpui::prelude::FluentBuilder;
-use gpui::{
-    App, AppContext, Context, Div, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, WeakEntity,
-    Window, div, px,
-};
-use gpui_component::menu::PopupMenu;
-use gpui_component::progress::Progress;
-use gpui_component::table::{Column, ColumnSort, TableDelegate, TableState};
-use gpui_component::{Icon, Sizable};
-use trellis_core::library::{Sort, SortKey};
+use std::borrow::Cow;
+
+use rune::{Align, El, PointerPress, Tx, el, icon, row, text};
+use rune_kit::{Cell, SortDir, Table, TableColumn};
+use trellis_core::library::SortKey;
 use trellis_core::model::{Paper, PaperId, PaperType};
 
-use crate::theme::palette;
-use crate::util::{icon, type_color, type_icon};
-use crate::workspace::Workspace;
+use crate::icons;
+use crate::state::Trellis;
+use crate::theme::{Look, type_color, type_icon};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Col {
@@ -91,7 +84,7 @@ impl Col {
         }
     }
 
-    /// How narrow the column may get when the table is short of room.
+    /// How narrow the column may get.
     fn min_width(self) -> f32 {
         match self {
             Col::Title => 140.,
@@ -117,19 +110,34 @@ impl Col {
             Col::Impact => SortKey::Impact,
         }
     }
+
+    fn column(self) -> TableColumn {
+        let c = TableColumn::new(self.key(), self.name()).sortable();
+        let c = match self {
+            // Title takes the room the others leave.
+            Col::Title => c.flex(1.0).min(self.min_width()),
+            _ => c.width(self.default_width()).min(self.min_width()),
+        };
+        match self {
+            Col::Year | Col::Impact => c.align(Align::End),
+            _ => c,
+        }
+    }
 }
 
 #[derive(Clone)]
 pub struct Row {
     pub id: PaperId,
-    pub title: SharedString,
-    pub authors: SharedString,
-    pub year: SharedString,
-    pub source: SharedString,
+    /// The id as the table keys rows.
+    pub key: String,
+    pub title: String,
+    pub authors: String,
+    pub year: String,
+    pub source: String,
     pub rating: u8,
     pub reading_percent: u32,
-    pub note: SharedString,
-    pub added: SharedString,
+    pub note: String,
+    pub added: String,
     pub has_pdf: bool,
     pub paper_type: PaperType,
     /// The journal's impact (see `trellis_core::journals`), when known.
@@ -147,14 +155,15 @@ impl Row {
             .unwrap_or_default();
         Row {
             id: p.id,
-            title: p.title.clone().into(),
-            authors: p.authors_short().into(),
-            year: p.year.map(|y| y.to_string()).unwrap_or_default().into(),
-            source: p.journal.clone().into(),
+            key: p.id.to_string(),
+            title: p.title.clone(),
+            authors: p.authors_short(),
+            year: p.year.map(|y| y.to_string()).unwrap_or_default(),
+            source: p.journal.clone(),
             rating: p.rating,
             reading_percent,
-            note: p.note.lines().next().unwrap_or("").to_string().into(),
-            added: added.into(),
+            note: p.note.lines().next().unwrap_or("").to_string(),
+            added,
             has_pdf: p.has_pdf(),
             paper_type: p.paper_type,
             impact,
@@ -162,559 +171,170 @@ impl Row {
     }
 }
 
-/// What a drag out of the table carries: the papers to file.
-#[derive(Clone)]
-pub struct DraggedPapers(pub Vec<PaperId>);
-
-pub struct DragPreview(usize);
-
-impl Render for DragPreview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(p.accent)
-            .text_color(p.on_selection)
-            .text_xs()
-            .child(if self.0 == 1 {
-                "1 paper".to_string()
-            } else {
-                format!("{} papers", self.0)
-            })
+/// The papers an action on row `i` applies to: the whole selection when the
+/// row is part of it, otherwise just that row.
+pub fn targets(s: &Trellis, i: usize) -> Vec<PaperId> {
+    match s.rows.get(i) {
+        Some(r) if s.selection.contains(&r.id) => s.selection.clone(),
+        Some(r) => vec![r.id],
+        None => Vec::new(),
     }
 }
 
-/// Width the table keeps for itself beside its columns (vertical scrollbar).
-const TABLE_CHROME: f32 = 14.;
-
-/// The columns that give up width when the table is short of room.
-const SHRINKABLE: [Col; 6] = [
-    Col::Title,
-    Col::Authors,
-    Col::Source,
-    Col::Note,
-    Col::ReadingProgress,
-    Col::DateAdded,
-];
-
-pub struct PaperTable {
-    /// The table's width at the last layout. Columns are fitted to it (see
-    /// `fit_columns`).
-    pub available: Option<f32>,
-    pub rows: Vec<Row>,
-    pub columns: Vec<Col>,
-    pub widths: Vec<(Col, f32)>,
-    pub selected: Vec<PaperId>,
-    anchor: Option<usize>,
-    pub sort: Sort,
-    workspace: WeakEntity<Workspace>,
-}
-
-impl PaperTable {
-    pub fn new(workspace: WeakEntity<Workspace>) -> Self {
-        Self {
-            available: None,
-            rows: Vec::new(),
-            columns: vec![
-                Col::Title,
-                Col::Authors,
-                Col::Year,
-                Col::Source,
-                Col::Rating,
-                Col::ReadingProgress,
-            ],
-            widths: Vec::new(),
-            selected: Vec::new(),
-            anchor: None,
-            sort: Sort::default(),
-            workspace,
-        }
+pub fn view(s: &Trellis, look: &Look) -> El {
+    if s.rows.is_empty() {
+        return empty(look);
     }
-
-    /// The width the user gave the column, or its default.
-    pub fn preferred_width(&self, col: Col) -> f32 {
-        self.widths
-            .iter()
-            .find(|(c, _)| *c == col)
-            .map(|(_, w)| *w)
-            .unwrap_or_else(|| col.default_width())
+    let p = look.p;
+    let mut table = Table::new(
+        |s: &Trellis| &s.table,
+        |s: &mut Trellis| &mut s.table,
+        |s: &Trellis| s.rows.len(),
+        |s: &Trellis, i| Cow::Borrowed(s.rows[i].key.as_str()),
+    )
+    .name(t!("Papers"));
+    for col in &s.columns {
+        table = table.column(col.column());
     }
-
-    /// The width the column is shown at, fitted to the table's width.
-    pub fn width(&self, col: Col) -> f32 {
-        let Some(available) = self.available else {
-            return self.preferred_width(col);
-        };
-        fit_columns(
-            &self
-                .columns
-                .iter()
-                .map(|c| (*c, self.preferred_width(*c)))
-                .collect::<Vec<_>>(),
-            available - TABLE_CHROME,
-        )
-        .into_iter()
-        .find(|(c, _)| *c == col)
-        .map_or_else(|| self.preferred_width(col), |(_, w)| w)
-    }
-
-    pub fn row_index(&self, id: PaperId) -> Option<usize> {
-        self.rows.iter().position(|r| r.id == id)
-    }
-
-    fn is_selected(&self, ix: usize) -> bool {
-        self.rows
-            .get(ix)
-            .is_some_and(|r| self.selected.contains(&r.id))
-    }
-
-    /// The papers an action on row `ix` applies to: the whole selection when
-    /// the row is part of it, otherwise just that row.
-    pub fn targets(&self, ix: usize) -> Vec<PaperId> {
-        match self.rows.get(ix) {
-            Some(r) if self.selected.contains(&r.id) => self.selected.clone(),
-            Some(r) => vec![r.id],
-            None => Vec::new(),
-        }
-    }
-
-    pub fn set_single(&mut self, ix: usize) {
-        if let Some(r) = self.rows.get(ix) {
-            self.selected = vec![r.id];
-            self.anchor = Some(ix);
-        }
-    }
-
-    fn report_selection(&self, cx: &mut App) {
-        let ids = self.selected.clone();
-        if let Some(ws) = self.workspace.upgrade() {
-            ws.update(cx, |ws, cx| ws.selection_changed(ids, cx));
-        }
-    }
-
-    fn on_row_mouse_down(
-        &mut self,
-        ix: usize,
-        event: &MouseDownEvent,
-        cx: &mut Context<TableState<Self>>,
-    ) {
-        let m = event.modifiers;
-        if m.secondary(cx) {
-            if let Some(r) = self.rows.get(ix) {
-                if let Some(pos) = self.selected.iter().position(|id| *id == r.id) {
-                    self.selected.remove(pos);
-                } else {
-                    self.selected.push(r.id);
-                }
-                self.anchor = Some(ix);
-            }
-        } else if m.shift {
-            let anchor = self.anchor.unwrap_or(ix);
-            let (a, b) = if anchor <= ix {
-                (anchor, ix)
-            } else {
-                (ix, anchor)
+    let dark = p.dark;
+    let star = p.star;
+    let faint = p.text_tertiary;
+    let accent = p.accent;
+    let small = look.small();
+    table
+        .cell(move |s: &Trellis, i, col| {
+            let Some(r) = s.rows.get(i) else {
+                return Cell::text("");
             };
-            self.selected = self.rows[a..=b.min(self.rows.len().saturating_sub(1))]
-                .iter()
-                .map(|r| r.id)
-                .collect();
-        } else {
-            return;
-        }
-        self.report_selection(cx);
-        cx.notify();
-    }
-
-    fn sort_rows(&mut self) {
-        let key = self.sort.key;
-        let asc = self.sort.ascending;
-        let fold = |s: &SharedString| s.to_lowercase();
-        self.rows.sort_by(|a, b| {
-            let ord = match key {
-                SortKey::Title => fold(&a.title).cmp(&fold(&b.title)),
-                SortKey::Authors => fold(&a.authors).cmp(&fold(&b.authors)),
-                SortKey::Year => a.year.parse::<i32>().ok().cmp(&b.year.parse::<i32>().ok()),
-                SortKey::Source => fold(&a.source).cmp(&fold(&b.source)),
-                SortKey::Rating => a.rating.cmp(&b.rating),
-                SortKey::ReadingProgress => a.reading_percent.cmp(&b.reading_percent),
-                SortKey::Note => fold(&a.note).cmp(&fold(&b.note)),
-                SortKey::DateAdded => a.added.cmp(&b.added),
-                SortKey::Impact => a
-                    .impact
-                    .unwrap_or(f64::NEG_INFINITY)
-                    .total_cmp(&b.impact.unwrap_or(f64::NEG_INFINITY)),
-            };
-            if asc { ord } else { ord.reverse() }
-        });
-    }
-}
-
-impl TableDelegate for PaperTable {
-    fn columns_count(&self, _: &App) -> usize {
-        self.columns.len()
-    }
-
-    fn rows_count(&self, _: &App) -> usize {
-        self.rows.len()
-    }
-
-    fn column(&self, col_ix: usize, _: &App) -> Column {
-        let col = self.columns[col_ix];
-        let mut c = Column::new(col.key(), col.name())
-            .width(px(self.width(col)))
-            .min_width(px(44.))
-            .p_0()
-            .sortable();
-        if col.sort_key() == self.sort.key {
-            c = if self.sort.ascending {
-                c.ascending()
-            } else {
-                c.descending()
-            };
-        }
-        if matches!(col, Col::Year) {
-            c = c.text_right();
-        }
-        c
-    }
-
-    fn perform_sort(
-        &mut self,
-        col_ix: usize,
-        sort: ColumnSort,
-        _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) {
-        let col = self.columns[col_ix];
-        self.sort = Sort {
-            key: col.sort_key(),
-            ascending: !matches!(sort, ColumnSort::Descending),
-        };
-        self.sort_rows();
-        let sort = self.sort;
-        let ws = self.workspace.clone();
-        cx.defer(move |cx| {
-            if let Some(ws) = ws.upgrade() {
-                ws.update(cx, |ws, cx| ws.sort_changed(sort, cx));
-            }
-        });
-    }
-
-    fn render_tr(
-        &mut self,
-        row_ix: usize,
-        _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) -> Stateful<Div> {
-        let p = palette(cx);
-        let selected = self.is_selected(row_ix);
-        let targets = self.targets(row_ix);
-        div()
-            .id(("paper-row", row_ix))
-            .when(selected, |d| d.bg(p.selection).text_color(p.on_selection))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |table, ev: &MouseDownEvent, _, cx| {
-                    table.delegate_mut().on_row_mouse_down(row_ix, ev, cx);
-                }),
-            )
-            .on_drag(DraggedPapers(targets.clone()), |drag, _, _, cx| {
-                cx.stop_propagation();
-                let n = drag.0.len();
-                cx.new(|_| DragPreview(n))
-            })
-    }
-
-    fn context_menu(
-        &mut self,
-        row_ix: usize,
-        menu: PopupMenu,
-        window: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) -> PopupMenu {
-        let ids = self.targets(row_ix);
-        if !self.is_selected(row_ix) {
-            self.set_single(row_ix);
-            self.report_selection(cx);
-        }
-        match self.workspace.upgrade() {
-            Some(ws) => crate::menus::paper_menu(menu, ws, ids, window, cx),
-            None => menu,
-        }
-    }
-
-    /// Headers are padded like the cells under them, so a header lines up
-    /// with its column's content and its first letter isn't clipped.
-    fn render_th(
-        &mut self,
-        col_ix: usize,
-        _: &mut Window,
-        _: &mut Context<TableState<Self>>,
-    ) -> impl IntoElement {
-        div()
-            .w_full()
-            .min_w_0()
-            .pl(px(8.))
-            .overflow_hidden()
-            .text_ellipsis()
-            .whitespace_nowrap()
-            .child(self.columns[col_ix].name())
-    }
-
-    fn render_td(
-        &mut self,
-        row_ix: usize,
-        col_ix: usize,
-        _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) -> impl IntoElement {
-        // Selected rows are painted here, cell by cell: the table keeps the row
-        // background for its own single selection.
-        let p = palette(cx);
-        let selected = self.is_selected(row_ix);
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .px(px(8.))
-            .overflow_hidden()
-            .when(selected, |d| d.bg(p.selection).text_color(p.on_selection))
-            .child(cell_content(self, row_ix, col_ix, cx))
-    }
-
-    fn render_empty(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) -> impl IntoElement {
-        let p = palette(cx);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .text_color(p.text_tertiary)
-            .child(icon("book-open").size(px(32.)).text_color(p.text_tertiary))
-            .child(t!("No papers"))
-            .child(div().text_xs().child(t!(
-                "Drop PDFs, folders, .bib or .ris files here, or use + to add."
-            )))
-    }
-}
-
-fn cell_content(table: &PaperTable, row_ix: usize, col_ix: usize, cx: &App) -> gpui::AnyElement {
-    let p = palette(cx);
-    let Some(row) = table.rows.get(row_ix) else {
-        return div().into_any_element();
-    };
-    let selected = table.is_selected(row_ix);
-    let secondary = if selected { p.on_selection } else { p.text };
-    let cell = |text: SharedString| {
-        div()
-            .w_full()
-            .overflow_hidden()
-            .text_ellipsis()
-            .whitespace_nowrap()
-            .child(text)
-    };
-    match table.columns[col_ix] {
-        Col::Title => div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .w_full()
-            .overflow_hidden()
-            .child({
-                // The paper's type, dimmed when it has no PDF.
-                let tip: SharedString = if row.has_pdf {
-                    crate::i18n::t(row.paper_type.label()).into()
-                } else {
-                    tf!("{type} · no PDF", type = crate::i18n::t(row.paper_type.label())).into()
-                };
-                div()
-                    .id(SharedString::from(format!("type-{}", row.id)))
-                    .flex_none()
-                    .child(
-                        icon(type_icon(row.paper_type))
-                            .small()
-                            .text_color(if selected {
-                                p.on_selection
-                            } else if row.has_pdf {
-                                type_color(row.paper_type, p.dark)
-                            } else {
-                                type_color(row.paper_type, p.dark).opacity(0.4)
-                            }),
+            match Col::from_key(col) {
+                Some(Col::Title) => {
+                    let tint = type_color(r.paper_type, dark);
+                    let tint = if r.has_pdf { tint } else { tint.alpha(0.4) };
+                    let tip = if r.has_pdf {
+                        crate::i18n::t(r.paper_type.label()).to_string()
+                    } else {
+                        tf!("{type} · no PDF", type = crate::i18n::t(r.paper_type.label()))
+                    };
+                    Cell::el(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .items_center()
+                            .child(icon(type_icon(r.paper_type), 14.0).color(tint).help(tip))
+                            .child(
+                                text(r.title.clone())
+                                    .truncate()
+                                    .shrink()
+                                    .grow(1.0)
+                                    .min_w(0.0),
+                            ),
                     )
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                    })
+                    .label(r.title.clone())
+                }
+                Some(Col::Authors) => Cell::text(r.authors.clone()),
+                Some(Col::Year) => Cell::text(r.year.clone()),
+                Some(Col::Source) => Cell::text(r.source.clone()),
+                Some(Col::Note) => Cell::text(r.note.clone()),
+                Some(Col::DateAdded) => Cell::text(r.added.clone()),
+                Some(Col::Impact) => Cell::text(
+                    r.impact
+                        .map(trellis_core::journals::format)
+                        .unwrap_or_default(),
+                ),
+                Some(Col::ReadingProgress) if !r.has_pdf => Cell::text("—"),
+                Some(Col::ReadingProgress) => {
+                    let percent = r.reading_percent;
+                    let id = r.id;
+                    Cell::el(
+                        row()
+                            .key(format!("progress-{}", r.key))
+                            .w_full()
+                            .gap(8.0)
+                            .items_center()
+                            .role("button")
+                            .label(tf!("Reading progress for {title}", title = r.title))
+                            .on_press(move |s: &mut Trellis| s.open_reader(id))
+                            .child(el().grow(1.0).child(crate::util::progress_bar(
+                                percent as f32 / 100.0,
+                                faint.alpha(0.35),
+                                accent,
+                                4.0,
+                            )))
+                            .child(text(format!("{percent}%")).font(small)),
+                    )
+                }
+                Some(Col::Rating) => {
+                    let rating = r.rating;
+                    Cell::el(
+                        row()
+                            .gap(1.0)
+                            .items_center()
+                            .label(format!("{rating}/5"))
+                            .children((1..=5u8).map(|i| {
+                                let on = i <= rating;
+                                icon(if on { &icons::STAR_FILL } else { &icons::STAR }, 11.0)
+                                    .color(if on { star } else { faint.alpha(0.6) })
+                            })),
+                    )
+                }
+                None => Cell::text(""),
+            }
+        })
+        .row(|s: &Trellis, i, row| {
+            let ids = targets(s, i);
+            let key = s.rows[i].key.clone();
+            row.on_secondary_press(move |s: &mut Trellis, press: PointerPress, tx: &mut Tx| {
+                if !s.table.is_selected(&key) {
+                    s.table.clear_selection();
+                    s.table.select(key.clone());
+                    s.sync_selection();
+                }
+                let ids = if ids.len() > 1 {
+                    ids.clone()
+                } else {
+                    s.selection.clone()
+                };
+                crate::menus::paper_menu(s, ids, press.into(), tx);
             })
-            .child(cell(row.title.clone()))
-            .into_any_element(),
-        Col::Authors => cell(row.authors.clone())
-            .text_color(secondary)
-            .into_any_element(),
-        Col::Year => cell(row.year.clone())
-            .text_right()
-            .text_color(secondary)
-            .into_any_element(),
-        Col::Source => cell(row.source.clone())
-            .text_color(secondary)
-            .into_any_element(),
-        Col::Note => cell(row.note.clone())
-            .text_color(secondary)
-            .into_any_element(),
-        Col::DateAdded => cell(row.added.clone())
-            .text_color(secondary)
-            .into_any_element(),
-        Col::Impact => cell(
-            row.impact
-                .map(trellis_core::journals::format)
-                .unwrap_or_default()
-                .into(),
+        })
+        .on_sort(|s: &mut Trellis, col, dir, _| {
+            if let Some(col) = Col::from_key(col) {
+                s.sort_by(col, dir == SortDir::Ascending);
+            }
+        })
+        .on_select(|s: &mut Trellis, _, _| {
+            s.sync_selection();
+        })
+        .on_open(|s: &mut Trellis, key, tx| {
+            if let Ok(id) = PaperId::parse_str(key) {
+                s.open_pdfs(&[id], tx);
+            }
+        })
+        .on_header_secondary_press(|s: &mut Trellis, _, press, tx| {
+            crate::menus::columns_menu(s, press.into(), tx)
+        })
+        .build(s, &look.kit)
+}
+
+fn empty(look: &Look) -> El {
+    let p = look.p;
+    rune::col()
+        .key("no-papers")
+        .w_full()
+        .h_full()
+        .center()
+        .gap(8.0)
+        .child(icon(&icons::BOOK_OPEN, 32.0).color(p.text_tertiary))
+        .child(
+            text(t!("No papers"))
+                .font(look.body())
+                .color(p.text_tertiary),
         )
-        .text_right()
-        .text_color(secondary)
-        .into_any_element(),
-        Col::ReadingProgress if !row.has_pdf => cell("—".into()).into_any_element(),
-        Col::ReadingProgress => {
-            let id = row.id;
-            let workspace = table.workspace.clone();
-            let percent = row.reading_percent;
-            div()
-                .id(id)
-                .w_full()
-                .h_full()
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_pointer()
-                .child(
-                    div().flex_1().min_w_0().child(
-                        Progress::new("reading-position")
-                            .xsmall()
-                            .value(percent as f32)
-                            .color(if selected { p.on_selection } else { p.accent })
-                            .accessibility_label(tf!(
-                                "Reading progress for {title}",
-                                title = row.title
-                            )),
-                    ),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(secondary)
-                        .child(format!("{percent}%")),
-                )
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    if let Some(ws) = workspace.upgrade() {
-                        ws.update(cx, |ws, cx| ws.open_reader(id, window, cx));
-                    }
-                })
-                .into_any_element()
-        }
-        Col::Rating => {
-            let rating = row.rating;
-            div()
-                .flex()
-                .gap(px(1.))
-                .children((1..=5u8).map(|i| {
-                    let on = i <= rating;
-                    Icon::empty()
-                        .path(if on {
-                            "icons/star-fill.svg"
-                        } else {
-                            "icons/star.svg"
-                        })
-                        .size(px(11.))
-                        .text_color(if on {
-                            if selected { p.on_selection } else { p.star }
-                        } else if selected {
-                            p.on_selection.opacity(0.5)
-                        } else {
-                            p.text_tertiary.opacity(0.6)
-                        })
-                }))
-                .into_any_element()
-        }
-    }
-}
-
-/// Fits columns into `room`. Spare room goes to Title. When room is short,
-/// every column that can give shrinks in proportion to what it has above its
-/// minimum, so Title, Authors and Source stay balanced. Past every minimum the
-/// table scrolls.
-fn fit_columns(preferred: &[(Col, f32)], room: f32) -> Vec<(Col, f32)> {
-    let mut widths = preferred.to_vec();
-    let slack = room - widths.iter().map(|(_, w)| w).sum::<f32>();
-    if slack >= 0. {
-        if let Some((_, w)) = widths.iter_mut().find(|(c, _)| *c == Col::Title) {
-            *w += slack;
-        }
-        return widths;
-    }
-    let give: f32 = widths
-        .iter()
-        .filter(|(c, _)| SHRINKABLE.contains(c))
-        .map(|(c, w)| (w - c.min_width()).max(0.))
-        .sum();
-    if give <= 0. {
-        return widths;
-    }
-    let share = (-slack / give).min(1.);
-    for (col, w) in &mut widths {
-        if SHRINKABLE.contains(col) {
-            *w -= (*w - col.min_width()).max(0.) * share;
-        }
-    }
-    widths
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn total(widths: &[(Col, f32)]) -> f32 {
-        widths.iter().map(|(_, w)| w).sum()
-    }
-
-    #[test]
-    fn spare_room_goes_to_title() {
-        let cols = [(Col::Title, 300.), (Col::Authors, 134.), (Col::Year, 56.)];
-        let wide = fit_columns(&cols, 800.);
-        assert_eq!(wide[0], (Col::Title, 610.));
-        assert_eq!(&wide[1..], &cols[1..]);
-    }
-
-    #[test]
-    fn short_room_shrinks_text_columns_in_proportion() {
-        let cols = [
-            (Col::Title, 300.),
-            (Col::Authors, 134.),
-            (Col::Year, 56.),
-            (Col::Source, 124.),
-            (Col::Rating, 80.),
-            (Col::ReadingProgress, 160.),
-        ];
-        let fitted = fit_columns(&cols, 700.);
-        assert!((total(&fitted) - 700.).abs() < 0.01);
-        // Fixed-size columns keep their width; Title stays the widest.
-        assert_eq!(fitted[2], (Col::Year, 56.));
-        assert_eq!(fitted[4], (Col::Rating, 80.));
-        assert!(
-            fitted
-                .iter()
-                .all(|(c, w)| *c == Col::Title || *w < fitted[0].1)
-        );
-        // Past every minimum, the table scrolls rather than squash further.
-        let tiny = fit_columns(&cols, 100.);
-        assert!(tiny.iter().all(|(c, w)| *w >= c.min_width() - 0.01));
-    }
+        .child(
+            text(t!(
+                "Drop PDFs, folders, .bib or .ris files here, or use + to add."
+            ))
+            .font(look.small())
+            .color(p.text_tertiary),
+        )
 }

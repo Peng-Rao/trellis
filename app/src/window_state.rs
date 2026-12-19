@@ -1,75 +1,59 @@
 //! The main window opens where, and as big as, it was last left.
 
-use gpui::{App, Bounds, DisplayId, Window, WindowBounds, point, px, size};
+use rune::WindowPlacement;
 use trellis_core::settings::WindowState;
 
 pub const DEFAULT_SIZE: (f32, f32) = (1280., 800.);
 pub const MIN_SIZE: (f32, f32) = (820., 480.);
 
-/// The window's place now, to save.
-pub fn capture(window: &Window, cx: &App) -> WindowState {
-    let (bounds, maximized, fullscreen) = match window.window_bounds() {
-        WindowBounds::Windowed(b) => (b, false, false),
-        WindowBounds::Maximized(b) => (b, true, false),
-        WindowBounds::Fullscreen(b) => (b, false, true),
+/// The window's place, to save.
+pub fn capture(p: &WindowPlacement) -> WindowState {
+    let scale = if p.scale > 0.0 { p.scale } else { 1.0 };
+    let (x, y, w, h) = match p.restore {
+        // Maximized: remember the frame it goes back to.
+        Some(((x, y), (w, h))) => (x, y, w, h),
+        None => (
+            p.position.0,
+            p.position.1,
+            p.content_size.0,
+            p.content_size.1,
+        ),
     };
     WindowState {
-        x: bounds.origin.x.as_f32(),
-        y: bounds.origin.y.as_f32(),
-        width: bounds.size.width.as_f32(),
-        height: bounds.size.height.as_f32(),
-        maximized,
-        fullscreen,
-        display: window
-            .display(cx)
-            .and_then(|d| d.uuid().ok())
-            .map(|u| u.to_string()),
+        x: (f64::from(x) / scale) as f32,
+        y: (f64::from(y) / scale) as f32,
+        width: (f64::from(w) / scale) as f32,
+        height: (f64::from(h) / scale) as f32,
+        maximized: p.maximized,
+        fullscreen: p.full_screen,
+        display: None,
+        scale: Some(scale),
     }
 }
 
-/// Where to open the window: as saved and wholly on screen, centred on the
-/// main display if its display is gone, or centred at the default size.
-pub fn restore(saved: Option<&WindowState>, cx: &App) -> (WindowBounds, Option<DisplayId>) {
-    let centred = || {
-        let (w, h) = DEFAULT_SIZE;
-        (
-            WindowBounds::Windowed(Bounds::centered(None, size(px(w), px(h)), cx)),
-            None,
-        )
-    };
-    let Some(s) = saved else {
-        return centred();
-    };
+/// Where to open the window, if a place was saved. Rune moves a window
+/// that would open off every display back onto one.
+pub fn restore(saved: Option<&WindowState>) -> Option<WindowPlacement> {
+    let s = saved?;
+    let scale = s.scale.filter(|v| v.is_finite() && *v > 0.0)?;
     if !(s.width.is_finite() && s.height.is_finite() && s.x.is_finite() && s.y.is_finite()) {
-        return centred();
+        return None;
     }
-    let same = s.display.as_ref().and_then(|uuid| {
-        cx.displays()
-            .into_iter()
-            .find(|d| d.uuid().ok().is_some_and(|u| u.to_string() == *uuid))
-    });
-    let Some(display) = same.clone().or_else(|| cx.primary_display()) else {
-        return centred();
-    };
-    let area = display.bounds().size;
-    let (area_w, area_h) = (area.width.as_f32(), area.height.as_f32());
-    let width = s.width.clamp(MIN_SIZE.0, area_w.max(MIN_SIZE.0));
-    let height = s.height.clamp(MIN_SIZE.1, area_h.max(MIN_SIZE.1));
-    let bounds = if same.is_some() {
-        // Wholly on screen, in case the display got smaller.
-        let x = s.x.clamp(0., (area_w - width).max(0.));
-        let y = s.y.clamp(0., (area_h - height).max(0.));
-        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
-    } else {
-        // Its display is gone: the saved size, centred on the main display.
-        Bounds::centered(Some(display.id()), size(px(width), px(height)), cx)
-    };
-    let bounds = if s.fullscreen {
-        WindowBounds::Fullscreen(bounds)
-    } else if s.maximized {
-        WindowBounds::Maximized(bounds)
-    } else {
-        WindowBounds::Windowed(bounds)
-    };
-    (bounds, Some(display.id()))
+    let px = |v: f32| (f64::from(v) * scale).round();
+    let w = s.width.max(MIN_SIZE.0);
+    let h = s.height.max(MIN_SIZE.1);
+    let position = (px(s.x) as i32, px(s.y) as i32);
+    let content_size = (px(w) as u32, px(h) as u32);
+    Some(WindowPlacement {
+        position,
+        content_position: position,
+        content_size,
+        scale,
+        maximized: s.maximized,
+        minimized: false,
+        full_screen: s.fullscreen,
+        restore: None,
+        display: None,
+        work_area: None,
+    })
 }

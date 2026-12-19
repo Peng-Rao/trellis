@@ -10,7 +10,7 @@
 ![Windows](https://img.shields.io/badge/Windows-x64-black?logo=windows)
 ![Rust 2024](https://img.shields.io/badge/Rust-2024_edition-orange?logo=rust)
 
-**一款轻量的文献管理工具，支持 macOS、Linux 和 Windows，基于 [GPUI](https://www.gpui.rs) 用 Rust 编写。**
+**一款轻量的文献管理工具，支持 macOS、Linux 和 Windows，基于 [Rune](https://github.com/anomalyco/rune) 用 Rust 编写。**
 
 Trellis 让 PDF 留在它们原本所在的位置，并自动补全元数据。论文在文献库旁边以标签页打开，并停在你上次读到的那一页。选中文字即可高亮或添加笔记；你在其他任何 PDF 阅读器里做的标注，Trellis 也能读取，并通过你自己编写的模板把论文和标注转成 Markdown 笔记。
 
@@ -79,7 +79,7 @@ Trellis 专注于日常的阅读和引用，舍弃了大多数人从不使用的
 
 - 按 <kbd>Return</kbd> 或点击论文的进度条，即可在文献库旁的标签页中打开它。可以同时打开任意多篇；文献库标签页以你当前所在的集合命名。
 - PDF 会停在你上次读到的那一页。目录显示在左侧，<kbd>⌘F</kbd> 可搜索全文。
-- 页面由用 Rust 编写的 PDF 渲染器 [hayro](https://github.com/LaurenzV/hayro) 渲染，在各个平台上效果一致，应用也无需附带额外的库。
+- 在 Mac 上，页面由 macOS 自身（CoreGraphics，经由 Rune）绘制；在 Linux 和 Windows 上由用 Rust 编写的 PDF 渲染器 [hayro](https://github.com/LaurenzV/hayro) 绘制。应用无需附带额外的库。
 
 ### 5. 高亮与笔记
 
@@ -182,7 +182,7 @@ Trellis 专注于日常的阅读和引用，舍弃了大多数人从不使用的
 
 ### 从源码构建
 
-需要 **Rust 1.100** 或更高版本。在 Linux 上，请先安装 GPUI 所需的系统库（以下为 Debian 和 Ubuntu 的包名）：
+需要 **Rust 1.100** 或更高版本。在 Linux 上，请先安装 Rune 所需的系统库（以下为 Debian 和 Ubuntu 的包名）：
 
 ```sh
 sudo apt-get install pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
@@ -314,18 +314,18 @@ codex mcp add trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp   
 
 ```
 crates/core   trellis-core   数据模型、SQLite 存储、搜索/排序、BibTeX 与 RIS、元数据服务、
-                             模板、导出、文件整理、Zotero 导入、备份（不依赖 GPUI）
+                             模板、导出、文件整理、Zotero 导入、备份（不依赖界面）
 crates/pdf    trellis-pdf    PDF 元数据、页面文本、标注和区域图像
 crates/pdfdoc trellis-pdfdoc 用 hayro 打开、读取和渲染 PDF，供 trellis-pdf 和阅读器使用
 crates/cli    trellis-cli    `trellis` 命令行工具和 MCP 服务器（`trellis mcp`）
-crates/reader trellis-reader 标签页中的 PDF 阅读器，最初基于 gpui-pdf 0.8.3（MIT）
-app           trellis-app    GPUI 应用（使用 gpui-component 组件）
+crates/reader trellis-reader 标签页中的 PDF 阅读器，基于 Rune
+app           trellis-app    Rune 应用（使用 rune-kit 组件）
 skills/trellis               Trellis 技能（应用会把它放进提供给你的提示词中）
 ```
 
-- 界面基于 [GPUI Kit](https://github.com/longbridge/gpui-kit) 1.0 及其 [GPUI Fast](https://github.com/longbridge/gpui-fast) 后端构建：GPUI Fast 是针对实际应用做了性能优化的 GPUI（帧调度、布局与文本缓存、空闲时的 CPU 占用）。`gpui-kit` 和 `gpui-component` 固定在确切版本，因为 GPUI 尚未到 1.0，小版本之间也会有变化。
-- 网络和 PDF 相关工作都在 `blocking` 线程池中运行，从不占用 GPUI 的执行器。
-- PDF 由 hayro 以纯 Rust 读取和渲染（hayro 尚未到 1.0，因此固定到确切版本）。文档无需加锁，阅读器可以同时渲染多个页面。
+- 界面基于 GPU 渲染的 Rust 界面框架 [Rune](https://github.com/anomalyco/rune) 及其 rune-kit 组件构建。Rune 尚未正式发布，因此固定在一个 git 修订版本。
+- 网络和 PDF 相关工作都在 Rune 的任务池中运行，不会阻塞界面。
+- PDF 由 hayro 以纯 Rust 读取（hayro 尚未到 1.0，因此固定到确切版本）。阅读器在 macOS 上用 CoreGraphics、在其他平台上用 hayro 绘制页面，只保留视图附近的页面，并在每页上覆盖由 hayro 生成的可选中文本层。
 - 每次修改都先写入 SQLite，然后从数据库重建内存中的文献库。
 - Trellis 全部使用安全的 Rust：每个 crate 都禁止 `unsafe`，编译器会拒绝它。
 - 应用的可执行文件名为 `TrellisApp` 而不是 `Trellis`：macOS 文件系统不区分大小写，`Trellis` 和命令行工具 `trellis` 无法放在同一个文件夹中。

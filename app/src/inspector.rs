@@ -1,27 +1,19 @@
 //! The right-hand inspector: editable metadata and extracted annotations.
 
-use std::sync::Arc;
-
-use gpui::prelude::FluentBuilder;
-use gpui::{
-    AnyElement, App, AppContext, Context, Entity, Focusable, FontWeight, Image, ImageFormat,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div, img, px,
+use rune::{
+    Color, El, Pixels, PopupAnchor, PopupItem, PopupMenu, ScrollSpec, TextEdit, TextStyle, Tx, col,
+    el, icon, row, spacer, text, text_input,
 };
-use gpui_component::Sizable;
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_component::rating::Rating;
 use trellis_core::model::{Annotation, Author, Paper, PaperId, PaperType};
+use trellis_core::store::Store;
 
-use crate::library::Library;
-use crate::theme::{MONO, SERIF, palette, scaled};
-use crate::util::{icon, section_label, type_color, type_icon};
-use crate::workspace::{Workspace, parse_hex};
+use crate::icons;
+use crate::state::Trellis;
+use crate::theme::{Look, parse_hex, type_color, type_icon};
+use crate::util::{icon_button, section_label};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Field {
+pub enum Field {
     Title,
     Authors,
     Year,
@@ -37,6 +29,38 @@ enum Field {
 }
 
 impl Field {
+    const ALL: [Field; 12] = [
+        Field::Title,
+        Field::Authors,
+        Field::Year,
+        Field::Journal,
+        Field::Doi,
+        Field::Volume,
+        Field::Issue,
+        Field::Pages,
+        Field::Isbn,
+        Field::Citekey,
+        Field::Abstract,
+        Field::Note,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            Field::Title => "f-title",
+            Field::Authors => "f-authors",
+            Field::Year => "f-year",
+            Field::Journal => "f-journal",
+            Field::Doi => "f-doi",
+            Field::Volume => "f-volume",
+            Field::Issue => "f-issue",
+            Field::Pages => "f-pages",
+            Field::Isbn => "f-isbn",
+            Field::Citekey => "f-citekey",
+            Field::Abstract => "f-abstract",
+            Field::Note => "f-note",
+        }
+    }
+
     /// The hint an empty field shows.
     fn placeholder(self) -> &'static str {
         match self {
@@ -48,1021 +72,13 @@ impl Field {
             _ => "—",
         }
     }
-}
 
-enum FieldState {
-    Line(Entity<InputState>),
-    Area(Entity<TextareaState>),
-}
-
-impl FieldState {
-    fn value(&self, cx: &App) -> String {
-        match self {
-            FieldState::Line(s) => s.read(cx).value().to_string(),
-            FieldState::Area(s) => s.read(cx).value().to_string(),
-        }
-    }
-
-    fn set(&self, value: String, window: &mut Window, cx: &mut App) {
-        match self {
-            FieldState::Line(s) => s.update(cx, |s, cx| s.set_value(value, window, cx)),
-            FieldState::Area(s) => s.update(cx, |s, cx| s.set_value(value, window, cx)),
-        }
-    }
-
-    fn focused(&self, window: &Window, cx: &App) -> bool {
-        match self {
-            FieldState::Line(s) => s.read(cx).focus_handle(cx).is_focused(window),
-            FieldState::Area(s) => s.read(cx).focus_handle(cx).is_focused(window),
-        }
-    }
-}
-
-pub struct Inspector {
-    library: Entity<Library>,
-    workspace: WeakEntity<Workspace>,
-    target: Vec<PaperId>,
-    /// The paper and its modification stamp the fields were last filled from.
-    loaded: Option<(PaperId, i64)>,
-    tab: usize,
-    abstract_open: bool,
-    notes_open: bool,
-    fields: Vec<(Field, FieldState)>,
-    annotations: Vec<(Annotation, Option<Arc<Image>>)>,
-    annotations_for: Option<(PaperId, Option<i64>, usize, u64)>,
-    /// The interface language the placeholders were set in.
-    language: usize,
-    _subs: Vec<Subscription>,
-}
-
-impl Inspector {
-    pub fn new(
-        library: Entity<Library>,
-        workspace: WeakEntity<Workspace>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let mut fields = Vec::new();
-        let mut subs = Vec::new();
-        let line = |placeholder: &str, window: &mut Window, cx: &mut Context<Self>| {
-            let placeholder = placeholder.to_string();
-            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
-        };
-        let area = |placeholder: &str, rows: usize, window: &mut Window, cx: &mut Context<Self>| {
-            let placeholder = placeholder.to_string();
-            cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .placeholder(placeholder)
-                    .auto_grow(1, rows)
-            })
-        };
-        for (field, multi, rows) in [
-            (Field::Title, true, 6),
-            (Field::Authors, true, 8),
-            (Field::Year, false, 1),
-            (Field::Journal, false, 1),
-            (Field::Doi, false, 1),
-            (Field::Volume, false, 1),
-            (Field::Issue, false, 1),
-            (Field::Pages, false, 1),
-            (Field::Isbn, false, 1),
-            (Field::Citekey, false, 1),
-            (Field::Abstract, true, 40),
-            (Field::Note, true, 40),
-        ] {
-            let placeholder = field.placeholder();
-            let state = if multi {
-                let s = area(placeholder, rows, window, cx);
-                subs.push(cx.subscribe_in(
-                    &s,
-                    window,
-                    move |this, _, ev: &InputEvent, window, cx| {
-                        if matches!(ev, InputEvent::Blur) {
-                            this.commit(field, window, cx);
-                        }
-                    },
-                ));
-                FieldState::Area(s)
-            } else {
-                let s = line(placeholder, window, cx);
-                subs.push(cx.subscribe_in(
-                    &s,
-                    window,
-                    move |this, _, ev: &InputEvent, window, cx| {
-                        if matches!(ev, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                            this.commit(field, window, cx);
-                        }
-                    },
-                ));
-                FieldState::Line(s)
-            };
-            fields.push((field, state));
-        }
-        subs.push(cx.observe(&library, |_, _, cx| cx.notify()));
-        Self {
-            library,
-            workspace,
-            target: Vec::new(),
-            loaded: None,
-            tab: 0,
-            abstract_open: true,
-            notes_open: true,
-            fields,
-            annotations: Vec::new(),
-            annotations_for: None,
-            language: crate::i18n::revision(),
-            _subs: subs,
-        }
-    }
-
-    pub fn set_target(&mut self, ids: Vec<PaperId>, cx: &mut Context<Self>) {
-        self.target = ids;
-        cx.notify();
-    }
-
-    fn field(&self, f: Field) -> &FieldState {
-        &self.fields.iter().find(|(k, _)| *k == f).unwrap().1
-    }
-
-    fn paper(&self, cx: &App) -> Option<Paper> {
-        match self.target.as_slice() {
-            [id] => self.library.read(cx).store.lib.paper(*id).cloned(),
-            _ => None,
-        }
-    }
-
-    /// Fills the fields from the paper when the selection or the paper changed,
-    /// leaving a field the user is typing in alone.
-    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(p) = self.paper(cx) else {
-            self.loaded = None;
-            return;
-        };
-        let stamp = (p.id, p.date_modified);
-        if self.loaded == Some(stamp) {
-            return;
-        }
-        let same_paper = self.loaded.is_some_and(|(id, _)| id == p.id);
-        self.loaded = Some(stamp);
-        let mut areas = Vec::new();
-        for (field, state) in &self.fields {
-            if same_paper && state.focused(window, cx) {
-                continue;
-            }
-            let value = value_of(&p, *field);
-            if let FieldState::Area(area) = state {
-                areas.push((area.clone(), value.clone()));
-            }
-            state.set(value, window, cx);
-        }
-        // An auto-growing text area that hasn't been laid out yet doesn't know
-        // its width, so its first frame sizes it as if nothing wrapped and a
-        // long title or abstract is clipped. Setting the value again once it
-        // has a layout makes it measure the wrapped text.
-        cx.on_next_frame(window, move |_, window, cx| {
-            for (area, value) in areas {
-                let state = area.read(cx);
-                if state.focus_handle(cx).is_focused(window) || state.value() != value.as_str() {
-                    continue;
-                }
-                area.update(cx, |a, cx| a.set_value(value, window, cx));
-            }
-        });
-    }
-
-    fn commit(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mut p) = self.paper(cx) else { return };
-        let value = self.field(field).value(cx);
-        if value == value_of(&p, field) {
-            return;
-        }
-        let v = value.trim().to_string();
-        match field {
-            Field::Title => p.title = v.replace('\n', " "),
-            Field::Authors => p.authors = Author::parse_list(&v),
-            Field::Year => {
-                if v.is_empty() {
-                    p.year = None;
-                } else if let Ok(y) = v.parse() {
-                    p.year = Some(y);
-                } else {
-                    self.field(field).set(value_of(&p, field), window, cx);
-                    return;
-                }
-            }
-            Field::Journal => p.journal = v,
-            Field::Doi => p.doi = trellis_core::identifiers::normalize_doi(&v),
-            Field::Volume => p.volume = v,
-            Field::Issue => p.issue = v,
-            Field::Pages => p.pages = v,
-            Field::Isbn => p.isbn = v.replace(char::is_whitespace, ""),
-            Field::Citekey => p.citekey = v.replace(char::is_whitespace, ""),
-            Field::Abstract => p.abstract_text = v,
-            Field::Note => {
-                self.library.update(cx, |l, cx| {
-                    l.mutate(cx, |s| s.set_note(p.id, value.trim_end(), false));
-                });
-                return;
-            }
-        }
-        self.library.update(cx, |l, cx| {
-            l.mutate(cx, |s| s.update(&p));
-        });
-    }
-
-    fn load_annotations(&mut self, cx: &mut Context<Self>) {
-        let Some(p) = self.paper(cx) else {
-            self.annotations.clear();
-            self.annotations_for = None;
-            return;
-        };
-        let count = self
-            .library
-            .read(cx)
-            .store
-            .lib
-            .annotation_counts
-            .get(&p.id)
-            .copied()
-            .unwrap_or(0);
-        let revision = self.library.read(cx).store.lib.highlights_revision;
-        let key = (p.id, p.pdf_mtime, count, revision);
-        if self.annotations_for == Some(key) {
-            return;
-        }
-        self.annotations_for = Some(key);
-        self.annotations = self
-            .library
-            .read(cx)
-            .store
-            .annotations(p.id)
-            .into_iter()
-            .map(|a| {
-                let image = a
-                    .image_png
-                    .clone()
-                    .map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)));
-                (a, image)
-            })
-            .collect();
-    }
-
-    fn line_input(&self, f: Field, mono: bool) -> AnyElement {
-        let FieldState::Line(state) = self.field(f) else {
-            unreachable!()
-        };
-        div()
-            .flex_1()
-            .child(
-                Input::new(state)
-                    .appearance(false)
-                    .small()
-                    .px_0()
-                    .text_size(scaled(13.))
-                    .when(mono, |i| i.font_family(MONO).text_size(scaled(12.))),
-            )
-            .into_any_element()
-    }
-
-    fn area_input(&self, f: Field) -> Textarea {
-        let FieldState::Area(state) = self.field(f) else {
-            unreachable!()
-        };
-        Textarea::new(state).appearance(false).px_0()
-    }
-
-    fn render_metadata(
-        &mut self,
-        p: &Paper,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let pal = palette(cx);
-        let lib = self.library.read(cx).store.lib.clone();
-        let id = p.id;
-        let ws = self.workspace.clone();
-        let collections: Vec<(trellis_core::model::CollectionId, String)> = lib
-            .collections_of(id)
-            .iter()
-            .map(|c| (c.id, lib.collection_path(c.id)))
-            .collect();
-        let tags: Vec<(trellis_core::model::TagId, String, Option<String>)> = lib
-            .tags_of(id)
-            .iter()
-            .map(|t| (t.id, t.name.clone(), t.color.clone()))
-            .collect();
-
-        let label = |text: &'static str| {
-            div()
-                .w(px(74.))
-                .flex_none()
-                .text_size(scaled(11.))
-                .text_color(pal.text_secondary)
-                .child(text)
-        };
-        let row = |l: &'static str, content: AnyElement| {
-            div()
-                .flex()
-                .items_center()
-                .min_h(px(28.))
-                .child(label(l))
-                .child(content)
-        };
-
-        let dark = pal.dark;
-        let type_menu = {
-            let library = self.library.clone();
-            Button::new("paper-type")
-                .ghost()
-                .xsmall()
-                .icon(icon(type_icon(p.paper_type)).text_color(type_color(p.paper_type, dark)))
-                .label(crate::i18n::t(p.paper_type.label()).to_uppercase())
-                .dropdown_menu(move |mut menu, _, _| {
-                    for t in PaperType::ALL {
-                        let library = library.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(crate::i18n::t(t.label()))
-                                .icon(icon(type_icon(t)).text_color(type_color(t, dark)))
-                                .on_click(move |_, _, cx| {
-                                    library.update(cx, |l, cx| {
-                                        if let Some(mut p) = l.store.lib.paper(id).cloned() {
-                                            p.paper_type = t;
-                                            l.mutate(cx, |s| s.update(&p));
-                                        }
-                                    });
-                                }),
-                        );
-                    }
-                    menu
-                })
-        };
-
-        let chip = |label: String,
-                    color: Option<gpui::Hsla>,
-                    on_remove: Box<dyn Fn(&mut App)>,
-                    key: SharedString| {
-            div()
-                .id(key)
-                .group("chip")
-                .flex()
-                .items_center()
-                .gap_1()
-                .px_2()
-                .h(scaled(22.))
-                .rounded(px(6.))
-                .bg(pal.chip)
-                .text_size(scaled(12.))
-                .when_some(color, |d, c| {
-                    d.child(div().size(px(7.)).rounded_full().bg(c))
-                })
-                .child(label)
-                .child(
-                    div()
-                        .id("remove")
-                        .invisible()
-                        .group_hover("chip", |s| s.visible())
-                        .child(icon("x").size(px(10.)).text_color(pal.text_secondary))
-                        .on_click(move |_, _, cx| on_remove(cx)),
-                )
-        };
-
-        let coll_chips: Vec<AnyElement> = collections
-            .iter()
-            .map(|(cid, name)| {
-                let ws = ws.clone();
-                let cid = *cid;
-                chip(
-                    name.clone(),
-                    None,
-                    Box::new(move |cx| {
-                        if let Some(ws) = ws.upgrade() {
-                            ws.update(cx, |ws, cx| ws.set_collection(&[id], cid, false, cx));
-                        }
-                    }),
-                    format!("coll-chip-{cid}").into(),
-                )
-                .into_any_element()
-            })
-            .collect();
-        let tag_chips: Vec<AnyElement> = tags
-            .iter()
-            .map(|(tid, name, color)| {
-                let ws = ws.clone();
-                let tid = *tid;
-                chip(
-                    name.clone(),
-                    color.as_deref().and_then(parse_hex),
-                    Box::new(move |cx| {
-                        if let Some(ws) = ws.upgrade() {
-                            ws.update(cx, |ws, cx| ws.set_tag(&[id], tid, false, cx));
-                        }
-                    }),
-                    format!("tag-chip-{tid}").into(),
-                )
-                .into_any_element()
-            })
-            .collect();
-
-        let add_collection = {
-            let ws = ws.clone();
-            Button::new("add-coll-to-paper")
-                .ghost()
-                .xsmall()
-                .icon(icon("plus"))
-                .dropdown_menu(move |mut menu, _, cx| {
-                    let library = Library::global(cx);
-                    let lib = &library.read(cx).store.lib;
-                    let mine = lib.paper_collections.get(&id).cloned().unwrap_or_default();
-                    for (cid, name, depth) in crate::menus::collection_rows(lib) {
-                        let ws = ws.clone();
-                        let on = mine.contains(&cid);
-                        menu = menu.item(
-                            PopupMenuItem::new(format!("{}{}", "    ".repeat(depth), name))
-                                .checked(on)
-                                .on_click(move |_, _, cx| {
-                                    if let Some(ws) = ws.upgrade() {
-                                        ws.update(cx, |ws, cx| {
-                                            ws.set_collection(&[id], cid, !on, cx)
-                                        });
-                                    }
-                                }),
-                        );
-                    }
-                    let ws = ws.clone();
-                    menu.separator()
-                        .item(PopupMenuItem::new(t!("New Collection…")).on_click(
-                            move |_, window, cx| {
-                                if let Some(ws) = ws.upgrade() {
-                                    ws.update(cx, |ws, cx| {
-                                        ws.new_collection_for(None, vec![id], window, cx)
-                                    });
-                                }
-                            },
-                        ))
-                })
-        };
-        let add_tag = {
-            let ws = ws.clone();
-            Button::new("add-tag-to-paper")
-                .ghost()
-                .xsmall()
-                .icon(icon("plus"))
-                .dropdown_menu(move |mut menu, _, cx| {
-                    let library = Library::global(cx);
-                    let lib = &library.read(cx).store.lib;
-                    let mine = lib.paper_tags.get(&id).cloned().unwrap_or_default();
-                    for t in &lib.tags {
-                        let ws = ws.clone();
-                        let tid = t.id;
-                        let on = mine.contains(&tid);
-                        menu = menu.item(PopupMenuItem::new(t.name.clone()).checked(on).on_click(
-                            move |_, _, cx| {
-                                if let Some(ws) = ws.upgrade() {
-                                    ws.update(cx, |ws, cx| ws.set_tag(&[id], tid, !on, cx));
-                                }
-                            },
-                        ));
-                    }
-                    let ws = ws.clone();
-                    menu.separator()
-                        .item(
-                            PopupMenuItem::new(t!("New Tag…")).on_click(move |_, window, cx| {
-                                if let Some(ws) = ws.upgrade() {
-                                    ws.update(cx, |ws, cx| ws.new_tag_for(vec![id], window, cx));
-                                }
-                            }),
-                        )
-                })
-        };
-
-        let rating = p.rating;
-        let library = self.library.clone();
-        let pdf_line: AnyElement = match &p.pdf_path {
-            Some(path) => {
-                let exists = path.is_file();
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let ws = ws.clone();
-                div()
-                    .id("pdf-link")
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .flex_1()
-                    .overflow_hidden()
-                    .cursor_pointer()
-                    .text_size(scaled(12.))
-                    .text_color(if exists {
-                        pal.accent_text
-                    } else {
-                        pal.text_tertiary
-                    })
-                    .child(icon("file-text").size(px(12.)))
-                    .child(
-                        div()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(if exists {
-                                name
-                            } else {
-                                tf!("{name} (missing)", name = name)
-                            }),
-                    )
-                    .on_click(move |_, window, cx| {
-                        if let Some(ws) = ws.upgrade() {
-                            ws.update(cx, |ws, cx| ws.open_pdfs(&[id], window, cx));
-                        }
-                    })
-                    .into_any_element()
-            }
-            None => {
-                let ws = ws.clone();
-                Button::new("attach-pdf")
-                    .ghost()
-                    .xsmall()
-                    .label(t!("Attach PDF…"))
-                    .on_click(move |_, window, cx| {
-                        if let Some(ws) = ws.upgrade() {
-                            ws.update(cx, |ws, cx| ws.replace_pdf(id, window, cx));
-                        }
-                    })
-                    .into_any_element()
-            }
-        };
-
-        let refresh = {
-            let ws = ws.clone();
-            Button::new("refresh-metadata")
-                .ghost()
-                .xsmall()
-                .icon(icon("rotate-cw"))
-                .tooltip(t!("Refresh Metadata"))
-                .on_click(move |_, window, cx| {
-                    if let Some(ws) = ws.upgrade() {
-                        ws.update(cx, |ws, cx| ws.refresh_metadata(vec![id], window, cx));
-                    }
-                })
-        };
-        // The journal's impact, once looked up (see `trellis_core::journals`).
-        let impact = trellis_core::journals::has_impact(p)
-            .then(|| lib.journals.get(&trellis_core::journals::key(&p.journal)))
-            .flatten()
-            .and_then(|j| {
-                j.impact
-                    .map(|v| (trellis_core::journals::format(v), j.name.clone(), j.h_index))
-            })
-            .map(|(value, journal, h_index)| {
-                let tip = format!(
-                    "{journal}\n{}",
-                    t!("OpenAlex's two-year mean citedness: last year's citations per work the journal published in the two years before. Close to, but not the same as, Clarivate's Journal Impact Factor.")
-                );
-                div()
-                    .id("impact")
-                    .flex()
-                    .items_baseline()
-                    .gap_2()
-                    .text_size(scaled(13.))
-                    .child(value)
-                    .children(h_index.map(|h| {
-                        div()
-                            .text_size(scaled(11.))
-                            .text_color(pal.text_secondary)
-                            .child(tf!("h-index {n}", n = h))
-                    }))
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                    })
-                    .into_any_element()
-            });
-        // Books and their chapters are found by ISBN; other papers rarely have one.
-        let show_isbn = !p.isbn.is_empty()
-            || matches!(
-                p.paper_type,
-                PaperType::Book
-                    | PaperType::InBook
-                    | PaperType::InCollection
-                    | PaperType::Proceedings
-            );
-        let open_doi = (!p.doi.is_empty()).then(|| {
-            let doi = p.doi.clone();
-            Button::new("open-doi")
-                .ghost()
-                .xsmall()
-                .icon(icon("external-link"))
-                .on_click(move |_, _, cx| cx.open_url(&format!("https://doi.org/{doi}")))
-        });
-
-        let abstract_open = self.abstract_open;
-        let notes_open = self.notes_open;
-        let _ = window;
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .ml(px(-8.))
-                            .text_color(pal.text_secondary)
-                            .child(type_menu),
-                    )
-                    .child(
-                        Button::new("open-pdf-top")
-                            .ghost()
-                            .xsmall()
-                            .icon(icon("file-text"))
-                            .tooltip(t!("Open PDF"))
-                            .on_click({
-                                let ws = ws.clone();
-                                move |_, window, cx| {
-                                    if let Some(ws) = ws.upgrade() {
-                                        ws.update(cx, |ws, cx| ws.open_pdfs(&[id], window, cx));
-                                    }
-                                }
-                            }),
-                    ),
-            )
-            .child(
-                self.area_input(Field::Title)
-                    .font_family(SERIF)
-                    .text_size(scaled(18.))
-                    .font_weight(FontWeight::BOLD)
-                    .line_height(scaled(24.))
-                    .text_color(pal.text),
-            )
-            .child(
-                self.area_input(Field::Authors)
-                    .text_size(scaled(12.5))
-                    .line_height(scaled(19.))
-                    .text_color(pal.text_secondary),
-            )
-            .child(
-                div()
-                    .text_color(pal.text_tertiary)
-                    .child(self.line_input(Field::Citekey, true)),
-            )
-            .child(div().h(px(14.)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(section_label(t!("CITATION"), cx))
-                    .child(refresh),
-            )
-            .child(row(t!("Year"), self.line_input(Field::Year, false)))
-            .child(row(t!("Source"), self.line_input(Field::Journal, false)))
-            .when_some(impact, |d, impact| {
-                d.child(row(t!("Impact Factor"), impact))
-            })
-            .child(row(
-                t!("DOI"),
-                div()
-                    .flex()
-                    .flex_1()
-                    .items_center()
-                    .child(self.line_input(Field::Doi, true))
-                    .children(open_doi)
-                    .into_any_element(),
-            ))
-            // One row each, like the fields above: sharing a row squeezed the
-            // values out of sight in a narrow inspector.
-            .child(row(t!("Volume"), self.line_input(Field::Volume, false)))
-            .child(row(t!("Issue"), self.line_input(Field::Issue, false)))
-            .child(row(t!("Pages"), self.line_input(Field::Pages, false)))
-            .when(show_isbn, |d| {
-                d.child(row(t!("ISBN"), self.line_input(Field::Isbn, true)))
-            })
-            .child(div().h(px(14.)))
-            .child(section_label(t!("LIBRARY"), cx))
-            .child(row(
-                t!("Rating"),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Rating::new("rating")
-                            .small()
-                            .color(pal.star)
-                            .max(5)
-                            .value(rating as usize)
-                            .on_click(move |v, _, cx| {
-                                let v = *v as u8;
-                                let new = if v == rating { 0 } else { v };
-                                library.update(cx, |l, cx| {
-                                    l.mutate(cx, |s| s.set_rating(&[id], new));
-                                });
-                            }),
-                    )
-                    .when(rating == 0, |d| {
-                        d.child(
-                            div()
-                                .text_size(scaled(11.))
-                                .text_color(pal.text_tertiary)
-                                .child(t!("Unrated")),
-                        )
-                    })
-                    .into_any_element(),
-            ))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .py_1()
-                    .child(div().pt_1().child(label(t!("Collections"))))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_1()
-                            .flex_1()
-                            .children(coll_chips)
-                            .child(add_collection),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .py_1()
-                    .child(div().pt_1().child(label(t!("Tags"))))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_1()
-                            .flex_1()
-                            .children(tag_chips)
-                            .child(add_tag),
-                    ),
-            )
-            .child(row(t!("PDF"), pdf_line))
-            .child(div().h(px(14.)))
-            .child(section_label(t!("CONTENT"), cx))
-            .child(disclosure(
-                "abstract-toggle",
-                t!("Abstract"),
-                abstract_open,
-                cx.listener(|this, _, _, cx| {
-                    this.abstract_open = !this.abstract_open;
-                    cx.notify();
-                }),
-                cx,
-            ))
-            .when(abstract_open, |d| {
-                d.child(
-                    div().pl_3().child(
-                        self.area_input(Field::Abstract)
-                            .font_family(SERIF)
-                            .text_size(scaled(13.5))
-                            .line_height(scaled(22.))
-                            .text_color(pal.text),
-                    ),
-                )
-            })
-            .child(disclosure(
-                "notes-toggle",
-                t!("Notes"),
-                notes_open,
-                cx.listener(|this, _, _, cx| {
-                    this.notes_open = !this.notes_open;
-                    cx.notify();
-                }),
-                cx,
-            ))
-            .when(notes_open, |d| {
-                d.child(
-                    div().pl_3().child(
-                        self.area_input(Field::Note)
-                            .text_size(scaled(13.))
-                            .line_height(scaled(20.)),
-                    ),
-                )
-            })
-            .into_any_element()
-    }
-
-    fn render_annotations(&mut self, p: &Paper, cx: &mut Context<Self>) -> AnyElement {
-        let pal = palette(cx);
-        self.load_annotations(cx);
-        let id = p.id;
-        let ws = self.workspace.clone();
-        let header = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .pb_3()
-            .border_b_1()
-            .border_color(pal.separator)
-            .child(
-                div()
-                    .font_family(SERIF)
-                    .text_size(scaled(17.))
-                    .font_weight(FontWeight::BOLD)
-                    .line_height(scaled(23.))
-                    .child(p.title.clone()),
-            )
-            .child(
-                div()
-                    .text_size(scaled(12.5))
-                    .text_color(pal.text_secondary)
-                    .child(p.authors_full()),
-            );
-        let refresh = Button::new("refresh-annotations")
-            .ghost()
-            .xsmall()
-            .icon(icon("rotate-cw"))
-            .label(t!("Refresh"))
-            .on_click(move |_, _, cx| {
-                if let Some(ws) = ws.upgrade() {
-                    ws.update(cx, |ws, cx| ws.refresh_annotations(id, cx));
-                }
-            });
-        let empty = |text: &'static str| {
-            div()
-                .py_6()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_2()
-                .text_color(pal.text_tertiary)
-                .child(text)
-        };
-        let body: AnyElement = if p.pdf_path.is_none() {
-            empty(t!("No PDF attached")).into_any_element()
-        } else if self.annotations.is_empty() {
-            empty(t!("No annotations found in this PDF"))
-                .child(refresh)
-                .into_any_element()
-        } else {
-            let cards: Vec<AnyElement> = self
-                .annotations
-                .iter()
-                .enumerate()
-                .map(|(i, (a, image))| {
-                    let color = parse_hex(&a.color).unwrap_or(pal.text_tertiary);
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .py_3()
-                        .border_b_1()
-                        .border_color(pal.separator)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .text_size(scaled(12.))
-                                .child(div().size(px(8.)).rounded_full().bg(color))
-                                .child(
-                                    div()
-                                        .font_family(MONO)
-                                        .text_color(pal.text)
-                                        .child(crate::i18n::t(a.kind.label())),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(MONO)
-                                        .text_color(pal.text_tertiary)
-                                        .child(tf!("– Page {page}", page = a.page_display())),
-                                ),
-                        )
-                        .when(!a.text.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .font_family(SERIF)
-                                    .text_size(scaled(13.5))
-                                    .line_height(scaled(22.))
-                                    .child(a.text.clone()),
-                            )
-                        })
-                        .when_some(image.clone(), |d, image| {
-                            let aspect = png_aspect(image.bytes());
-                            d.child(
-                                div()
-                                    .border_1()
-                                    .border_color(color)
-                                    .rounded(px(3.))
-                                    .overflow_hidden()
-                                    .child(
-                                        img(image.clone())
-                                            .w_full()
-                                            .aspect_ratio(aspect)
-                                            .id(("ann-img", i)),
-                                    ),
-                            )
-                        })
-                        .when(!a.comment.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .pl_3()
-                                    .text_size(scaled(13.))
-                                    .line_height(scaled(20.))
-                                    .text_color(pal.text)
-                                    .child(a.comment.clone()),
-                            )
-                        })
-                        .into_any_element()
-                })
-                .collect();
-            div()
-                .flex()
-                .flex_col()
-                .children(cards)
-                .child(div().pt_2().child(refresh))
-                .into_any_element()
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(header)
-            .child(body)
-            .into_any_element()
-    }
-
-    fn render_multi(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let pal = palette(cx);
-        let n = self.target.len();
-        let ids = self.target.clone();
-        let library = self.library.clone();
-        let ws = self.workspace.clone();
-        div()
-            .pt_10()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_3()
-            .text_color(pal.text_secondary)
-            .child(icon("files").size(px(36.)).text_color(pal.text_tertiary))
-            .child(tf!("{n} papers selected", n = n))
-            .child(
-                Rating::new("multi-rating")
-                    .color(pal.star)
-                    .max(5)
-                    .value(0)
-                    .on_click({
-                        let ids = ids.clone();
-                        move |v, _, cx| {
-                            let ids = ids.clone();
-                            let v = *v as u8;
-                            library.update(cx, |l, cx| {
-                                l.mutate(cx, |s| s.set_rating(&ids, v));
-                            });
-                        }
-                    }),
-            )
-            .child(
-                Button::new("multi-refresh")
-                    .small()
-                    .label(t!("Refresh Metadata"))
-                    .on_click(move |_, window, cx| {
-                        if let Some(ws) = ws.upgrade() {
-                            ws.update(cx, |ws, cx| ws.refresh_metadata(ids.clone(), window, cx));
-                        }
-                    }),
-            )
-            .into_any_element()
-    }
-}
-
-fn disclosure(
-    id: &'static str,
-    title: &'static str,
-    open: bool,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> impl IntoElement {
-    let pal = palette(cx);
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap_1()
-        .py_1()
-        .cursor_pointer()
-        .text_size(scaled(13.))
-        .font_weight(FontWeight::MEDIUM)
-        .child(
-            icon(if open {
-                "chevron-down"
-            } else {
-                "chevron-right"
-            })
-            .size(px(12.))
-            .text_color(pal.text_secondary),
+    fn multi_line(self) -> bool {
+        matches!(
+            self,
+            Field::Title | Field::Authors | Field::Abstract | Field::Note
         )
-        .child(title)
-        .on_click(on_click)
+    }
 }
 
 fn value_of(p: &Paper, f: Field) -> String {
@@ -1082,105 +98,821 @@ fn value_of(p: &Paper, f: Field) -> String {
     }
 }
 
-impl Render for Inspector {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pal = palette(cx);
-        if self.language != crate::i18n::revision() {
-            self.language = crate::i18n::revision();
-            for (field, state) in &self.fields {
-                let text = field.placeholder();
-                match state {
-                    FieldState::Line(s) => {
-                        s.update(cx, |s, cx| s.set_placeholder(text, window, cx))
-                    }
-                    FieldState::Area(s) => {
-                        s.update(cx, |s, cx| s.set_placeholder(text, window, cx))
-                    }
-                }
-            }
+pub struct InspectorState {
+    fields: Vec<TextEdit>,
+    /// The paper and its modification stamp the fields were last filled from.
+    loaded: Option<(PaperId, i64)>,
+    pub tab: usize,
+    abstract_open: bool,
+    notes_open: bool,
+    annotations: Vec<(Annotation, Option<Pixels>)>,
+    annotations_for: Option<(PaperId, Option<i64>, usize, u64)>,
+}
+
+impl Default for InspectorState {
+    fn default() -> Self {
+        Self {
+            fields: Field::ALL.iter().map(|_| TextEdit::new("")).collect(),
+            loaded: None,
+            tab: 0,
+            abstract_open: true,
+            notes_open: true,
+            annotations: Vec::new(),
+            annotations_for: None,
         }
-        self.sync(window, cx);
-        let paper = self.paper(cx);
-        let tab = self.tab;
-        let tabs = div().flex().px_5().children(
-            [t!("Metadata"), t!("Annotations")]
-                .into_iter()
-                .enumerate()
-                .map(|(i, name)| {
-                    let active = i == tab;
-                    div()
-                        .id(("inspector-tab", i))
-                        .flex_1()
-                        .flex()
-                        .justify_center()
-                        .py_2()
-                        .cursor_pointer()
-                        .text_size(scaled(13.))
-                        .font_weight(if active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(if active { pal.text } else { pal.text_secondary })
-                        .border_b_2()
-                        .border_color(if active {
-                            pal.accent
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .child(name)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.tab = i;
-                            cx.notify();
-                        }))
-                }),
-        );
-        let body: AnyElement = match (&paper, self.target.len()) {
-            (Some(p), _) if tab == 0 => self.render_metadata(p, window, cx),
-            (Some(p), _) => self.render_annotations(p, cx),
-            (None, n) if n > 1 => self.render_multi(cx),
-            _ => div()
-                .pt_16()
-                .flex()
-                .justify_center()
-                .text_color(pal.text_tertiary)
-                .child(t!("No Selection"))
-                .into_any_element(),
-        };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(pal.inspector)
-            .border_l_1()
-            .border_color(pal.separator)
-            .child(
-                div()
-                    .h(px(52.))
-                    .flex_none()
-                    .window_control_area(gpui::WindowControlArea::Drag),
-            )
-            .child(tabs)
-            .child(
-                div()
-                    .id("inspector-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_5()
-                    .pt_4()
-                    .pb_8()
-                    .child(body),
-            )
     }
 }
 
-/// Width over height, read from a PNG header.
-fn png_aspect(png: &[u8]) -> f32 {
-    if png.len() < 24 {
-        return 1.5;
+impl InspectorState {
+    fn field(&self, f: Field) -> &TextEdit {
+        &self.fields[f as usize]
     }
-    let w = u32::from_be_bytes([png[16], png[17], png[18], png[19]]) as f32;
-    let h = u32::from_be_bytes([png[20], png[21], png[22], png[23]]) as f32;
-    if h > 0. { w / h } else { 1.5 }
+
+    fn field_mut(&mut self, f: Field) -> &mut TextEdit {
+        &mut self.fields[f as usize]
+    }
+
+    /// Fills the fields from the paper when the selection or the paper
+    /// changed, leaving a field the user is typing in alone; and reads its
+    /// annotations when they changed.
+    pub fn sync(&mut self, store: &Store, selection: &[PaperId]) {
+        let paper = match selection {
+            [id] => store.lib.paper(*id),
+            _ => None,
+        };
+        let Some(p) = paper else {
+            self.loaded = None;
+            self.annotations.clear();
+            self.annotations_for = None;
+            return;
+        };
+        let stamp = (p.id, p.date_modified);
+        if self.loaded != Some(stamp) {
+            let same_paper = self.loaded.is_some_and(|(id, _)| id == p.id);
+            self.loaded = Some(stamp);
+            for f in Field::ALL {
+                let edit = self.field_mut(f);
+                if same_paper && edit.focused {
+                    continue;
+                }
+                let value = value_of(p, f);
+                if edit.text != value {
+                    let focused = edit.focused && same_paper;
+                    *edit = TextEdit::new(value);
+                    edit.focused = focused;
+                }
+            }
+        }
+        let count = store.lib.annotation_counts.get(&p.id).copied().unwrap_or(0);
+        let key = (p.id, p.pdf_mtime, count, store.lib.highlights_revision);
+        if self.annotations_for != Some(key) {
+            self.annotations_for = Some(key);
+            self.annotations = store
+                .annotations(p.id)
+                .into_iter()
+                .map(|a| {
+                    let image = a.image_png.as_deref().and_then(decode_png);
+                    (a, image)
+                })
+                .collect();
+        }
+    }
+}
+
+impl Trellis {
+    fn inspected(&self) -> Option<Paper> {
+        match self.selection.as_slice() {
+            [id] => self.store.lib.paper(*id).cloned(),
+            _ => None,
+        }
+    }
+
+    /// Saves a field the user edited, when it loses focus or Return is
+    /// pressed in a one-line field.
+    fn commit(&mut self, field: Field) {
+        let Some(mut p) = self.inspected() else {
+            return;
+        };
+        let value = self.inspector.field(field).text.clone();
+        if value == value_of(&p, field) {
+            return;
+        }
+        let v = value.trim().to_string();
+        match field {
+            Field::Title => p.title = v.replace('\n', " "),
+            Field::Authors => p.authors = Author::parse_list(&v),
+            Field::Year => {
+                if v.is_empty() {
+                    p.year = None;
+                } else if let Ok(y) = v.parse() {
+                    p.year = Some(y);
+                } else {
+                    *self.inspector.field_mut(field) = TextEdit::new(value_of(&p, field));
+                    return;
+                }
+            }
+            Field::Journal => p.journal = v,
+            Field::Doi => p.doi = trellis_core::identifiers::normalize_doi(&v),
+            Field::Volume => p.volume = v,
+            Field::Issue => p.issue = v,
+            Field::Pages => p.pages = v,
+            Field::Isbn => p.isbn = v.replace(char::is_whitespace, ""),
+            Field::Citekey => p.citekey = v.replace(char::is_whitespace, ""),
+            Field::Abstract => p.abstract_text = v,
+            Field::Note => {
+                let id = p.id;
+                self.mutate(|s| s.set_note(id, value.trim_end(), false));
+                return;
+            }
+        }
+        self.mutate(|s| s.update(&p));
+    }
+
+    fn set_paper_type(&mut self, id: PaperId, t: PaperType) {
+        if let Some(mut p) = self.store.lib.paper(id).cloned() {
+            p.paper_type = t;
+            self.mutate(|s| s.update(&p));
+        }
+    }
+}
+
+fn field_input(s: &Trellis, look: &Look, f: Field, style: TextStyle, ink: Color) -> El {
+    let p = look.p;
+    let mut input = text_input(s.inspector.field(f), style)
+        .key(f.key())
+        .label(f.placeholder())
+        .placeholder(f.placeholder(), p.text_tertiary)
+        .color(ink)
+        .w_full()
+        .shrink()
+        .radius(4.0)
+        .hover(p.hover)
+        .on_edit(move |s: &mut Trellis| s.inspector.field_mut(f))
+        .on_focus_lost(move |s: &mut Trellis, _: &mut Tx| s.commit(f));
+    if f.multi_line() {
+        input = input.wrap();
+        if matches!(f, Field::Abstract | Field::Note) {
+            input = input.return_inserts_newline(true);
+        } else {
+            input = input.on_submit(move |s: &mut Trellis, _: &mut Tx| s.commit(f));
+        }
+    } else {
+        input = input
+            .single_line()
+            .align_y(rune::Align::Center)
+            .on_submit(move |s: &mut Trellis, _: &mut Tx| s.commit(f));
+    }
+    input
+}
+
+fn line(s: &Trellis, look: &Look, f: Field, mono: bool) -> El {
+    let style = if mono {
+        look.ty(12.0, 400.0).mono()
+    } else {
+        look.body()
+    };
+    field_input(s, look, f, style, look.p.text)
+}
+
+fn labelled(look: &Look, label: &str, content: El) -> El {
+    row()
+        .w_full()
+        .min_h(look.px(28.0))
+        .items_center()
+        .child(
+            text(label.to_string())
+                .w(74.0)
+                .font(look.ty(11.0, 400.0))
+                .color(look.p.text_secondary),
+        )
+        .child(el().grow(1.0).shrink().child(content))
+}
+
+fn chip(
+    look: &Look,
+    key: String,
+    label: &str,
+    color: Option<Color>,
+    on_remove: impl Fn(&mut Trellis) + 'static,
+) -> El {
+    let p = look.p;
+    let mut c = row()
+        .key(key.clone())
+        .h(look.px(22.0))
+        .px(8.0)
+        .gap(4.0)
+        .items_center()
+        .radius(6.0)
+        .fill(p.chip);
+    if let Some(color) = color {
+        c = c.child(el().size(7.0, 7.0).radius(3.5).fill(color));
+    }
+    c.child(
+        text(label.to_string())
+            .font(look.ty(12.0, 400.0))
+            .color(p.text),
+    )
+    .child(
+        el().key(format!("{key}-remove"))
+            .role("button")
+            .label(tf!("Remove {name}", name = label))
+            .size(14.0, 14.0)
+            .center()
+            .radius(7.0)
+            .hover(p.hover)
+            .on_press(move |s: &mut Trellis| on_remove(s))
+            .child(icon(&icons::X, 10.0).color(p.text_secondary)),
+    )
+}
+
+fn disclosure(look: &Look, key: &str, title: &str, open: bool, toggle: fn(&mut Trellis)) -> El {
+    let p = look.p;
+    row()
+        .key(key.to_string())
+        .role("button")
+        .label(title.to_string())
+        .expanded(open)
+        .focusable(true)
+        .gap(4.0)
+        .py(4.0)
+        .items_center()
+        .on_press(move |s: &mut Trellis| toggle(s))
+        .child(
+            icon(
+                if open {
+                    &icons::CHEVRON_DOWN
+                } else {
+                    &icons::CHEVRON_RIGHT
+                },
+                12.0,
+            )
+            .color(p.text_secondary),
+        )
+        .child(
+            text(title.to_string())
+                .font(look.ty(13.0, 500.0))
+                .color(p.text),
+        )
+}
+
+fn metadata(s: &Trellis, look: &Look, paper: &Paper) -> El {
+    let p = look.p;
+    let lib = &s.store.lib;
+    let id = paper.id;
+    let dark = p.dark;
+    let kind = paper.paper_type;
+    let type_button = row()
+        .key("paper-type")
+        .role("button")
+        .label(crate::i18n::t(kind.label()))
+        .h(24.0)
+        .px(6.0)
+        .ml(-6.0)
+        .gap(6.0)
+        .items_center()
+        .radius(6.0)
+        .hover(p.hover)
+        .on_press(move |s: &mut Trellis, tx: &mut Tx| type_menu(s, id, "paper-type".into(), tx))
+        .child(icon(type_icon(kind), 14.0).color(type_color(kind, dark)))
+        .child(
+            text(crate::i18n::t(kind.label()).to_uppercase())
+                .font(look.ty(11.0, 600.0))
+                .color(p.text_secondary),
+        );
+    let header = row()
+        .w_full()
+        .items_center()
+        .child(type_button)
+        .child(spacer())
+        .child(icon_button(
+            look,
+            "open-pdf-top",
+            &icons::FILE_TEXT,
+            t!("Open PDF"),
+            move |s, tx| s.open_pdfs(&[id], tx),
+        ));
+    let collections: Vec<El> = lib
+        .collections_of(id)
+        .iter()
+        .map(|c| {
+            let cid = c.id;
+            chip(
+                look,
+                format!("coll-chip-{cid}"),
+                &lib.collection_path(cid),
+                None,
+                move |s| s.set_collection(&[id], cid, false),
+            )
+        })
+        .collect();
+    let tags: Vec<El> = lib
+        .tags_of(id)
+        .iter()
+        .map(|t| {
+            let tid = t.id;
+            chip(
+                look,
+                format!("tag-chip-{tid}"),
+                &t.name,
+                t.color.as_deref().and_then(parse_hex),
+                move |s| s.set_tag(&[id], tid, false),
+            )
+        })
+        .collect();
+    let add = |key: &'static str, menu: fn(&mut Trellis, PaperId, PopupAnchor, &mut Tx)| {
+        icon_button(look, key, &icons::PLUS, t!("Add"), move |s, tx| {
+            menu(s, id, key.into(), tx)
+        })
+    };
+    let rating = paper.rating;
+    let stars =
+        row()
+            .key("rating")
+            .gap(2.0)
+            .items_center()
+            .children((1..=5u8).map(|i| {
+                let on = i <= rating;
+                el().key(format!("star-{i}"))
+                    .role("button")
+                    .label(format!("{i}/5"))
+                    .on_press(move |s: &mut Trellis| {
+                        let new = if i == rating { 0 } else { i };
+                        s.set_rating(&[id], new)
+                    })
+                    .child(
+                        icon(if on { &icons::STAR_FILL } else { &icons::STAR }, 14.0)
+                            .color(if on { p.star } else { p.text_tertiary }),
+                    )
+            }));
+    let stars = if rating == 0 {
+        stars.child(
+            text(t!("Unrated"))
+                .font(look.ty(11.0, 400.0))
+                .color(p.text_tertiary)
+                .ml(6.0),
+        )
+    } else {
+        stars
+    };
+    let pdf_line = match &paper.pdf_path {
+        Some(path) => {
+            let exists = path.is_file();
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let ink = if exists {
+                p.accent_text
+            } else {
+                p.text_tertiary
+            };
+            row()
+                .key("pdf-link")
+                .role("link")
+                .label(name.clone())
+                .gap(4.0)
+                .items_center()
+                .shrink()
+                .on_press(move |s: &mut Trellis, tx: &mut Tx| s.open_pdfs(&[id], tx))
+                .child(icon(&icons::FILE_TEXT, 12.0).color(ink))
+                .child(
+                    text(if exists {
+                        name
+                    } else {
+                        tf!("{name} (missing)", name = name)
+                    })
+                    .font(look.ty(12.0, 400.0))
+                    .color(ink)
+                    .truncate(),
+                )
+        }
+        None => crate::util::button(
+            look,
+            "attach-pdf",
+            t!("Attach PDF…"),
+            false,
+            move |s, tx| s.replace_pdf(id, tx),
+        ),
+    };
+    // The journal's impact, once looked up (see `trellis_core::journals`).
+    let impact = trellis_core::journals::has_impact(paper)
+        .then(|| lib.journals.get(&trellis_core::journals::key(&paper.journal)))
+        .flatten()
+        .and_then(|j| j.impact.map(|v| (trellis_core::journals::format(v), j.name.clone(), j.h_index)))
+        .map(|(value, journal, h_index)| {
+            let tip = format!(
+                "{journal}\n{}",
+                t!("OpenAlex's two-year mean citedness: last year's citations per work the journal published in the two years before. Close to, but not the same as, Clarivate's Journal Impact Factor.")
+            );
+            let mut r = row()
+                .key("impact")
+                .gap(8.0)
+                .items_center()
+                .help(tip)
+                .child(text(value).font(look.body()).color(p.text));
+            if let Some(h) = h_index {
+                r = r.child(
+                    text(tf!("h-index {n}", n = h))
+                        .font(look.ty(11.0, 400.0))
+                        .color(p.text_secondary),
+                );
+            }
+            r
+        });
+    // Books and their chapters are found by ISBN; other papers rarely have one.
+    let show_isbn = !paper.isbn.is_empty()
+        || matches!(
+            kind,
+            PaperType::Book | PaperType::InBook | PaperType::InCollection | PaperType::Proceedings
+        );
+    let mut doi_row = row()
+        .w_full()
+        .items_center()
+        .child(
+            el().grow(1.0)
+                .shrink()
+                .child(line(s, look, Field::Doi, true)),
+        );
+    if !paper.doi.is_empty() {
+        let doi = paper.doi.clone();
+        doi_row = doi_row.child(icon_button(
+            look,
+            "open-doi",
+            &icons::EXTERNAL_LINK,
+            "doi.org",
+            move |_, tx| {
+                let _ = tx.open_url(&format!("https://doi.org/{doi}"));
+            },
+        ));
+    }
+    let gap = || el().h(14.0);
+    let mut c = col()
+        .key("metadata")
+        .w_full()
+        .gap(4.0)
+        .child(header)
+        .child(field_input(
+            s,
+            look,
+            Field::Title,
+            look.ty(18.0, 700.0).lh(look.px(24.0)),
+            p.text,
+        ))
+        .child(field_input(
+            s,
+            look,
+            Field::Authors,
+            look.ty(12.5, 400.0).lh(look.px(19.0)),
+            p.text_secondary,
+        ))
+        .child(field_input(
+            s,
+            look,
+            Field::Citekey,
+            look.ty(12.0, 400.0).mono(),
+            p.text_tertiary,
+        ))
+        .child(gap())
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .child(section_label(look, t!("CITATION")))
+                .child(spacer())
+                .child(icon_button(
+                    look,
+                    "refresh-metadata",
+                    &icons::ROTATE_CW,
+                    t!("Refresh Metadata"),
+                    move |s, _| s.refresh_metadata(vec![id]),
+                )),
+        )
+        .child(labelled(
+            look,
+            t!("Year"),
+            line(s, look, Field::Year, false),
+        ))
+        .child(labelled(
+            look,
+            t!("Source"),
+            line(s, look, Field::Journal, false),
+        ));
+    if let Some(impact) = impact {
+        c = c.child(labelled(look, t!("Impact Factor"), impact));
+    }
+    c = c
+        .child(labelled(look, t!("DOI"), doi_row))
+        // One row each: sharing a row squeezed the values out of sight in a
+        // narrow inspector.
+        .child(labelled(
+            look,
+            t!("Volume"),
+            line(s, look, Field::Volume, false),
+        ))
+        .child(labelled(
+            look,
+            t!("Issue"),
+            line(s, look, Field::Issue, false),
+        ))
+        .child(labelled(
+            look,
+            t!("Pages"),
+            line(s, look, Field::Pages, false),
+        ));
+    if show_isbn {
+        c = c.child(labelled(look, t!("ISBN"), line(s, look, Field::Isbn, true)));
+    }
+    c = c
+        .child(gap())
+        .child(section_label(look, t!("LIBRARY")))
+        .child(labelled(look, t!("Rating"), stars))
+        .child(labelled(
+            look,
+            t!("Collections"),
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(4.0)
+                .children(collections)
+                .child(add("add-coll-to-paper", collections_menu)),
+        ))
+        .child(labelled(
+            look,
+            t!("Tags"),
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(4.0)
+                .children(tags)
+                .child(add("add-tag-to-paper", tags_menu)),
+        ))
+        .child(labelled(look, t!("PDF"), pdf_line))
+        .child(gap())
+        .child(section_label(look, t!("CONTENT")))
+        .child(disclosure(
+            look,
+            "abstract-toggle",
+            t!("Abstract"),
+            s.inspector.abstract_open,
+            |s| s.inspector.abstract_open = !s.inspector.abstract_open,
+        ));
+    if s.inspector.abstract_open {
+        c = c.child(el().w_full().pl(12.0).child(field_input(
+            s,
+            look,
+            Field::Abstract,
+            look.ty(13.5, 400.0).lh(look.px(22.0)),
+            p.text,
+        )));
+    }
+    c = c.child(disclosure(
+        look,
+        "notes-toggle",
+        t!("Notes"),
+        s.inspector.notes_open,
+        |s| s.inspector.notes_open = !s.inspector.notes_open,
+    ));
+    if s.inspector.notes_open {
+        c = c.child(el().w_full().pl(12.0).child(field_input(
+            s,
+            look,
+            Field::Note,
+            look.body().lh(look.px(20.0)),
+            p.text,
+        )));
+    }
+    c
+}
+
+fn type_menu(_: &mut Trellis, id: PaperId, anchor: PopupAnchor, tx: &mut Tx) {
+    let mut menu = PopupMenu::new();
+    for t in PaperType::ALL {
+        menu = menu.item(PopupItem::new(t.label(), crate::i18n::t(t.label())));
+    }
+    tx.popup_menu(menu, anchor, move |s: &mut Trellis, picked, _| {
+        if let Some(t) = picked.and_then(|k| PaperType::ALL.into_iter().find(|t| t.label() == k)) {
+            s.set_paper_type(id, t);
+        }
+    });
+}
+
+fn collections_menu(s: &mut Trellis, id: PaperId, anchor: PopupAnchor, tx: &mut Tx) {
+    let menu = crate::menus::collections_submenu(s, &[id]);
+    tx.popup_menu(menu, anchor, move |s: &mut Trellis, picked, _| {
+        if let Some(picked) = picked {
+            crate::menus::apply_filing(s, &[id], picked);
+        }
+    });
+}
+
+fn tags_menu(s: &mut Trellis, id: PaperId, anchor: PopupAnchor, tx: &mut Tx) {
+    let menu = crate::menus::tags_submenu(s, &[id]);
+    tx.popup_menu(menu, anchor, move |s: &mut Trellis, picked, _| {
+        if let Some(picked) = picked {
+            crate::menus::apply_filing(s, &[id], picked);
+        }
+    });
+}
+
+fn annotations(s: &Trellis, look: &Look, paper: &Paper) -> El {
+    let p = look.p;
+    let id = paper.id;
+    let header = col()
+        .w_full()
+        .gap(4.0)
+        .pb(12.0)
+        .child(
+            text(paper.title.clone())
+                .font(look.ty(17.0, 700.0).lh(look.px(23.0)))
+                .color(p.text)
+                .wrap(),
+        )
+        .child(
+            text(paper.authors_full())
+                .font(look.ty(12.5, 400.0))
+                .color(p.text_secondary)
+                .wrap(),
+        )
+        .child(crate::util::separator(look));
+    let refresh = crate::util::button(
+        look,
+        "refresh-annotations",
+        t!("Refresh"),
+        false,
+        move |s, _| s.refresh_annotations(id),
+    );
+    let empty = |msg: &str| {
+        col().w_full().py(24.0).gap(8.0).items_center().child(
+            text(msg.to_string())
+                .font(look.body())
+                .color(p.text_tertiary),
+        )
+    };
+    let body = if paper.pdf_path.is_none() {
+        empty(t!("No PDF attached"))
+    } else if s.inspector.annotations.is_empty() {
+        empty(t!("No annotations found in this PDF")).child(refresh)
+    } else {
+        let mut cards = col().w_full();
+        for (i, (a, img)) in s.inspector.annotations.iter().enumerate() {
+            let color = parse_hex(&a.color).unwrap_or(p.text_tertiary);
+            let mut card = col()
+                .key(format!("ann-{i}"))
+                .w_full()
+                .gap(4.0)
+                .py(12.0)
+                .child(
+                    row()
+                        .gap(8.0)
+                        .items_center()
+                        .child(el().size(8.0, 8.0).radius(4.0).fill(color))
+                        .child(
+                            text(crate::i18n::t(a.kind.label()))
+                                .font(look.ty(12.0, 400.0).mono())
+                                .color(p.text),
+                        )
+                        .child(
+                            text(tf!("– Page {page}", page = a.page_display()))
+                                .font(look.ty(12.0, 400.0).mono())
+                                .color(p.text_tertiary),
+                        ),
+                );
+            if !a.text.is_empty() {
+                card = card.child(
+                    text(a.text.clone())
+                        .font(look.ty(13.5, 400.0).lh(look.px(22.0)))
+                        .color(p.text)
+                        .wrap(),
+                );
+            }
+            if let Some(img) = img {
+                let (w, h) = img.size();
+                let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+                card = card.child(
+                    el().pixels(img)
+                        .w_full()
+                        .aspect_ratio(w / h.max(1.0))
+                        .radius(3.0)
+                        .border(1.0, color),
+                );
+            }
+            if !a.comment.is_empty() {
+                card = card.child(
+                    text(a.comment.clone())
+                        .font(look.body().lh(look.px(20.0)))
+                        .color(p.text)
+                        .wrap()
+                        .pl(12.0),
+                );
+            }
+            cards = cards.child(card).child(crate::util::separator(look));
+        }
+        cards.child(el().pt(8.0).child(refresh))
+    };
+    col().w_full().gap(8.0).child(header).child(body)
+}
+
+fn multi(look: &Look, ids: &[PaperId]) -> El {
+    let p = look.p;
+    let ids = ids.to_vec();
+    let rate_ids = ids.clone();
+    col()
+        .w_full()
+        .pt(40.0)
+        .gap(12.0)
+        .items_center()
+        .child(icon(&icons::FILES, 36.0).color(p.text_tertiary))
+        .child(
+            text(tf!("{n} papers selected", n = ids.len()))
+                .font(look.body())
+                .color(p.text_secondary),
+        )
+        .child(
+            row()
+                .key("multi-rating")
+                .gap(2.0)
+                .children((1..=5u8).map(move |i| {
+                    let ids = rate_ids.clone();
+                    el().key(format!("mstar-{i}"))
+                        .role("button")
+                        .label(format!("{i}/5"))
+                        .on_press(move |s: &mut Trellis| s.set_rating(&ids, i))
+                        .child(icon(&icons::STAR, 18.0).color(p.star))
+                })),
+        )
+        .child(crate::util::button(
+            look,
+            "multi-refresh",
+            t!("Refresh Metadata"),
+            false,
+            move |s, _| s.refresh_metadata(ids.clone()),
+        ))
+}
+
+pub fn view(s: &Trellis, look: &Look) -> El {
+    let p = look.p;
+    let paper = s.inspected();
+    let tab = s.inspector.tab;
+    let tabs = row().key("inspector-tabs").w_full().px(20.0).children(
+        [t!("Metadata"), t!("Annotations")]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let active = i == tab;
+                col()
+                    .key(format!("inspector-tab-{i}"))
+                    .role("tab")
+                    .label(name)
+                    .checked(active)
+                    .grow(1.0)
+                    .items_center()
+                    .on_press(move |s: &mut Trellis| s.inspector.tab = i)
+                    .child(
+                        text(name)
+                            .font(look.ty(13.0, if active { 600.0 } else { 400.0 }))
+                            .color(if active { p.text } else { p.text_secondary })
+                            .py(8.0),
+                    )
+                    .child(el().w_full().h(2.0).fill(if active {
+                        p.accent
+                    } else {
+                        Color::TRANSPARENT
+                    }))
+            }),
+    );
+    let body = match (&paper, s.selection.len()) {
+        (Some(paper), _) if tab == 0 => metadata(s, look, paper),
+        (Some(paper), _) => annotations(s, look, paper),
+        (None, n) if n > 1 => multi(look, &s.selection),
+        _ => col().w_full().pt(64.0).items_center().child(
+            text(t!("No Selection"))
+                .font(look.body())
+                .color(p.text_tertiary),
+        ),
+    };
+    col()
+        .key("inspector")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(p.inspector)
+        .child(tabs)
+        .child(
+            col()
+                .key("inspector-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(el().w_full().px(20.0).pt(16.0).pb(32.0).child(body)),
+        )
+}
+
+/// A PNG's pixels, for an area annotation's picture.
+fn decode_png(png: &[u8]) -> Option<Pixels> {
+    let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .ok()?
+        .into_rgba8();
+    let (w, h) = img.dimensions();
+    Some(Pixels::from_rgba(w, h, img.into_raw()))
 }

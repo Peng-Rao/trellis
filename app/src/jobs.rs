@@ -1,29 +1,86 @@
-//! Work that leaves the main thread: reading PDFs, asking metadata services,
+//! Work that leaves the UI thread: reading PDFs, asking metadata services,
 //! and the import pipeline that puts the results into the library.
 //!
-//! Blocking calls run on the `blocking` crate's pool and are awaited from GPUI
-//! tasks; nothing here puts a tokio future on GPUI's executor.
+//! Blocking calls run on Rune's task pool (`Trellis::spawn`); each hands its
+//! result back to the UI thread, where it changes the state.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use futures::future::join_all;
-use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
+use rune::{AppHandle, Tx};
 use trellis_core::import::{self, Incoming, Source};
 use trellis_core::metadata;
 use trellis_core::model::{Annotation, CollectionId, PaperId, TagId};
 use trellis_core::store::{AddOutcome, Duplicate};
 
-use crate::pdf_progress::{PdfReporter, PdfStage};
-use crate::util::{notify, notify_error};
-use crate::workspace::{Progress, Workspace};
+use crate::state::{Modal, Progress, Trellis};
 
 /// PDFs read and looked up at once. Each lookup already queries several
 /// services in parallel, so a few at a time keeps within their rate limits.
 const PDF_CONCURRENCY: usize = 4;
 
-/// A paper waiting to be added, with the annotations read from its PDF.
-type Pending = (Incoming, Option<(Vec<Annotation>, Option<i64>)>);
+/// What a PDF being read is doing, for its row over the table.
+#[derive(Clone, Copy, PartialEq)]
+pub enum PdfStage {
+    Opening,
+    Metadata,
+    Pages { done: usize, total: usize },
+}
+
+pub struct PdfRead {
+    pub id: u64,
+    pub filename: String,
+    pub stage: PdfStage,
+}
+
+/// Reports a worker's progress on one PDF back to its row.
+#[derive(Clone)]
+pub struct PdfReporter {
+    handle: Option<AppHandle<Trellis>>,
+    id: u64,
+}
+
+impl PdfReporter {
+    fn send(&self, stage: PdfStage) {
+        let Some(handle) = &self.handle else { return };
+        let id = self.id;
+        handle.update(move |s: &mut Trellis, _: &mut Tx| {
+            if let Some(r) = s.pdf_reads.iter_mut().find(|r| r.id == id) {
+                r.stage = stage;
+            }
+        });
+    }
+}
+
+/// A paper waiting to be added, where it goes, and the annotations read from
+/// its PDF.
+struct Pending {
+    incoming: Incoming,
+    annotations: Option<(Vec<Annotation>, Option<i64>)>,
+    colls: Vec<CollectionId>,
+    tags: Vec<TagId>,
+}
+
+/// An import in progress. More files dropped while it runs join it.
+#[derive(Default)]
+pub struct ImportJob {
+    queue: VecDeque<Pending>,
+    pdfs: VecDeque<(PathBuf, Vec<CollectionId>, Vec<TagId>)>,
+    reading: usize,
+    /// Reference files still being parsed.
+    parsing: usize,
+    /// The paper whose duplicate question is open.
+    asking: Option<Pending>,
+    /// The answer that applies to the rest of the import.
+    remembered: Option<Duplicate>,
+    added: usize,
+    skipped: usize,
+    replaced: usize,
+    last_added: Option<PaperId>,
+    done: usize,
+    total: usize,
+}
 
 struct Processed {
     incoming: Incoming,
@@ -42,7 +99,7 @@ fn process_pdf(path: PathBuf, progress: PdfReporter) -> Processed {
         lookup.isbn = Some(isbn);
     }
     if !lookup.is_empty() {
-        let _ = progress.unbounded_send(PdfStage::Metadata);
+        progress.send(PdfStage::Metadata);
         if let Some(record) = metadata::resolve(&lookup) {
             record.apply(&mut paper, true);
         }
@@ -78,11 +135,11 @@ fn book_isbn(path: &Path) -> Option<String> {
 }
 
 fn read_annotations(path: &Path, progress: &PdfReporter) -> Result<Vec<Annotation>, String> {
-    let _ = progress.unbounded_send(PdfStage::Opening);
+    progress.send(PdfStage::Opening);
     let mut last_update = Instant::now();
     trellis_pdf::annotations_with_progress(path, |done, total| {
         if done == 0 || done == total || last_update.elapsed() >= Duration::from_millis(60) {
-            let _ = progress.unbounded_send(PdfStage::Pages { done, total });
+            progress.send(PdfStage::Pages { done, total });
             last_update = Instant::now();
         }
     })
@@ -96,32 +153,56 @@ fn extract(
     Ok((anns, trellis_pdf::mtime(&path)))
 }
 
-impl Workspace {
-    pub fn import_files_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: true,
-            multiple: true,
-            prompt: Some(t!("Import").into()),
+impl Trellis {
+    /// A row over the table while `path` is read; [`Trellis::end_pdf_read`]
+    /// takes it away.
+    fn begin_pdf_read(&mut self, path: &Path, stage: PdfStage) -> PdfReporter {
+        self.next_pdf_read += 1;
+        let id = self.next_pdf_read;
+        let filename = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        self.pdf_reads.push(PdfRead {
+            id,
+            filename,
+            stage,
         });
-        let task = cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else {
-                return;
-            };
-            this.update_in(cx, |ws, window, cx| ws.import_paths(paths, window, cx))
-                .ok();
-        });
-        self.tasks.push(task);
+        PdfReporter {
+            handle: self.handle.clone(),
+            id,
+        }
     }
 
-    pub fn import_paths(
-        &mut self,
-        paths: Vec<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn end_pdf_read(&mut self, id: u64) {
+        self.pdf_reads.retain(|r| r.id != id);
+    }
+
+    fn set_progress(&mut self, label: &str, done: usize, total: usize) {
+        self.progress = (done < total).then(|| Progress {
+            label: label.to_string(),
+            done,
+            total,
+        });
+    }
+
+    pub fn import_files_prompt(&mut self, tx: &mut Tx) {
+        let options = rune::FileDialogOptions {
+            title: t!("Import").into(),
+            ..Default::default()
+        }
+        .allow_directories(true);
+        tx.open_files(options, |s: &mut Trellis, result, _: &mut Tx| {
+            if let Ok(Some(paths)) = result {
+                s.import_paths(paths);
+            }
+        });
+    }
+
+    pub fn import_paths(&mut self, paths: Vec<PathBuf>) {
         let (colls, tags) = self.inherited();
-        self.import_paths_into(paths, colls, tags, window, cx);
+        self.import_paths_into(paths, colls, tags);
     }
 
     pub fn import_paths_into(
@@ -129,142 +210,303 @@ impl Workspace {
         paths: Vec<PathBuf>,
         colls: Vec<CollectionId>,
         tags: Vec<TagId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
     ) {
         let sources = import::expand(&paths);
         if sources.is_empty() {
-            notify_error(
-                window,
-                cx,
-                t!("Nothing to import: choose PDFs, folders of PDFs, .bib or .ris files."),
-            );
+            self.error(t!(
+                "Nothing to import: choose PDFs, folders of PDFs, .bib or .ris files."
+            ));
             return;
         }
-        let task = cx.spawn_in(window, async move |this, cx| {
-            run_import(this, sources, colls, tags, cx).await;
-        });
-        self.tasks.push(task);
+        let job = self.import.get_or_insert_with(ImportJob::default);
+        let mut refs = Vec::new();
+        for source in sources {
+            match source {
+                Source::Pdf(path) => {
+                    job.total += 1;
+                    job.pdfs.push_back((path, colls.clone(), tags.clone()));
+                }
+                other => {
+                    job.parsing += 1;
+                    refs.push(other);
+                }
+            }
+        }
+        // Reference files parse quickly, and may hold many papers.
+        for other in refs {
+            let (colls, tags) = (colls.clone(), tags.clone());
+            self.spawn(
+                "read reference file",
+                move || import::read_reference_file(&other),
+                move |s, parsed, tx| {
+                    let Some(job) = s.import.as_mut() else { return };
+                    job.parsing -= 1;
+                    match parsed {
+                        Ok(items) => {
+                            job.total += items.len();
+                            job.queue.extend(items.into_iter().map(|incoming| Pending {
+                                incoming,
+                                annotations: None,
+                                colls: colls.clone(),
+                                tags: tags.clone(),
+                            }));
+                        }
+                        Err(e) => s.error(tf!("Could not read file: {e}", e = e)),
+                    }
+                    s.pump_import(tx);
+                },
+            );
+        }
+        self.pump_import_now();
     }
 
-    fn set_progress(&mut self, label: &str, done: usize, total: usize, cx: &mut Context<Self>) {
-        self.progress = (done < total).then(|| Progress {
-            label: label.to_string(),
-            done,
-            total,
-        });
-        cx.notify();
+    /// Starts PDF reads without a `Tx` (the queue of parsed papers waits for
+    /// the next answer to come back).
+    fn pump_import_now(&mut self) {
+        let Some(job) = self.import.as_mut() else {
+            return;
+        };
+        let mut start = Vec::new();
+        while job.reading < PDF_CONCURRENCY
+            && let Some(next) = job.pdfs.pop_front()
+        {
+            job.reading += 1;
+            start.push(next);
+        }
+        let (done, total) = (job.done, job.total);
+        self.set_progress(t!("Importing"), done, total.max(done + 1));
+        for (path, colls, tags) in start {
+            let progress = self.begin_pdf_read(&path, PdfStage::Opening);
+            let read_id = progress.id;
+            self.spawn(
+                "import pdf",
+                move || process_pdf(path, progress),
+                move |s, p, tx| {
+                    s.end_pdf_read(read_id);
+                    let Some(job) = s.import.as_mut() else { return };
+                    job.reading -= 1;
+                    job.queue.push_back(Pending {
+                        incoming: p.incoming,
+                        annotations: Some((p.annotations, p.mtime)),
+                        colls,
+                        tags,
+                    });
+                    s.pump_import(tx);
+                },
+            );
+        }
+    }
+
+    /// Adds what is ready, asks about the first duplicate that needs an
+    /// answer, starts more PDF reads, and finishes when nothing is left.
+    pub fn pump_import(&mut self, tx: &mut Tx) {
+        loop {
+            let Some(job) = self.import.as_mut() else {
+                return;
+            };
+            if job.asking.is_some() {
+                return;
+            }
+            let Some(pending) = job.queue.pop_front() else {
+                break;
+            };
+            let remembered = job.remembered;
+            let duplicate = import::find_duplicate(&self.store.lib, &pending.incoming.paper)
+                .map(|d| d.title.clone());
+            let policy = match (duplicate, remembered) {
+                (None, _) => Duplicate::Skip,
+                (Some(_), Some(choice)) => choice,
+                (Some(title), None) => {
+                    if let Some(job) = self.import.as_mut() {
+                        job.asking = Some(pending);
+                    }
+                    self.modal = Some(Modal::Duplicate { title, all: false });
+                    return;
+                }
+            };
+            self.add_pending(pending, policy);
+        }
+        self.pump_import_now();
+        let Some(job) = self.import.as_ref() else {
+            return;
+        };
+        if job.reading > 0 || job.parsing > 0 || !job.pdfs.is_empty() {
+            return;
+        }
+        let job = self.import.take().unwrap_or_default();
+        self.progress = None;
+        if let (Some(id), 1) = (job.last_added, job.added + job.replaced) {
+            self.select_paper(id, tx);
+        }
+        let mut parts = vec![if job.added == 1 {
+            t!("Imported 1 paper").to_string()
+        } else {
+            tf!("Imported {n} papers", n = job.added)
+        }];
+        if job.replaced > 0 {
+            parts.push(tf!("replaced {n}", n = job.replaced));
+        }
+        if job.skipped > 0 {
+            parts.push(if job.skipped == 1 {
+                t!("skipped 1 duplicate").to_string()
+            } else {
+                tf!("skipped {n} duplicates", n = job.skipped)
+            });
+        }
+        self.notify(parts.join(t!(", ")));
+    }
+
+    /// The user's answer to the duplicate question.
+    pub fn answer_duplicate(&mut self, choice: Duplicate, all: bool, tx: &mut Tx) {
+        self.modal = None;
+        let Some(job) = self.import.as_mut() else {
+            return;
+        };
+        if all {
+            job.remembered = Some(choice);
+        }
+        if let Some(pending) = job.asking.take() {
+            self.add_pending(pending, choice);
+        }
+        self.pump_import(tx);
+    }
+
+    fn add_pending(&mut self, pending: Pending, policy: Duplicate) {
+        let Pending {
+            incoming,
+            annotations,
+            colls,
+            tags,
+        } = pending;
+        let outcome = self.add_incoming(incoming, &colls, &tags, policy);
+        if let Some(outcome) = &outcome {
+            let id = outcome.id();
+            if let Some((anns, mtime)) = &annotations
+                && !matches!(outcome, AddOutcome::Skipped(_))
+            {
+                self.mutate(|s| s.set_annotations(id, anns, *mtime));
+                if matches!(outcome, AddOutcome::Added(_)) {
+                    self.place_pdf(id);
+                }
+            }
+        }
+        let Some(job) = self.import.as_mut() else {
+            return;
+        };
+        job.done += 1;
+        match outcome {
+            Some(AddOutcome::Added(id)) => {
+                job.added += 1;
+                job.last_added = Some(id);
+            }
+            Some(AddOutcome::Replaced(id)) => {
+                job.replaced += 1;
+                job.last_added = Some(id);
+            }
+            Some(AddOutcome::Skipped(_)) => job.skipped += 1,
+            None => {}
+        }
+        let (done, total) = (job.done, job.total);
+        self.set_progress(t!("Importing"), done, total);
     }
 
     /// Re-reads metadata for papers, keeping their curated fields.
-    pub fn refresh_metadata(
-        &mut self,
-        ids: Vec<PaperId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let papers: Vec<_> = {
-            let lib = &self.library.read(cx).store.lib;
-            ids.iter()
-                .filter_map(|id| lib.paper(*id).cloned())
-                .collect()
-        };
+    pub fn refresh_metadata(&mut self, ids: Vec<PaperId>) {
+        let papers = self.papers(&ids);
         if papers.is_empty() {
             return;
         }
         let total = papers.len();
-        self.set_progress(t!("Fetching metadata"), 0, total, cx);
-        let task = cx.spawn_in(window, async move |this, cx| {
-            let mut done = 0;
-            let mut failed = 0;
-            for chunk in papers.chunks(PDF_CONCURRENCY) {
-                let Ok(jobs) = this.update(cx, |ws, cx| {
-                    chunk
-                        .iter()
-                        .cloned()
-                        .map(|p| {
-                            let pdf =
-                                p.pdf_path
-                                    .clone()
-                                    .filter(|path| path.is_file())
-                                    .map(|path| {
-                                        let progress =
-                                            ws.begin_pdf_read(&path, PdfStage::Metadata, cx);
-                                        (path, progress)
-                                    });
-                            blocking::unblock(move || {
-                                let record = metadata::resolve(&metadata::lookup_for(&p));
-                                let anns =
-                                    pdf.and_then(|(path, progress)| extract(path, &progress).ok());
-                                (p, record, anns)
-                            })
-                        })
-                        .collect::<Vec<_>>()
-                }) else {
-                    return;
-                };
-                let results = join_all(jobs).await;
-                let ok = this.update(cx, |ws, cx| {
-                    for (mut p, record, anns) in results {
-                        done += 1;
-                        match record {
-                            Some(r) => {
-                                let citekey = p.citekey.clone();
-                                r.apply(&mut p, true);
-                                p.citekey = citekey;
-                                ws.library.update(cx, |l, cx| {
-                                    l.mutate(cx, |s| s.update(&p));
-                                });
-                            }
-                            None => failed += 1,
-                        }
-                        if let Some((anns, mtime)) = anns {
-                            ws.library.update(cx, |l, cx| {
-                                l.mutate(cx, |s| s.set_annotations(p.id, &anns, mtime));
-                            });
-                        }
-                    }
-                    ws.set_progress(t!("Fetching metadata"), done, total, cx);
-                });
-                if ok.is_err() {
-                    return;
-                }
-            }
-            this.update_in(cx, |ws, window, cx| {
-                ws.progress = None;
-                if failed == 0 {
-                    notify(
-                        window,
-                        cx,
-                        if total == 1 {
-                            t!("Refreshed 1 paper").to_string()
-                        } else {
-                            tf!("Refreshed {n} papers", n = total)
-                        },
-                    );
-                } else {
-                    notify_error(
-                        window,
-                        cx,
-                        tf!(
-                            "No metadata found for {failed} of {total} papers.",
-                            failed = failed,
-                            total = total
-                        ),
-                    );
-                }
-                cx.notify();
-            })
-            .ok();
+        self.refresh = Some(RefreshJob {
+            queue: papers.into(),
+            running: 0,
+            done: 0,
+            failed: 0,
+            total,
         });
-        self.tasks.push(task);
+        self.set_progress(t!("Fetching metadata"), 0, total);
+        self.pump_refresh();
+    }
+
+    fn pump_refresh(&mut self) {
+        let Some(job) = self.refresh.as_mut() else {
+            return;
+        };
+        let mut start = Vec::new();
+        while job.running < PDF_CONCURRENCY
+            && let Some(p) = job.queue.pop_front()
+        {
+            job.running += 1;
+            start.push(p);
+        }
+        if start.is_empty() && job.running == 0 {
+            let job = self.refresh.take().unwrap_or_else(|| unreachable!());
+            self.progress = None;
+            if job.failed == 0 {
+                self.notify(if job.total == 1 {
+                    t!("Refreshed 1 paper").to_string()
+                } else {
+                    tf!("Refreshed {n} papers", n = job.total)
+                });
+            } else {
+                self.error(tf!(
+                    "No metadata found for {failed} of {total} papers.",
+                    failed = job.failed,
+                    total = job.total
+                ));
+            }
+            return;
+        }
+        for p in start {
+            let pdf = p
+                .pdf_path
+                .clone()
+                .filter(|path| path.is_file())
+                .map(|path| {
+                    let progress = self.begin_pdf_read(&path, PdfStage::Metadata);
+                    (path, progress)
+                });
+            let read_id = pdf.as_ref().map(|(_, r)| r.id);
+            self.spawn(
+                "refresh metadata",
+                move || {
+                    let record = metadata::resolve(&metadata::lookup_for(&p));
+                    let anns = pdf.and_then(|(path, progress)| extract(path, &progress).ok());
+                    (p, record, anns)
+                },
+                move |s, (mut p, record, anns), _| {
+                    if let Some(id) = read_id {
+                        s.end_pdf_read(id);
+                    }
+                    let found = record.is_some();
+                    if let Some(r) = record {
+                        let citekey = p.citekey.clone();
+                        r.apply(&mut p, true);
+                        p.citekey = citekey;
+                        s.mutate(|st| st.update(&p));
+                    }
+                    if let Some((anns, mtime)) = anns {
+                        s.mutate(|st| st.set_annotations(p.id, &anns, mtime));
+                    }
+                    let Some(job) = s.refresh.as_mut() else {
+                        return;
+                    };
+                    job.running -= 1;
+                    job.done += 1;
+                    if !found {
+                        job.failed += 1;
+                    }
+                    let (done, total) = (job.done, job.total);
+                    s.set_progress(t!("Fetching metadata"), done, total);
+                    s.pump_refresh();
+                },
+            );
+        }
     }
 
     /// Re-reads a paper's annotations from its PDF.
-    pub fn refresh_annotations(&mut self, id: PaperId, cx: &mut Context<Self>) {
+    pub fn refresh_annotations(&mut self, id: PaperId) {
         let Some(path) = self
-            .library
-            .read(cx)
             .store
             .lib
             .paper(id)
@@ -273,30 +515,33 @@ impl Workspace {
         else {
             return;
         };
-        // Selecting or opening a paper re-reads it in the background; it is quick,
-        // so it shows no progress row.
-        let (progress, _) = futures::channel::mpsc::unbounded();
-        let task = cx.spawn(async move |this, cx| {
-            let result = blocking::unblock(move || extract(path, &progress)).await;
-            this.update(cx, |ws, cx| match result {
-                Ok((anns, mtime)) => {
-                    ws.library.update(cx, |l, cx| {
-                        l.mutate(cx, |s| s.set_annotations(id, &anns, mtime));
-                    });
+        if !self.annotations_reading.insert(id) {
+            return;
+        }
+        // Selecting or opening a paper re-reads it in the background; it is
+        // quick, so it shows no progress row.
+        let quiet = PdfReporter {
+            handle: None,
+            id: 0,
+        };
+        self.spawn(
+            "read annotations",
+            move || extract(path, &quiet),
+            move |s, result, _| {
+                s.annotations_reading.remove(&id);
+                match result {
+                    Ok((anns, mtime)) => {
+                        s.mutate(|st| st.set_annotations(id, &anns, mtime));
+                    }
+                    Err(e) => tracing::warn!("annotation extraction failed: {e}"),
                 }
-                Err(e) => tracing::warn!("annotation extraction failed: {e}"),
-            })
-            .ok();
-        });
-        self.tasks.retain(|t| !t.is_ready());
-        self.tasks.push(task);
+            },
+        );
     }
 
     /// Reads annotations again only when the PDF changed since the last read.
-    pub fn refresh_annotations_if_stale(&mut self, id: PaperId, cx: &mut Context<Self>) {
+    pub fn refresh_annotations_if_stale(&mut self, id: PaperId) {
         let stale = self
-            .library
-            .read(cx)
             .store
             .lib
             .paper(id)
@@ -307,37 +552,29 @@ impl Workspace {
             })
             .is_some_and(|(disk, seen)| disk.is_some() && disk != seen);
         if stale {
-            self.refresh_annotations(id, cx);
+            self.refresh_annotations(id);
         }
     }
 
-    /// Adds one incoming paper, asking about duplicates unless a choice was
-    /// already made for the whole batch.
+    /// Adds one incoming paper with `policy` for a duplicate.
     pub(crate) fn add_incoming(
         &mut self,
         incoming: Incoming,
         colls: &[CollectionId],
         tags: &[TagId],
         policy: Duplicate,
-        cx: &mut Context<Self>,
     ) -> Option<AddOutcome> {
-        let colls = colls.to_vec();
-        let tags = tags.to_vec();
-        self.library.update(cx, |l, cx| {
-            l.mutate(cx, |s| s.add(incoming, &colls, &tags, policy))
-        })
+        self.mutate(|s| s.add(incoming, colls, tags, policy))
     }
 
     /// After a PDF paper is added: organize or rename its file as configured.
-    fn place_pdf(&mut self, id: PaperId, cx: &mut Context<Self>) {
-        let (general, paper) = {
-            let store = &self.library.read(cx).store;
-            (store.settings.general.clone(), store.lib.paper(id).cloned())
+    fn place_pdf(&mut self, id: PaperId) {
+        let general = self.store.settings.general.clone();
+        let Some(mut p) = self.store.lib.paper(id).cloned() else {
+            return;
         };
-        let Some(mut p) = paper else { return };
         let moved = if general.organize_on_import && general.organize_dir.is_some() {
-            let lib = &self.library.read(cx).store.lib;
-            trellis_core::files::organize(&p, lib, &general)
+            trellis_core::files::organize(&p, &self.store.lib, &general)
         } else if general.rename_on_import {
             trellis_core::files::rename(&p, &general.rename_template)
         } else {
@@ -346,264 +583,132 @@ impl Workspace {
         match moved {
             Ok(path) => {
                 p.pdf_path = Some(path);
-                self.library.update(cx, |l, cx| {
-                    l.mutate(cx, |s| s.update(&p));
-                });
+                self.mutate(|s| s.update(&p));
             }
             Err(e) => tracing::warn!("could not place the imported PDF: {e}"),
         }
     }
-}
 
-/// Asks whether to skip or replace a duplicate. Returns the choice and
-/// whether it applies to the rest of the batch.
-async fn ask_duplicate(
-    this: &WeakEntity<Workspace>,
-    title: String,
-    cx: &mut AsyncWindowContext,
-) -> (Duplicate, bool) {
-    let (tx, rx) = futures::channel::oneshot::channel();
-    let shown = this.update_in(cx, move |_, window, cx| {
-        crate::dialogs::duplicate_dialog(window, cx, title, tx);
-    });
-    if shown.is_err() {
-        return (Duplicate::Skip, true);
-    }
-    rx.await.unwrap_or((Duplicate::Skip, false))
-}
-
-async fn run_import(
-    this: WeakEntity<Workspace>,
-    sources: Vec<Source>,
-    colls: Vec<CollectionId>,
-    tags: Vec<TagId>,
-    cx: &mut AsyncWindowContext,
-) {
-    let mut remembered: Option<Duplicate> = None;
-    let mut added = 0usize;
-    let mut skipped = 0usize;
-    let mut replaced = 0usize;
-    let mut last_added: Option<PaperId> = None;
-
-    // Reference files first: they parse quickly and may be large.
-    let refs: Vec<Source> = sources
-        .iter()
-        .filter(|s| !matches!(s, Source::Pdf(_)))
-        .cloned()
-        .collect();
-    let pdfs: Vec<PathBuf> = sources
-        .iter()
-        .filter_map(|s| match s {
-            Source::Pdf(p) => Some(p.clone()),
-            _ => None,
-        })
-        .collect();
-
-    let mut incoming: Vec<Pending> = Vec::new();
-    for source in refs {
-        let parsed = blocking::unblock(move || import::read_reference_file(&source)).await;
-        match parsed {
-            Ok(items) => incoming.extend(items.into_iter().map(|i| (i, None))),
-            Err(e) => {
-                this.update_in(cx, |_, window, cx| {
-                    notify_error(window, cx, tf!("Could not read file: {e}", e = e))
-                })
-                .ok();
-            }
+    /// Looks an identifier up and adds the paper it names.
+    pub fn add_identifier(&mut self, text: String) {
+        let text = text.trim().to_string();
+        let lookup = metadata::Lookup {
+            doi: trellis_core::identifiers::find_doi(&text)
+                .or_else(|| text.starts_with("10.").then(|| text.clone())),
+            arxiv: trellis_core::identifiers::find_arxiv(&format!("arXiv:{text}"))
+                .filter(|_| !text.starts_with("10.")),
+            isbn: trellis_core::identifiers::valid_isbn(&text)
+                .then(|| text.chars().filter(|c| c.is_ascii_alphanumeric()).collect()),
+            title: None,
+            author: None,
+            text: None,
+        };
+        if lookup.is_empty() {
+            self.error(t!("Enter a DOI (10.xxxx/…), an arXiv id or an ISBN."));
+            return;
         }
-    }
-
-    let total = incoming.len() + pdfs.len();
-    let mut done = 0usize;
-    if this
-        .update(cx, |ws, cx| ws.set_progress(t!("Importing"), 0, total, cx))
-        .is_err()
-    {
-        return;
-    }
-
-    let mut pending_pdfs = pdfs.into_iter().peekable();
-    let mut queue = incoming.into_iter();
-    loop {
-        // Drain parsed references, then read the next batch of PDFs.
-        let batch: Vec<Pending> = {
-            let refs: Vec<_> = queue.by_ref().collect();
-            if !refs.is_empty() {
-                refs
-            } else if pending_pdfs.peek().is_some() {
-                let Ok(jobs) = this.update(cx, |ws, cx| {
-                    pending_pdfs
-                        .by_ref()
-                        .take(PDF_CONCURRENCY)
-                        .map(|path| {
-                            let progress = ws.begin_pdf_read(&path, PdfStage::Opening, cx);
-                            blocking::unblock(move || process_pdf(path, progress))
-                        })
-                        .collect::<Vec<_>>()
-                }) else {
+        let (colls, tags) = self.inherited();
+        self.set_progress(t!("Fetching metadata"), 0, 1);
+        self.spawn(
+            "add identifier",
+            move || metadata::resolve(&lookup),
+            move |s, record, tx| {
+                s.progress = None;
+                let Some(record) = record else {
+                    s.error(t!("No metadata found for that identifier."));
                     return;
                 };
-                join_all(jobs)
-                    .await
-                    .into_iter()
-                    .map(|p| (p.incoming, Some((p.annotations, p.mtime))))
-                    .collect()
-            } else {
-                break;
-            }
-        };
-
-        for (inc, anns) in batch {
-            done += 1;
-            let duplicate_title = this
-                .update(cx, |ws, cx| {
-                    let lib = &ws.library.read(cx).store.lib;
-                    import::find_duplicate(lib, &inc.paper).map(|d| d.title.clone())
-                })
-                .ok()
-                .flatten();
-            let policy = match (duplicate_title, remembered) {
-                (None, _) => Duplicate::Skip,
-                (Some(_), Some(choice)) => choice,
-                (Some(title), None) => {
-                    let (choice, all) = ask_duplicate(&this, title, cx).await;
-                    if all {
-                        remembered = Some(choice);
-                    }
-                    choice
-                }
-            };
-            let result = this.update(cx, |ws, cx| {
-                let outcome = ws.add_incoming(inc, &colls, &tags, policy, cx);
-                if let Some(outcome) = &outcome {
-                    let id = outcome.id();
-                    if let Some((anns, mtime)) = &anns
-                        && !matches!(outcome, AddOutcome::Skipped(_))
-                    {
-                        ws.library.update(cx, |l, cx| {
-                            l.mutate(cx, |s| s.set_annotations(id, anns, *mtime));
-                        });
-                        if matches!(outcome, AddOutcome::Added(_)) {
-                            ws.place_pdf(id, cx);
-                        }
-                    }
-                }
-                ws.set_progress(t!("Importing"), done, total, cx);
-                outcome
-            });
-            match result {
-                Ok(Some(AddOutcome::Added(id))) => {
-                    added += 1;
-                    last_added = Some(id);
-                }
-                Ok(Some(AddOutcome::Replaced(id))) => {
-                    replaced += 1;
-                    last_added = Some(id);
-                }
-                Ok(Some(AddOutcome::Skipped(_))) => skipped += 1,
-                Ok(None) => {}
-                Err(_) => return,
-            }
-        }
+                let mut paper = trellis_core::model::Paper::new(record.title.clone());
+                record.apply(&mut paper, true);
+                let pending = Pending {
+                    incoming: Incoming {
+                        paper,
+                        tags: Vec::new(),
+                    },
+                    annotations: None,
+                    colls,
+                    tags,
+                };
+                // Through the import queue, so a duplicate is asked about.
+                let job = s.import.get_or_insert_with(ImportJob::default);
+                job.total += 1;
+                job.queue.push_back(pending);
+                s.pump_import(tx);
+            },
+        );
     }
-
-    this.update_in(cx, |ws, window, cx| {
-        ws.progress = None;
-        if let (Some(id), 1) = (last_added, added + replaced) {
-            ws.select_paper(id, cx);
-        }
-        let mut parts = vec![if added == 1 {
-            t!("Imported 1 paper").to_string()
-        } else {
-            tf!("Imported {n} papers", n = added)
-        }];
-        if replaced > 0 {
-            parts.push(tf!("replaced {n}", n = replaced));
-        }
-        if skipped > 0 {
-            parts.push(if skipped == 1 {
-                t!("skipped 1 duplicate").to_string()
-            } else {
-                tf!("skipped {n} duplicates", n = skipped)
-            });
-        }
-        notify(window, cx, parts.join(t!(", ")));
-        cx.notify();
-    })
-    .ok();
 }
 
-/// Looks an identifier up and adds the paper it names.
-pub fn add_identifier(
-    text: String,
-    ws: &mut Workspace,
-    window: &mut Window,
-    cx: &mut Context<Workspace>,
-) {
-    let text = text.trim().to_string();
-    let lookup = metadata::Lookup {
-        doi: trellis_core::identifiers::find_doi(&text)
-            .or_else(|| text.starts_with("10.").then(|| text.clone())),
-        arxiv: trellis_core::identifiers::find_arxiv(&format!("arXiv:{text}"))
-            .filter(|_| !text.starts_with("10.")),
-        isbn: trellis_core::identifiers::valid_isbn(&text)
-            .then(|| text.chars().filter(|c| c.is_ascii_alphanumeric()).collect()),
-        title: None,
-        author: None,
-        text: None,
-    };
-    if lookup.is_empty() {
-        notify_error(
-            window,
-            cx,
-            t!("Enter a DOI (10.xxxx/…), an arXiv id or an ISBN."),
+/// A metadata refresh in progress.
+pub struct RefreshJob {
+    queue: VecDeque<trellis_core::model::Paper>,
+    running: usize,
+    done: usize,
+    failed: usize,
+    total: usize,
+}
+
+/// The PDFs being read, floating over the foot of the table.
+pub fn pdf_reads_view(s: &Trellis, look: &crate::theme::Look) -> rune::El {
+    use rune::{col, row, text};
+    let p = look.p;
+    let mut list = col()
+        .key("pdf-reads")
+        .w_full()
+        .max_h(144.0)
+        .py(4.0)
+        .scroll(rune::ScrollSpec::default());
+    for r in &s.pdf_reads {
+        let (status, fraction) = match r.stage {
+            PdfStage::Opening => (t!("Reading PDF").to_string(), None),
+            PdfStage::Metadata => (t!("Fetching metadata").to_string(), None),
+            PdfStage::Pages { done, total } => (
+                tf!("{done}/{total} pages", done = done, total = total),
+                Some(if total == 0 {
+                    1.0
+                } else {
+                    done as f32 / total as f32
+                }),
+            ),
+        };
+        list = list.child(
+            col()
+                .key(format!("pdf-read-{}", r.id))
+                .w_full()
+                .px(16.0)
+                .py(4.0)
+                .gap(4.0)
+                .label(tf!("Processing {file}", file = r.filename))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            text(r.filename.clone())
+                                .font(look.ty(11.0, 400.0))
+                                .color(p.text)
+                                .truncate()
+                                .shrink()
+                                .grow(1.0),
+                        )
+                        .child(
+                            text(status)
+                                .font(look.ty(11.0, 400.0))
+                                .color(p.text_secondary),
+                        ),
+                )
+                .child(crate::util::progress_bar(
+                    fraction.unwrap_or(0.0),
+                    p.separator,
+                    p.accent,
+                    3.0,
+                )),
         );
-        return;
     }
-    let (colls, tags) = ws.inherited();
-    ws.set_progress(t!("Fetching metadata"), 0, 1, cx);
-    let task = cx.spawn_in(window, async move |this, cx| {
-        let record = blocking::unblock(move || metadata::resolve(&lookup)).await;
-        let Some(record) = record else {
-            this.update_in(cx, |ws, window, cx| {
-                ws.progress = None;
-                notify_error(window, cx, t!("No metadata found for that identifier."));
-                cx.notify();
-            })
-            .ok();
-            return;
-        };
-        let mut paper = trellis_core::model::Paper::new(record.title.clone());
-        record.apply(&mut paper, true);
-        let inc = Incoming {
-            paper,
-            tags: Vec::new(),
-        };
-        let duplicate = this
-            .update(cx, |ws, cx| {
-                import::find_duplicate(&ws.library.read(cx).store.lib, &inc.paper)
-                    .map(|d| d.title.clone())
-            })
-            .ok()
-            .flatten();
-        let policy = match duplicate {
-            Some(title) => ask_duplicate(&this, title, cx).await.0,
-            None => Duplicate::Skip,
-        };
-        this.update_in(cx, |ws, window, cx| {
-            ws.progress = None;
-            if let Some(outcome) = ws.add_incoming(inc, &colls, &tags, policy, cx) {
-                ws.select_paper(outcome.id(), cx);
-                let msg = match outcome {
-                    AddOutcome::Added(_) => t!("Added"),
-                    AddOutcome::Replaced(_) => t!("Replaced the existing paper"),
-                    AddOutcome::Skipped(_) => t!("Already in your library"),
-                };
-                notify(window, cx, msg);
-            }
-            cx.notify();
-        })
-        .ok();
-    });
-    ws.tasks.push(task);
+    rune::el().w_full().px(12.0).pb(12.0).child(
+        list.radius(10.0)
+            .fill(p.capsule)
+            .border(1.0, p.separator)
+            .shadow(4.0, 16.0, rune::Color::BLACK.alpha(0.15)),
+    )
 }
