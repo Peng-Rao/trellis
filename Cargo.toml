@@ -4,7 +4,7 @@ members = ["crates/core", "crates/pdf", "crates/pdfdoc", "crates/reader", "crate
 default-members = ["app", "crates/cli"]
 
 [workspace.package]
-version = "0.2.3"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 publish = false

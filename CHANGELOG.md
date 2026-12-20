@@ -3,7 +3,7 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-20
 
 ### Changed
 - PDFs are read and rendered by [hayro](https://github.com/LaurenzV/hayro), a PDF engine written in Rust, instead of Google's PDFium. Trellis no longer ships a PDF library beside the app, and the reader draws several pages at once instead of one after another.
@@ -15,6 +15,16 @@ All notable changes to Trellis are recorded here. Versions follow
 - Dragging papers onto collections and tags, and reordering collections and tags by dragging, for now. Use a paper's context menu or the inspector to file it.
 - Quick Look. Press <kbd>Return</kbd> to read a paper in a tab instead; the Space key no longer does anything in the paper list.
 - Returning memory to the system right after a PDF tab closes. macOS and Linux now keep freed memory cached for reuse, so Activity Monitor may show Trellis using more memory after closing large PDFs; the system reclaims it when it needs it.
+
+### Download
+
+| Platform | Installer | Archive |
+| --- | --- | --- |
+| macOS 14+ (Apple silicon) | `Trellis-0.3.0-macos-arm64.dmg`: open it and drag Trellis to Applications | `Trellis-0.3.0-macos-arm64.zip` |
+| Linux x64 (Debian, Ubuntu) | `trellis_0.3.0_amd64.deb`: `sudo apt install ./trellis_0.3.0_amd64.deb` | `Trellis-0.3.0-linux-x64.tar.gz` |
+| Windows 10/11 x64 | `Trellis-0.3.0-windows-x64-setup.exe` | `Trellis-0.3.0-windows-x64.zip` |
+
+The builds are not code-signed yet: on macOS, right-click Trellis and choose **Open** the first time; on Windows, choose **More info → Run anyway** in SmartScreen. `SHA256SUMS.txt` lists every file's checksum.
 
 ## [0.2.3] - 2026-12-14
 

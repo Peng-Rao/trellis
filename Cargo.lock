@@ -2497,7 +2497,7 @@ dependencies = [
 
 [[package]]
 name = "trellis-app"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "image",
@@ -2517,7 +2517,7 @@ dependencies = [
 
 [[package]]
 name = "trellis-cli"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "trellis-core",
@@ -2527,7 +2527,7 @@ dependencies = [
 
 [[package]]
 name = "trellis-core"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "deunicode",
@@ -2550,7 +2550,7 @@ dependencies = [
 
 [[package]]
 name = "trellis-pdf"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "image",
  "tempfile",
@@ -2560,14 +2560,14 @@ dependencies = [
 
 [[package]]
 name = "trellis-pdfdoc"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "hayro",
 ]
 
 [[package]]
 name = "trellis-reader"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "rune",
  "tracing",
