@@ -8,7 +8,7 @@ All notable changes to Trellis are recorded here. Versions follow
 ### Changed
 - PDFs are read and rendered by [hayro](https://github.com/LaurenzV/hayro), a PDF engine written in Rust, instead of Google's PDFium. Trellis no longer ships a PDF library beside the app, and the reader draws several pages at once instead of one after another.
 - The interface runs on [Rune](https://github.com/anomalyco/rune), a GPU-rendered Rust UI framework. Menus and context menus are the system's own, and the Settings and Help windows share the library window's state, so a change in one shows at once in the other. Building Trellis now needs Rust 1.100 or later.
-- The PDF reader is rebuilt on Rune. On macOS pages are drawn by the system (CoreGraphics); text selects and copies like any text in the app; selecting text offers highlight colours, Add Note and Copy in the reader's toolbar; a highlight under the pointer lights up before you click it. The reader keeps only the pages near the view and holds each PDF in memory once, so long PDFs use much less memory.
+- The PDF reader is rebuilt on Rune. On macOS pages are drawn by the system (CoreGraphics); text selects and copies like any text in the app; selecting text offers highlight colours, Add Note and Copy in a bar floating just above it; a highlight under the pointer lights up before you click it. The reader keeps only the pages near the view and holds each PDF in memory once, so long PDFs use much less memory.
 - Trellis is safe Rust throughout: every part of it forbids `unsafe` code.
 
 ### Removed

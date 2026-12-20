@@ -85,12 +85,12 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/selection-menu.png" alt="Selecting text shows highlight colours, Add Note and Copy in the reader's toolbar"></td>
+    <td><img src="docs/screenshots/selection-menu.png" alt="Selecting text shows highlight colours, Add Note and Copy in a bar floating over it"></td>
     <td><img src="docs/screenshots/highlight-note.png" alt="A highlight's note being written"></td>
   </tr>
 </table>
 
-- Select text, or double-click a word, and the reader's toolbar offers eight colours to highlight it, **Add Note** to highlight it and write a note, and **Copy**.
+- Select text, or double-click a word, and a bar floats over it with eight colours to highlight it, **Add Note** to highlight it and write a note, and **Copy**.
 - A highlight lights up under the pointer; click it to change its colour, edit its note or delete it.
 - Highlights are kept in your library, never written into the PDF, so the file stays exactly as it was.
 

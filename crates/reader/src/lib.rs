@@ -241,6 +241,8 @@ struct Picked {
     quote: String,
     occurrence: usize,
     text: String,
+    /// Where the selection is on its page, for the bar that floats over it.
+    rects: Vec<NormRect>,
 }
 
 struct Find {
@@ -721,8 +723,11 @@ impl PdfReader {
         let prefix = format!("{}/text-", self.key);
         self.picked = sel.texts().iter().find_map(|t| {
             let page: usize = t.key()?.strip_prefix(prefix.as_str())?.parse().ok()?;
-            let s = self.layers.get(&page)?.text.select_bytes(t.range())?;
+            let text = &self.layers.get(&page)?.text;
+            let s = text.select_bytes(t.range())?;
+            let rects = text.locate(&s.quote, s.occurrence);
             Some(Picked {
+                rects,
                 page,
                 quote: s.quote,
                 occurrence: s.occurrence,
@@ -960,56 +965,6 @@ fn toolbar<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> El {
                 .ml(6.0),
         )
         .child(spacer());
-    if let Some(p) = &r.picked {
-        // What the selection can become.
-        let mut picks = row()
-            .key(format!("{k}/selection"))
-            .gap(4.0)
-            .items_center()
-            .px(6.0)
-            .h(28.0)
-            .radius(8.0)
-            .fill(st.chip)
-            .child(
-                text(tr("Highlight"))
-                    .font(st.small)
-                    .color(st.secondary)
-                    .mr(2.0),
-            );
-        for (hex, color, name) in &r.palette {
-            let hex = hex.clone();
-            picks = picks.child(
-                el().key(format!("{k}/swatch-{hex}"))
-                    .role("button")
-                    .label(name.to_string())
-                    .help(name.to_string())
-                    .size(16.0, 16.0)
-                    .radius(8.0)
-                    .fill(*color)
-                    .border(1.0, st.separator)
-                    .on_press(with(access, move |r, tx| {
-                        r.highlight_selection(Some(hex.clone()), false, tx)
-                    })),
-            );
-        }
-        let copied = p.text.clone();
-        picks = picks
-            .child(word_button(
-                st,
-                format!("{k}/add-note"),
-                tr("Add Note"),
-                with(access, |r, tx| r.highlight_selection(None, true, tx)),
-            ))
-            .child(word_button(
-                st,
-                format!("{k}/copy"),
-                tr("Copy"),
-                with(access, move |r, _| {
-                    r.events.push(ReaderEvent::Copy(copied.clone()))
-                }),
-            ));
-        bar = bar.child(picks).child(spacer());
-    }
     bar.child(tool(
         st,
         format!("{k}/zoom-out"),
@@ -1257,6 +1212,85 @@ fn outline_view<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> El
         .child(list)
 }
 
+/// What the selection can become, floating over it on its page: above its
+/// first line, or below its last when the page's top is too near.
+fn selection_bar<S: 'static>(
+    r: &PdfReader,
+    st: &Style,
+    access: &Access<S>,
+    p: &Picked,
+    (w, h): (f32, f32),
+) -> Option<El> {
+    const BAR_H: f32 = 34.0;
+    const BAR_W: f32 = 380.0;
+    const GAP: f32 = 8.0;
+    let first = p.rects.first()?;
+    let last = p.rects.last()?;
+    let top = first.y * h;
+    let y = if top - BAR_H - GAP >= 0.0 {
+        top - BAR_H - GAP
+    } else {
+        ((last.y + last.h) * h + GAP).min(h - BAR_H)
+    };
+    let mid = (first.x + first.w / 2.0) * w;
+    let x = (mid - BAR_W / 2.0).clamp(0.0, (w - BAR_W).max(0.0));
+    let k = &r.key;
+    let mut picks = row()
+        .key(format!("{k}/selection"))
+        .pin(Some(x), Some(y), None, None)
+        .gap(4.0)
+        .items_center()
+        .px(8.0)
+        .h(BAR_H)
+        .radius(9.0)
+        .fill(st.bar)
+        .border(1.0, st.separator)
+        .shadow(4.0, 14.0, Color::BLACK.alpha(0.22))
+        .child(
+            text(tr("Highlight"))
+                .font(st.small)
+                .color(st.secondary)
+                .mr(2.0),
+        );
+    for (hex, color, name) in &r.palette {
+        let hex = hex.clone();
+        picks = picks.child(
+            el().key(format!("{k}/swatch-{hex}"))
+                .role("button")
+                .label(name.to_string())
+                .help(name.to_string())
+                .size(16.0, 16.0)
+                .radius(8.0)
+                .fill(*color)
+                .border(1.0, st.separator)
+                .on_press(with(access, move |r, tx| {
+                    r.highlight_selection(Some(hex.clone()), false, tx)
+                })),
+        );
+    }
+    let copied = p.text.clone();
+    Some(
+        picks
+            .child(el().w(1.0).h(16.0).mx(2.0).fill(st.separator))
+            .child(word_button(
+                st,
+                format!("{k}/add-note"),
+                tr("Add Note"),
+                with(access, |r, tx| r.highlight_selection(None, true, tx)),
+            ))
+            .child(word_button(
+                st,
+                format!("{k}/copy"),
+                tr("Copy"),
+                with(access, move |r, tx| {
+                    r.events.push(ReaderEvent::Copy(copied.clone()));
+                    r.picked = None;
+                    tx.clear_text_selection();
+                }),
+            )),
+    )
+}
+
 fn page_view<S: 'static>(
     r: &PdfReader,
     st: &Style,
@@ -1430,6 +1464,12 @@ fn page_view<S: 'static>(
                     Err(url) => r.events.push(ReaderEvent::OpenUrl(url.clone())),
                 })),
         );
+    }
+    // The selection's bar, over everything on its page.
+    if let Some(p) = r.picked.as_ref().filter(|p| p.page == i)
+        && let Some(bar) = selection_bar(r, st, access, p, (w, h))
+    {
+        page = page.child(bar);
     }
     page
 }

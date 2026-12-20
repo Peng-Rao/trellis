@@ -85,12 +85,12 @@ Trellis 专注于日常的阅读和引用，舍弃了大多数人从不使用的
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/selection-menu.png" alt="选中文字后，阅读器工具栏中出现高亮颜色、添加笔记和复制"></td>
+    <td><img src="docs/screenshots/selection-menu.png" alt="选中文字后，文字上方浮现高亮颜色、添加笔记和复制"></td>
     <td><img src="docs/screenshots/highlight-note.png" alt="为一处高亮撰写笔记"></td>
   </tr>
 </table>
 
-- 选中文字或双击一个单词，阅读器工具栏中会出现八种高亮颜色、**添加笔记**（高亮并撰写笔记）和**复制**。
+- 选中文字或双击一个单词，文字上方会浮现一个工具条，提供八种高亮颜色、**添加笔记**（高亮并撰写笔记）和**复制**。
 - 指针移到高亮上时它会变亮；点击它可以更改颜色、编辑笔记或删除它。
 - 高亮保存在你的文献库中，从不写入 PDF，文件本身保持原样。
 
