@@ -89,22 +89,7 @@ struct Processed {
 }
 
 fn process_pdf(path: PathBuf, progress: PdfReporter) -> Processed {
-    let probe = trellis_pdf::probe(&path, 2).unwrap_or_default();
-    let mut paper = import::baseline_paper(&path, &probe);
-    let mut lookup = import::lookup_from_probe(&probe);
-    if lookup.isbn.is_none()
-        && let Some(isbn) = book_isbn(&path)
-    {
-        paper.isbn = isbn.clone();
-        lookup.isbn = Some(isbn);
-    }
-    if !lookup.is_empty() {
-        progress.send(PdfStage::Metadata);
-        if let Some(record) = metadata::resolve(&lookup) {
-            record.apply(&mut paper, true);
-        }
-    }
-    paper.pdf_path = Some(path.clone());
+    let paper = trellis_pdf::paper_for_import(&path, true, || progress.send(PdfStage::Metadata));
     let annotations = read_annotations(&path, &progress).unwrap_or_default();
     Processed {
         incoming: Incoming {
@@ -114,24 +99,6 @@ fn process_pdf(path: PathBuf, progress: PdfReporter) -> Processed {
         annotations,
         mtime: trellis_pdf::mtime(&path),
     }
-}
-
-/// Below this many pages a PDF is taken for an article, not a book.
-const BOOK_PAGES: usize = 40;
-/// A book's ISBN is on its copyright page, a few pages after the cover.
-const ISBN_PAGES: usize = 12;
-
-/// The ISBN on a book's front pages, past the two the probe read.
-fn book_isbn(path: &Path) -> Option<String> {
-    let pages = trellis_pdf::text(path, 0, 0).ok()?.page_count;
-    if pages < BOOK_PAGES {
-        return None;
-    }
-    let front = trellis_pdf::text(path, 2, ISBN_PAGES - 2).ok()?;
-    front
-        .pages
-        .iter()
-        .find_map(|p| trellis_core::identifiers::find_isbn(&p.text))
 }
 
 fn read_annotations(path: &Path, progress: &PdfReporter) -> Result<Vec<Annotation>, String> {
@@ -573,11 +540,7 @@ impl Trellis {
         let Some(mut p) = self.store.lib.paper(id).cloned() else {
             return;
         };
-        let moved = if general.organize_on_import && general.organize_dir.is_some() {
-            trellis_core::files::organize(&p, &self.store.lib, &general)
-        } else if general.rename_on_import {
-            trellis_core::files::rename(&p, &general.rename_template)
-        } else {
+        let Some(moved) = trellis_core::files::place_imported(&p, &self.store.lib, &general) else {
             return;
         };
         match moved {
@@ -592,17 +555,7 @@ impl Trellis {
     /// Looks an identifier up and adds the paper it names.
     pub fn add_identifier(&mut self, text: String) {
         let text = text.trim().to_string();
-        let lookup = metadata::Lookup {
-            doi: trellis_core::identifiers::find_doi(&text)
-                .or_else(|| text.starts_with("10.").then(|| text.clone())),
-            arxiv: trellis_core::identifiers::find_arxiv(&format!("arXiv:{text}"))
-                .filter(|_| !text.starts_with("10.")),
-            isbn: trellis_core::identifiers::valid_isbn(&text)
-                .then(|| text.chars().filter(|c| c.is_ascii_alphanumeric()).collect()),
-            title: None,
-            author: None,
-            text: None,
-        };
+        let lookup = metadata::Lookup::from_identifier(&text);
         if lookup.is_empty() {
             self.error(t!("Enter a DOI (10.xxxx/…), an arXiv id or an ISBN."));
             return;

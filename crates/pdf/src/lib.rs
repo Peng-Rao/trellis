@@ -7,8 +7,9 @@ mod read;
 
 use std::path::Path;
 
-use trellis_core::import::PdfProbe;
-use trellis_core::model::Annotation;
+use trellis_core::import::{self, PdfProbe};
+use trellis_core::metadata;
+use trellis_core::model::{Annotation, Paper};
 
 use read as backend;
 
@@ -64,6 +65,48 @@ pub fn annotations_with_progress(
     progress: impl FnMut(usize, usize),
 ) -> Result<Vec<Annotation>, String> {
     guarded(path, || backend::annotations(path, progress))
+}
+
+/// The paper an imported PDF becomes: what the file says about itself, then,
+/// when `online` and it names a DOI, arXiv id, ISBN or a plausible title,
+/// the record the metadata services return (`looking_up` runs just before).
+/// Annotations are read separately, with [`annotations`].
+pub fn paper_for_import(path: &Path, online: bool, looking_up: impl FnOnce()) -> Paper {
+    let probe = probe(path, 2).unwrap_or_default();
+    let mut paper = import::baseline_paper(path, &probe);
+    let mut lookup = import::lookup_from_probe(&probe);
+    if lookup.isbn.is_none()
+        && let Some(isbn) = book_isbn(path)
+    {
+        paper.isbn = isbn.clone();
+        lookup.isbn = Some(isbn);
+    }
+    if online && !lookup.is_empty() {
+        looking_up();
+        if let Some(record) = metadata::resolve(&lookup) {
+            record.apply(&mut paper, true);
+        }
+    }
+    paper.pdf_path = Some(path.to_path_buf());
+    paper
+}
+
+/// Below this many pages a PDF is taken for an article, not a book.
+const BOOK_PAGES: usize = 40;
+/// A book's ISBN is on its copyright page, a few pages after the cover.
+const ISBN_PAGES: usize = 12;
+
+/// The ISBN on a book's front pages, past the two the probe read.
+fn book_isbn(path: &Path) -> Option<String> {
+    let pages = text(path, 0, 0).ok()?.page_count;
+    if pages < BOOK_PAGES {
+        return None;
+    }
+    let front = text(path, 2, ISBN_PAGES - 2).ok()?;
+    front
+        .pages
+        .iter()
+        .find_map(|p| trellis_core::identifiers::find_isbn(&p.text))
 }
 
 /// The file's modification time, which decides whether annotations are stale.

@@ -33,6 +33,28 @@ impl Lookup {
     pub fn is_empty(&self) -> bool {
         self.doi.is_none() && self.arxiv.is_none() && self.isbn.is_none() && self.title.is_none()
     }
+
+    /// What to ask for, given a DOI (bare, `doi:` or a doi.org link), an
+    /// arXiv id or an ISBN. Empty when `text` is none of these.
+    pub fn from_identifier(text: &str) -> Lookup {
+        use crate::identifiers::{find_arxiv, find_doi, valid_isbn};
+        let text = text.trim();
+        let doi = find_doi(text).or_else(|| {
+            let d = normalize_doi(text);
+            d.starts_with("10.").then_some(d)
+        });
+        let arxiv = find_arxiv(&format!("arXiv:{text}"))
+            .or_else(|| find_arxiv(text))
+            .filter(|_| doi.is_none());
+        let isbn =
+            valid_isbn(text).then(|| text.chars().filter(|c| c.is_ascii_alphanumeric()).collect());
+        Lookup {
+            doi,
+            arxiv,
+            isbn,
+            ..Lookup::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -397,6 +419,22 @@ pub fn lookup_for(p: &Paper) -> Lookup {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_identifiers() {
+        assert_eq!(
+            Lookup::from_identifier("https://doi.org/10.1145/359340.359342")
+                .doi
+                .as_deref(),
+            Some("10.1145/359340.359342")
+        );
+        assert_eq!(
+            Lookup::from_identifier("1706.03762").arxiv.as_deref(),
+            Some("1706.03762")
+        );
+        assert!(Lookup::from_identifier("978-0-262-03384-8").isbn.is_some());
+        assert!(Lookup::from_identifier("hello").is_empty());
+    }
+
     use super::*;
 
     #[test]

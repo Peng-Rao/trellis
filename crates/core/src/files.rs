@@ -132,6 +132,18 @@ pub fn organize(p: &Paper, lib: &Library, g: &General) -> io::Result<PathBuf> {
     place(src, &dest, g.organize_mode)
 }
 
+/// Where a newly imported paper's PDF goes, as the settings say: into the
+/// organize folder, renamed in place, or (`None`) left alone.
+pub fn place_imported(p: &Paper, lib: &Library, g: &General) -> Option<io::Result<PathBuf>> {
+    if g.organize_on_import && g.organize_dir.is_some() {
+        Some(organize(p, lib, g))
+    } else if g.rename_on_import {
+        Some(rename(p, &g.rename_template))
+    } else {
+        None
+    }
+}
+
 /// Renames a paper's PDF in place from the template.
 pub fn rename(p: &Paper, template: &str) -> io::Result<PathBuf> {
     let src = p

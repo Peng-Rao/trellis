@@ -241,7 +241,7 @@ cargo run -p trellis-app
 
 ## 命令行
 
-`trellis` 工具与应用放在一起：在 macOS 上位于应用包内的 `Trellis.app/Contents/MacOS/trellis`，在 Linux 和 Windows 上与 `TrellisApp` 位于同一文件夹。它读取文献库时不会锁住应用，因此可以在应用运行时放心使用。只有 `trellis mcp` 会在助手请求时写入（见 [AI 助手](#ai-助手)）。
+`trellis` 工具与应用放在一起：在 macOS 上位于应用包内的 `Trellis.app/Contents/MacOS/trellis`，在 Linux 和 Windows 上与 `TrellisApp` 位于同一文件夹。它读取文献库时不会锁住应用，因此可以在应用运行时放心使用。只有 `trellis import` 会写入，以及 `trellis mcp` 在助手请求时写入（见 [AI 助手](#ai-助手)）；打开的应用会在几秒内显示新增的内容。
 
 ```sh
 trellis search attention                    # 引用键、年份、作者、标题
@@ -250,10 +250,14 @@ trellis render vaswani:2017 --annotations   # 用你的模板生成 Markdown
 trellis copy vaswani:2017                   # 渲染后复制到剪贴板
 trellis bibtex > library.bib                # 整个文献库，或指定引用键
 trellis export --dir ~/Notes vaswani:2017
+trellis import ~/Downloads/paper.pdf refs.bib 10.1038/nature14539 \
+    --collection "Thesis/Background" --tag to-read
 trellis open vaswani:2017                   # 在 Trellis 中显示
 trellis pick --annotations                  # 在窗口中选择一篇论文并输出
 trellis mcp                                 # 为 AI 助手提供文献库服务
 ```
+
+`trellis import` 接受 PDF、包含 PDF 的文件夹、.bib 和 .ris 文件，以及 DOI、arXiv 编号或 ISBN，并像应用中的“导入”一样添加：在线查找 PDF 的元数据（`--offline` 跳过）并读取其中的批注，已在文献库中的论文会被跳过（`--replace` 则更新它们），若设置中开启了整理或重命名，PDF 也会照此处理。每篇论文输出一行，加 `--json` 则输出 JSON。
 
 `trellis copy` 在 macOS 上使用 `pbcopy`，在 Windows 上使用 `clip`，在 Linux 上使用 `wl-copy` 或 `xclip`。在 macOS 的**快捷指令**中，添加一个运行 `trellis pick --annotations` 的“运行 Shell 脚本”操作，再把输出发送到 Obsidian、Bear、Notion 或剪贴板。模板变量 `trellisurl` 会链接回 Trellis 中的这篇论文。
 

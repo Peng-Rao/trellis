@@ -154,8 +154,20 @@ pub fn baseline_paper(path: &Path, probe: &PdfProbe) -> Paper {
     p
 }
 
-/// The library paper this one duplicates: same DOI, or same title and year.
+/// The library paper this one duplicates: same PDF file, same DOI, or same
+/// title and year.
 pub fn find_duplicate<'a>(lib: &'a crate::library::Library, p: &Paper) -> Option<&'a Paper> {
+    if let Some(pdf) = &p.pdf_path {
+        let canonical = pdf.canonicalize().unwrap_or_else(|_| pdf.clone());
+        let same = |q: &Path| q == pdf || q == canonical;
+        if let Some(found) = lib
+            .papers
+            .iter()
+            .find(|q| q.id != p.id && q.pdf_path.as_deref().is_some_and(same))
+        {
+            return Some(found);
+        }
+    }
     let doi = crate::identifiers::normalize_doi(&p.doi);
     if !doi.is_empty()
         && let Some(found) = lib
@@ -216,5 +228,15 @@ mod tests {
         b.title = "Something else entirely".into();
         b.doi = "https://doi.org/10.48550/ARXIV.1706.03762".into();
         assert!(find_duplicate(&lib, &b).is_some());
+
+        // The same file, though its title is too short to match on.
+        let mut c = Paper::new("x");
+        c.pdf_path = Some("/papers/x.pdf".into());
+        db.insert_paper(&c).unwrap();
+        let lib = Library::load(&db).unwrap();
+        let mut d = Paper::new("x");
+        assert!(find_duplicate(&lib, &d).is_none());
+        d.pdf_path = Some("/papers/x.pdf".into());
+        assert_eq!(find_duplicate(&lib, &d).map(|p| p.id), Some(c.id));
     }
 }

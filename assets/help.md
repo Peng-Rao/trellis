@@ -49,6 +49,7 @@ trellis search attention
 trellis render --citekey vaswani:2017 --annotations
 trellis pick --annotations      # choose a paper in a picker window
 trellis bibtex --citekey vaswani:2017
+trellis import paper.pdf --collection Inbox   # add PDFs, .bib/.ris files or DOIs
 ```
 
 In Shortcuts, use *Run Shell Script* with one of these commands and pass the output to Obsidian, Bear, Notion or the clipboard. `trellis://paper/<id>` links (the `trellisurl` template variable) open a paper in Trellis.

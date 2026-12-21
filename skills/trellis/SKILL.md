@@ -100,10 +100,12 @@ trellis show vaswani:2017 --json               # one paper
 trellis bibtex vaswani:2017 devlin:2018        # BibTeX
 trellis render vaswani:2017 --annotations      # Markdown note with highlights
 trellis open vaswani:2017                      # show it in the app
+trellis import paper.pdf 10.1038/nature14539 --collection Inbox --tag to-read
 ```
 
 The tool is <!-- trellis-cli -->`trellis` on Linux,
 `/Applications/Trellis.app/Contents/MacOS/trellis` on macOS and
 `C:\Program Files\Trellis\trellis.exe` on Windows<!-- /trellis-cli -->. It only
-reads, except for `open`. To connect the MCP server, the user can open
+reads, except for `open` and `import`, which adds PDFs, .bib/.ris files and
+DOIs, arXiv ids or ISBNs to the library. To connect the MCP server, the user can open
 Trellis → Settings → AI.

@@ -254,7 +254,7 @@ On Linux and Windows, use <kbd>Ctrl</kbd> where macOS uses <kbd>⌘</kbd>.
 
 ## Command line
 
-The `trellis` tool sits beside the app: inside the bundle at `Trellis.app/Contents/MacOS/trellis` on macOS, and next to `TrellisApp` on Linux and Windows. It reads the library without locking the app out, so it is safe to run while the app is open. Only `trellis mcp` writes, when an assistant asks it to (see [AI assistants](#ai-assistants)).
+The `trellis` tool sits beside the app: inside the bundle at `Trellis.app/Contents/MacOS/trellis` on macOS, and next to `TrellisApp` on Linux and Windows. It reads the library without locking the app out, so it is safe to run while the app is open. Only `trellis import` writes, and `trellis mcp` when an assistant asks it to (see [AI assistants](#ai-assistants)); the open app shows what they add within a couple of seconds.
 
 ```sh
 trellis search attention                    # citekey, year, authors, title
@@ -263,10 +263,14 @@ trellis render vaswani:2017 --annotations   # Markdown from your template
 trellis copy vaswani:2017                   # render it to the clipboard
 trellis bibtex > library.bib                # whole library, or pass citekeys
 trellis export --dir ~/Notes vaswani:2017
+trellis import ~/Downloads/paper.pdf refs.bib 10.1038/nature14539 \
+    --collection "Thesis/Background" --tag to-read
 trellis open vaswani:2017                   # show it in Trellis
 trellis pick --annotations                  # choose a paper in a window, print it
 trellis mcp                                 # serve the library to AI assistants
 ```
+
+`trellis import` takes PDFs, folders of PDFs, .bib and .ris files, and DOIs, arXiv ids or ISBNs, and adds them as the app's Import does: PDFs are looked up online (`--offline` skips that) and their annotations read, papers already in the library are skipped (`--replace` updates them), and PDFs are organized or renamed if Settings say so. It prints one line per paper, or JSON with `--json`.
 
 `trellis copy` uses `pbcopy` on macOS, `clip` on Windows, and `wl-copy` or `xclip` on Linux. On macOS, add a *Run Shell Script* action that runs `trellis pick --annotations` in **Shortcuts**, then send its output to Obsidian, Bear, Notion or the clipboard. The `trellisurl` template variable links back to the paper in Trellis.
 

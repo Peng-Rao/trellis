@@ -3,6 +3,17 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+- `trellis import` adds papers from the command line: PDFs, folders of PDFs, .bib and .ris files, and DOIs, arXiv ids or ISBNs, into a collection and with tags if you like. It works like Import in the app: PDFs are looked up online and their annotations read, papers already in the library are skipped (or updated with `--replace`), and PDFs are organized or renamed as Settings say.
+
+### Changed
+- The inspector labels the journal's impact **IF**, as the table does, so the label no longer runs into the number.
+
+### Fixed
+- Importing a PDF that is already in the library skips it, even when its title is too short to recognize it by.
+
 ## [0.3.0] - 2026-12-20
 
 ### Changed

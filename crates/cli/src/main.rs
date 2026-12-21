@@ -1,7 +1,8 @@
 //! `trellis`: read the library from scripts and Shortcuts.
 //!
-//! Everything here reads the database without locking the app out; the only
-//! command that writes is `seed-demo`, for development.
+//! Everything here reads the database without locking the app out, but for
+//! `import`, `seed-demo` (for development) and the MCP server's write tools,
+//! which add to it as the app does; an open app picks the changes up.
 #![forbid(unsafe_code)]
 
 mod mcp;
@@ -26,12 +27,24 @@ USAGE:
     trellis bibtex [REF...]                BibTeX for REFs, or the whole library
     trellis ris [REF...]                   RIS for REFs, or the whole library
     trellis export --dir DIR [REF...]      Write .md / .textbundle notes
+    trellis import SOURCE... [OPTIONS]     Add papers to the library
     trellis open REF                       Show the paper in Trellis
     trellis pick [--annotations]           Choose a paper in a window; prints it
     trellis mcp [--read-only]              Serve the library to AI assistants (MCP)
     trellis seed-demo                      Fill an empty library with sample papers
 
 REF is a paper id (UUID) or a citekey.
+
+IMPORT:
+    SOURCE is a PDF, a folder (searched for PDFs), a .bib or .ris file, or a
+    DOI, arXiv id or ISBN to look up. PDFs are looked up online from the DOI,
+    arXiv id or title they contain, and their annotations are read.
+    --collection PATH    File the papers in PATH (\"Physics/Optics\"), made if missing
+    --tag NAME           Tag the papers; repeat for more tags
+    --replace            Update papers already in the library instead of skipping them
+    --offline            Don't look PDFs up online; use what the file says
+    --json               Print each result as a JSON line
+
 Set TRELLIS_DATA_DIR to use a library other than the default.";
 
 struct Ctx {
@@ -330,10 +343,210 @@ fn run(args: Vec<String>) -> Result<(), String> {
         "mcp" => mcp::serve(mcp::Options {
             read_only: flag(rest, "--read-only"),
         })?,
+        "import" => import(rest)?,
         "seed-demo" => seed_demo(&data_dir())?,
         other => return Err(format!("unknown command “{other}”\n\n{USAGE}")),
     }
     Ok(())
+}
+
+/// Every value given for a flag that may repeat.
+fn values(args: &[String], name: &str) -> Vec<String> {
+    args.windows(2)
+        .filter(|w| w[0] == name)
+        .map(|w| w[1].clone())
+        .collect()
+}
+
+/// What one source of `trellis import` becomes, before it is added.
+struct ToAdd {
+    incoming: trellis_core::import::Incoming,
+    annotations: Option<(Vec<trellis_core::model::Annotation>, Option<i64>)>,
+}
+
+/// The papers in one SOURCE argument.
+fn read_source(source: &str, online: bool) -> Result<Vec<ToAdd>, String> {
+    use trellis_core::import::{self, Incoming, Source};
+    use trellis_core::metadata::{self, Lookup};
+
+    let path = Path::new(source);
+    if !path.exists() {
+        let lookup = Lookup::from_identifier(source);
+        if lookup.is_empty() {
+            return Err(format!(
+                "“{source}” is not a file, a folder, a DOI, an arXiv id or an ISBN"
+            ));
+        }
+        let record = metadata::resolve(&lookup)
+            .ok_or_else(|| format!("no metadata found online for “{source}”"))?;
+        let mut paper = Paper::new(record.title.clone());
+        record.apply(&mut paper, true);
+        return Ok(vec![ToAdd {
+            incoming: Incoming {
+                paper,
+                tags: Vec::new(),
+            },
+            annotations: None,
+        }]);
+    }
+    let sources = import::expand(&[path.to_path_buf()]);
+    if sources.is_empty() {
+        return Err(format!(
+            "nothing to import in {}: give PDFs, folders of PDFs, .bib or .ris files",
+            path.display()
+        ));
+    }
+    let mut out = Vec::new();
+    for s in sources {
+        match &s {
+            Source::Pdf(pdf) => {
+                eprintln!("Reading {}", pdf.display());
+                let paper = trellis_pdf::paper_for_import(pdf, online, || {});
+                let annotations = trellis_pdf::annotations(pdf).unwrap_or_else(|e| {
+                    eprintln!("  annotations not read: {e}");
+                    Vec::new()
+                });
+                out.push(ToAdd {
+                    incoming: Incoming {
+                        paper,
+                        tags: Vec::new(),
+                    },
+                    annotations: Some((annotations, trellis_pdf::mtime(pdf))),
+                });
+            }
+            _ => {
+                let items = import::read_reference_file(&s)
+                    .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+                out.extend(items.into_iter().map(|incoming| ToAdd {
+                    incoming,
+                    annotations: None,
+                }));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `trellis import`: adds papers the way the app's Import does: the same
+/// duplicate check, annotations, and organizing or renaming of PDFs.
+fn import(args: &[String]) -> Result<(), String> {
+    use trellis_core::store::{AddOutcome, Duplicate, Store};
+
+    let valued = ["--collection", "--tag"];
+    let sources = positional(args, &valued);
+    if sources.is_empty() {
+        return Err(
+            "import needs a SOURCE: a PDF, folder, .bib or .ris file, DOI, arXiv id or ISBN".into(),
+        );
+    }
+    let dir = data_dir();
+    if !database_path(&dir).exists() {
+        return Err(format!(
+            "no Trellis library at {}: open Trellis once to create it",
+            dir.display()
+        ));
+    }
+    let mut store = Store::open(&dir).map_err(|e| e.to_string())?;
+    let collections = match value(args, "--collection") {
+        Some(path) => vec![mcp::ensure_collection(&mut store, &path)?],
+        None => Vec::new(),
+    };
+    let tags = values(args, "--tag")
+        .iter()
+        .map(|t| store.ensure_tag(t.trim()).map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let policy = if flag(args, "--replace") {
+        Duplicate::Replace
+    } else {
+        Duplicate::Skip
+    };
+    let (online, json) = (!flag(args, "--offline"), flag(args, "--json"));
+
+    let (mut added, mut replaced, mut skipped, mut failed) = (0, 0, 0, 0);
+    for source in &sources {
+        let items = match read_source(source, online) {
+            Ok(items) => items,
+            Err(e) => {
+                eprintln!("error: {e}");
+                failed += 1;
+                continue;
+            }
+        };
+        for item in items {
+            let outcome = store
+                .add(item.incoming, &collections, &tags, policy)
+                .map_err(|e| e.to_string())?;
+            let id = outcome.id();
+            let fresh = matches!(outcome, AddOutcome::Added(_));
+            if let Some((anns, mtime)) = &item.annotations
+                && !matches!(outcome, AddOutcome::Skipped(_))
+            {
+                store
+                    .set_annotations(id, anns, *mtime)
+                    .map_err(|e| e.to_string())?;
+                if fresh {
+                    place_pdf(&mut store, id);
+                }
+            }
+            let status = match outcome {
+                AddOutcome::Added(_) => {
+                    added += 1;
+                    "added"
+                }
+                AddOutcome::Replaced(_) => {
+                    replaced += 1;
+                    "replaced"
+                }
+                AddOutcome::Skipped(_) => {
+                    skipped += 1;
+                    "skipped"
+                }
+            };
+            let Some(p) = store.lib.paper(id) else {
+                continue;
+            };
+            if json {
+                let mut v = json_of(p, &store.lib);
+                v["status"] = status.into();
+                println!("{v}");
+            } else {
+                println!("{status}\t{}\t{}", p.citekey, p.title);
+            }
+        }
+    }
+    let mut summary = format!("{added} added");
+    if replaced > 0 {
+        summary += &format!(", {replaced} replaced");
+    }
+    if skipped > 0 {
+        summary += &format!(", {skipped} already in the library");
+    }
+    if failed > 0 {
+        summary += &format!(", {failed} failed");
+    }
+    eprintln!("{summary}");
+    if failed > 0 {
+        return Err(format!("{failed} source(s) could not be imported"));
+    }
+    Ok(())
+}
+
+/// Organizes or renames a newly imported PDF, as the settings say.
+fn place_pdf(store: &mut trellis_core::store::Store, id: trellis_core::model::PaperId) {
+    let general = store.settings.general.clone();
+    let Some(mut p) = store.lib.paper(id).cloned() else {
+        return;
+    };
+    match trellis_core::files::place_imported(&p, &store.lib, &general) {
+        Some(Ok(path)) => {
+            p.pdf_path = Some(path);
+            if let Err(e) = store.update(&p) {
+                eprintln!("  PDF moved, but its new place was not saved: {e}");
+            }
+        }
+        Some(Err(e)) => eprintln!("  the PDF was not organized: {e}"),
+        None => {}
+    }
 }
 
 fn seed_demo(dir: &Path) -> Result<(), String> {

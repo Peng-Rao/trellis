@@ -16,7 +16,7 @@ use std::io::{BufRead, Write};
 use serde_json::{Value, json};
 use trellis_core::db::Database;
 use trellis_core::export::{self, Images};
-use trellis_core::identifiers::{find_arxiv, find_doi, normalize_doi, valid_isbn};
+use trellis_core::identifiers::normalize_doi;
 use trellis_core::import::Incoming;
 use trellis_core::library::{Filter, Library, Sort, SortKey};
 use trellis_core::metadata;
@@ -520,7 +520,7 @@ fn find_collection(lib: &Library, name: &str) -> Result<Option<CollectionId>, St
 }
 
 /// Finds the collection at `path`, creating the missing ones along it.
-fn ensure_collection(store: &mut Store, path: &str) -> Result<CollectionId, String> {
+pub(crate) fn ensure_collection(store: &mut Store, path: &str) -> Result<CollectionId, String> {
     if let Some(id) = find_collection(&store.lib, path)? {
         return Ok(id);
     }
@@ -878,30 +878,9 @@ fn add_to_collection(args: &Value) -> Result<String, String> {
     ))
 }
 
-/// What to ask the metadata services for, from a DOI, arXiv id or ISBN.
-fn lookup_for(text: &str) -> metadata::Lookup {
-    let doi = find_doi(text).or_else(|| {
-        let d = normalize_doi(text);
-        d.starts_with("10.").then_some(d)
-    });
-    let arxiv = find_arxiv(&format!("arXiv:{text}"))
-        .or_else(|| find_arxiv(text))
-        .filter(|_| doi.is_none());
-    let isbn =
-        valid_isbn(text).then(|| text.chars().filter(|c| c.is_ascii_alphanumeric()).collect());
-    metadata::Lookup {
-        doi,
-        arxiv,
-        isbn,
-        title: None,
-        author: None,
-        text: None,
-    }
-}
-
 fn add_paper(args: &Value) -> Result<String, String> {
     let identifier = string_arg(args, "identifier")?;
-    let lookup = lookup_for(identifier);
+    let lookup = metadata::Lookup::from_identifier(identifier);
     if lookup.is_empty() {
         return Err(format!(
             "“{identifier}” is not a DOI (10.xxxx/…), an arXiv id or an ISBN."
@@ -1037,21 +1016,5 @@ mod tests {
             assert_eq!(tool["inputSchema"]["type"], "object", "{}", tool["name"]);
             assert!(tool["description"].as_str().unwrap().len() > 20);
         }
-    }
-
-    #[test]
-    fn reads_identifiers() {
-        assert_eq!(
-            lookup_for("https://doi.org/10.1145/359340.359342")
-                .doi
-                .as_deref(),
-            Some("10.1145/359340.359342")
-        );
-        assert_eq!(
-            lookup_for("1706.03762").arxiv.as_deref(),
-            Some("1706.03762")
-        );
-        assert!(lookup_for("978-0-262-03384-8").isbn.is_some());
-        assert!(lookup_for("hello").is_empty());
     }
 }
