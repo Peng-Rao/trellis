@@ -598,7 +598,7 @@ fn metadata(s: &Trellis, look: &Look, paper: &Paper) -> El {
             line(s, look, Field::Journal, false),
         ));
     if let Some(impact) = impact {
-        c = c.child(labelled(look, t!("Impact Factor"), impact));
+        c = c.child(labelled(look, "IF", impact));
     }
     c = c
         .child(labelled(look, t!("DOI"), doi_row))
