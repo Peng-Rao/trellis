@@ -6,6 +6,7 @@ All notable changes to Trellis are recorded here. Versions follow
 ## [Unreleased]
 
 ### Added
+- The inspector shows a preview of the paper's first page at the top; click it to open the PDF.
 - `trellis import` adds papers from the command line: PDFs, folders of PDFs, .bib and .ris files, and DOIs, arXiv ids or ISBNs, into a collection and with tags if you like. It works like Import in the app: PDFs are looked up online and their annotations read, papers already in the library are skipped (or updated with `--replace`), and PDFs are organized or renamed as Settings say.
 
 ### Changed

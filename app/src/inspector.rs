@@ -1,5 +1,7 @@
 //! The right-hand inspector: editable metadata and extracted annotations.
 
+use std::path::PathBuf;
+
 use rune::{
     Color, El, Pixels, PopupAnchor, PopupItem, PopupMenu, ScrollSpec, TextEdit, TextStyle, Tx, col,
     el, icon, row, spacer, text, text_input,
@@ -107,7 +109,21 @@ pub struct InspectorState {
     notes_open: bool,
     annotations: Vec<(Annotation, Option<Pixels>)>,
     annotations_for: Option<(PaperId, Option<i64>, usize, u64)>,
+    preview: Option<Preview>,
 }
+
+/// The first page of the inspected paper's PDF.
+struct Preview {
+    /// The file and its modification time it was drawn from.
+    of: (PathBuf, Option<i64>),
+    /// `None` while it is being drawn, or when it could not be.
+    page: Option<(Pixels, f32)>,
+}
+
+/// The preview's longer edge in pixels: sharp at 2x in a wide inspector.
+const PREVIEW_EDGE: u32 = 900;
+/// The tallest the preview is drawn, in points.
+const PREVIEW_MAX_H: f32 = 300.0;
 
 impl Default for InspectorState {
     fn default() -> Self {
@@ -119,6 +135,7 @@ impl Default for InspectorState {
             notes_open: true,
             annotations: Vec::new(),
             annotations_for: None,
+            preview: None,
         }
     }
 }
@@ -180,6 +197,51 @@ impl InspectorState {
 }
 
 impl Trellis {
+    /// Draws the inspected paper's first page when the paper or its PDF
+    /// changed. Runs every frame, so it only compares until there is work.
+    pub fn sync_preview(&mut self) {
+        let of = match self.selection.as_slice() {
+            [id] => self
+                .store
+                .lib
+                .paper(*id)
+                .and_then(|p| Some((p.pdf_path.clone()?, p.pdf_mtime))),
+            _ => None,
+        };
+        let Some(of) = of else {
+            self.inspector.preview = None;
+            return;
+        };
+        if self.inspector.preview.as_ref().is_some_and(|p| p.of == of) {
+            return;
+        }
+        self.inspector.preview = Some(Preview {
+            of: of.clone(),
+            page: None,
+        });
+        let path = of.0.clone();
+        self.spawn(
+            "preview first page",
+            move || trellis_reader::first_page(&path, PREVIEW_EDGE),
+            move |s, drawn, _| {
+                // Dropped when the selection moved on meanwhile.
+                let Some(preview) = s.inspector.preview.as_mut().filter(|p| p.of == of) else {
+                    return;
+                };
+                match drawn {
+                    Ok(b) => {
+                        let aspect = b.height as f32 / b.width.max(1) as f32;
+                        preview.page = Some((
+                            Pixels::from_rgba_gpu_only(b.width, b.height, b.rgba),
+                            aspect,
+                        ));
+                    }
+                    Err(e) => tracing::debug!("no preview for {}: {e}", of.0.display()),
+                }
+            },
+        );
+    }
+
     fn inspected(&self) -> Option<Paper> {
         match self.selection.as_slice() {
             [id] => self.store.lib.paper(*id).cloned(),
@@ -546,11 +608,11 @@ fn metadata(s: &Trellis, look: &Look, paper: &Paper) -> El {
         ));
     }
     let gap = || el().h(14.0);
-    let mut c = col()
-        .key("metadata")
-        .w_full()
-        .gap(4.0)
-        .child(header)
+    let mut c = col().key("metadata").w_full().gap(4.0).child(header);
+    if let Some(preview) = preview(s, look, id) {
+        c = c.child(preview).child(el().h(8.0));
+    }
+    c = c
         .child(field_input(
             s,
             look,
@@ -682,6 +744,36 @@ fn metadata(s: &Trellis, look: &Look, paper: &Paper) -> El {
         )));
     }
     c
+}
+
+/// The PDF's first page, as wide as the inspector allows and at most
+/// [`PREVIEW_MAX_H`] tall; a click opens the PDF.
+fn preview(s: &Trellis, look: &Look, id: PaperId) -> Option<El> {
+    let (pixels, aspect) = s.inspector.preview.as_ref()?.page.as_ref()?;
+    // The inspector's width less its padding.
+    let room = (s.inspector_pane.width() - 40.0).max(80.0);
+    let h = (room * aspect).min(PREVIEW_MAX_H);
+    let w = h / aspect.max(0.01);
+    Some(
+        row().w_full().justify_center().child(
+            el().key("pdf-preview")
+                .role("button")
+                .label(t!("Open PDF"))
+                .help(t!("Open PDF"))
+                .size(w, h)
+                .radius(4.0)
+                .fill(Color::WHITE)
+                .border(1.0, look.p.separator)
+                .shadow(2.0, 8.0, Color::BLACK.alpha(0.18))
+                .cursor(rune::Cursor::Pointer)
+                .on_press(move |s: &mut Trellis, tx: &mut Tx| s.open_pdfs(&[id], tx))
+                .child(
+                    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .radius(4.0)
+                        .pixels(pixels),
+                ),
+        ),
+    )
 }
 
 fn type_menu(_: &mut Trellis, id: PaperId, anchor: PopupAnchor, tx: &mut Tx) {

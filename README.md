@@ -57,7 +57,7 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 - A sidebar with smart views (**All Papers**, **Unfiled**, **Missing DOI**, **Missing PDF**), **collections** nested up to three levels deep, and coloured **tags**.
 - A paper table with sortable, resizable columns: Title, Authors, Year, Source, Rating, Reading Progress and IF, plus optional Note and Date Added. Columns fit the window, so none hide under the inspector.
 - **IF** is the journal's impact, looked up in the background. The Journal Impact Factor itself is Clarivate's and licensed, so Trellis shows [OpenAlex](https://openalex.org)'s open equivalent, its two-year mean citedness: last year's citations per work the journal published in the two years before. The numbers are close to the official ones but not the same. The inspector adds the journal's h-index.
-- An inspector where every field is editable and is saved when you leave it.
+- An inspector where every field is editable and is saved when you leave it. It opens with a preview of the PDF's first page; click it to read the paper.
 - Drag papers onto a collection or tag to file them. Drag collections to nest or reorder them.
 
 ### 2. Many ways in

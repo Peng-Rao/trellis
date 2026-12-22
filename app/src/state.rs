@@ -553,6 +553,7 @@ impl Trellis {
         }
         changed |= self.poll_readers(tx);
         self.inspector.sync(&self.store, &self.selection);
+        self.sync_preview();
         self.save_layout_if_changed();
         for due in [self.sync_tick(), self.journals_tick()]
             .into_iter()

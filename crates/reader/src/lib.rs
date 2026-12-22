@@ -204,6 +204,18 @@ impl Job {
     }
 }
 
+/// The PDF's first page, its longer edge `max_edge` pixels: a preview for a
+/// paper that is not open. Slow (it reads the file): call it off the UI
+/// thread. Locked PDFs have none.
+pub fn first_page(path: &std::path::Path, max_edge: u32) -> Result<Bitmap, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let doc = engine::parse(bytes, "").map_err(|e| match e {
+        LoadError::Locked => "the PDF is locked".to_string(),
+        LoadError::Other(why) => why,
+    })?;
+    engine::render_page(&doc, 0, max_edge)
+}
+
 fn load(path: &std::path::Path, password: &str) -> Result<Loaded, LoadError> {
     let bytes = std::fs::read(path).map_err(|e| LoadError::Other(e.to_string()))?;
     let doc = engine::parse(bytes, password)?;
