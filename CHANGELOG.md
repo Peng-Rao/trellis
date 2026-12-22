@@ -12,6 +12,7 @@ All notable changes to Trellis are recorded here. Versions follow
 - The inspector labels the journal's impact **IF**, as the table does, so the label no longer runs into the number.
 
 ### Fixed
+- On macOS the window buttons line up with the sidebar button when no PDF is open; they sat a few points higher. The tab bar is now as tall as the library's title bar.
 - Importing a PDF that is already in the library skips it, even when its title is too short to recognize it by.
 
 ## [0.3.0] - 2026-12-20

@@ -18,7 +18,7 @@ use crate::theme::{Look, parse_hex};
 use crate::util::button;
 
 /// The title bar's height; on macOS the traffic lights sit centred in it.
-pub const TITLE_BAR_H: f32 = 38.0;
+pub const TITLE_BAR_H: f32 = 48.0;
 
 /// The highlight colours, as Zotero offers them: `(#RRGGBB, name)`.
 pub const COLORS: [(&str, &str); 8] = [
