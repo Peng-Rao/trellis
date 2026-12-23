@@ -347,3 +347,6 @@
 "Saved the skill for {agent} at {file}" = "已為 {agent} 儲存技能：{file}"
 "The agent works through the trellis command-line tool, so it needs to be able to run commands. It can read, cite, write notes, tag and file papers and add new ones; it can never delete anything." = "智慧代理透過 trellis 命令列工具運作，因此需要能夠執行命令。它可以閱讀、引用、寫筆記、為論文加標籤和歸類，以及新增論文；但永遠不能刪除任何內容。"
 "Update Skill" = "更新技能"
+"Page {n}" = "第 {n} 頁"
+"No highlights yet" = "還沒有螢光標示"
+"Select text to highlight it or add a note." = "選取文字即可加上螢光標示或筆記。"

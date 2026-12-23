@@ -75,7 +75,7 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 ### 4. A reader in tabs
 
-![A paper open in a tab, with its outline and two highlights](docs/screenshots/reader.png)
+![A paper open in a tab, with its outline, two highlights and the Notes panel](docs/screenshots/reader.png)
 
 - Press <kbd>Return</kbd> or click a paper's progress bar to open it in a tab beside the library. Open as many as you like; the **Library** tab takes you back.
 - The PDF opens at the page where you stopped. Its outline sits on the left, and <kbd>⌘F</kbd> searches the text.
@@ -92,6 +92,7 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 - Select text, or double-click a word, and a bar floats over it with eight colours to highlight it, **Add Note** to highlight it and write a note, and **Copy**.
 - A highlight lights up under the pointer; click it to change its colour, edit its note or delete it.
+- The **Notes** panel beside the pages lists your highlights and notes in reading order. Click one to jump to it, or its pencil to edit it. It opens by itself when a paper has highlights; the toolbar's notes button shows or hides it.
 - Highlights are kept in your library, never written into the PDF, so the file stays exactly as it was.
 
 ### 6. Annotations from any reader

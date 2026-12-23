@@ -6,6 +6,7 @@ All notable changes to Trellis are recorded here. Versions follow
 ## [Unreleased]
 
 ### Added
+- The reader shows your highlights and notes in a **Notes** panel beside the pages, in reading order. Click one to jump to it; its pencil edits it. The panel opens by itself when a paper has highlights, and the toolbar's notes button shows or hides it.
 - `trellis read`, `note`, `tag`, `file`, `collections` and `tags`: read a PDF's text, write paper notes, tag and file papers, and list how the library is organized, from the command line. `trellis search` takes `--collection` and `--tag`, `trellis show --json` adds the abstract, note, reading progress and highlights, and papers can be named by DOI too.
 - Settings → AI installs the Trellis skill for Claude Code or Codex in one click.
 - The inspector shows a preview of the paper's first page at the top; click it to open the PDF.

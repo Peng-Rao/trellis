@@ -108,6 +108,11 @@ impl Trellis {
             position: saved,
         });
         self.sync_highlights(id);
+        // Open beside the notes when there are any to show.
+        let any = !self.store.highlights(id).is_empty();
+        if let Some(tab) = self.tab_mut(id) {
+            tab.reader.show_notes = any;
+        }
         self.active_tab = Some(id);
     }
 
@@ -123,6 +128,7 @@ impl Trellis {
                 quote: h.quote.clone(),
                 occurrence: h.occurrence as usize,
                 color: color(&h.color),
+                note: h.note.clone(),
             })
             .collect();
         if let Some(tab) = self.tab_mut(paper) {

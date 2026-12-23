@@ -60,6 +60,11 @@ pub const UI_STRINGS: &[&str] = &[
     "Unlock",
     "Wrong password",
     "Highlight",
+    "Notes",
+    "Edit",
+    "Page {n}",
+    "No highlights yet",
+    "Select text to highlight it or add a note.",
 ];
 
 static TRANSLATOR: std::sync::OnceLock<fn(&str) -> Option<&'static str>> =
@@ -109,6 +114,8 @@ pub struct Mark {
     pub quote: String,
     pub occurrence: usize,
     pub color: Color,
+    /// The note written on it; empty if none.
+    pub note: String,
 }
 
 /// Something the app has to act on.
@@ -284,6 +291,8 @@ pub struct PdfReader {
     /// Pixels per point on the window's display.
     px_scale: f32,
     pub show_outline: bool,
+    /// The list of highlights and notes beside the pages.
+    pub show_notes: bool,
     find: Option<Find>,
     marks: Vec<Mark>,
     /// Each page's highlights, found: `(id, colour, rects)`.
@@ -291,6 +300,10 @@ pub struct PdfReader {
     picked: Option<Picked>,
     /// The highlight under the pointer.
     hovered: Option<i64>,
+    /// The highlight last picked in the notes list, drawn outlined.
+    focused: Option<i64>,
+    /// Scroll to this highlight once its page has its text.
+    reveal: Option<i64>,
     events: Vec<ReaderEvent>,
     jobs: Vec<Job>,
     /// Scroll to this page on the next frame.
@@ -341,11 +354,14 @@ impl PdfReader {
             viewport: (0.0, 0.0),
             px_scale: 2.0,
             show_outline: false,
+            show_notes: false,
             find: None,
             marks: Vec::new(),
             mark_rects: HashMap::new(),
             picked: None,
             hovered: None,
+            focused: None,
+            reveal: None,
             events: Vec::new(),
             jobs: vec![Job::Load {
                 path: path.clone(),
@@ -610,7 +626,29 @@ impl PdfReader {
         }
     }
 
+    /// Scrolls to highlight `id` and outlines it.
+    pub fn go_to_mark(&mut self, id: i64) {
+        let Some(page) = self.marks.iter().find(|m| m.id == id).map(|m| m.page) else {
+            return;
+        };
+        self.focused = Some(id);
+        self.go_to_page(page);
+        self.reveal = Some(id);
+    }
+
+    fn mark_key(&self, id: i64) -> String {
+        format!("{}/mark-{id}-0", self.key)
+    }
+
+    /// Whether highlight `id` was found on its page, so it is drawn.
+    fn located(&self, id: i64) -> bool {
+        self.mark_rects
+            .values()
+            .any(|m| m.iter().any(|(mid, _, _)| *mid == id))
+    }
+
     pub fn go_to_page(&mut self, page: usize) {
+        self.reveal = None;
         if self.dims.is_empty() {
             self.resume = Some(page);
             return;
@@ -653,6 +691,15 @@ impl PdfReader {
         {
             self.go_to = None;
             tx.scroll_key_to(self.page_key(p), 0.0);
+        }
+        // A highlight asked for: its page first, then the highlight itself,
+        // a little below the top, once the page's text has found it.
+        if let Some(id) = self.reveal
+            && self.go_to.is_none()
+            && self.located(id)
+        {
+            self.reveal = None;
+            tx.scroll_key_to(self.mark_key(id), 96.0);
         }
     }
 
@@ -1024,6 +1071,14 @@ fn toolbar<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> El {
         r.find.is_some(),
         with(access, |r, tx| r.toggle_find(tx)),
     ))
+    .child(tool(
+        st,
+        format!("{k}/notes-toggle"),
+        "Notes",
+        &icons::NOTES,
+        r.show_notes,
+        with(access, |r, _| r.show_notes = !r.show_notes),
+    ))
 }
 
 fn find_bar<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> Option<El> {
@@ -1159,7 +1214,140 @@ fn body<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> El {
             .child(outline_view(r, st, access))
             .child(el().w(1.0).h_full().fill(st.separator));
     }
-    body.child(scroll)
+    body = body.child(scroll);
+    if r.show_notes {
+        body = body
+            .child(el().w(1.0).h_full().fill(st.separator))
+            .child(notes_view(r, st, access));
+    }
+    body
+}
+
+/// The highlights and notes made in this PDF, in reading order: a click goes
+/// to one, its pencil opens it.
+fn notes_view<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> El {
+    let k = &r.key;
+    // Reading order: by page, then by where the highlight starts on it when
+    // the page's text has found it.
+    let top = |id: i64, page: usize| {
+        r.mark_rects
+            .get(&page)
+            .and_then(|m| m.iter().find(|(mid, _, _)| *mid == id))
+            .and_then(|(_, _, rects)| rects.first())
+            .map_or(f32::MAX, |n| n.y)
+    };
+    let mut marks: Vec<&Mark> = r.marks.iter().collect();
+    marks.sort_by(|a, b| {
+        (a.page, top(a.id, a.page), a.occurrence, a.id)
+            .partial_cmp(&(b.page, top(b.id, b.page), b.occurrence, b.id))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let header = row()
+        .w_full()
+        .px(14.0)
+        .pt(12.0)
+        .pb(4.0)
+        .items_center()
+        .child(text(tr("Notes")).font(st.body).color(st.text))
+        .child(spacer())
+        .child(
+            text(marks.len().to_string())
+                .font(st.small)
+                .color(st.secondary),
+        );
+    let mut list = col()
+        .key(format!("{k}/notes-list"))
+        .w_full()
+        .px(8.0)
+        .pt(4.0)
+        .pb(12.0)
+        .gap(8.0);
+    if marks.is_empty() {
+        list = list.child(
+            col()
+                .w_full()
+                .px(6.0)
+                .pt(8.0)
+                .gap(4.0)
+                .child(text(tr("No highlights yet")).font(st.small).color(st.text))
+                .child(
+                    text(tr("Select text to highlight it or add a note."))
+                        .font(st.small)
+                        .color(st.secondary)
+                        .wrap(),
+                ),
+        );
+    }
+    for m in marks {
+        let id = m.id;
+        let lit = r.hovered == Some(id) || r.focused == Some(id);
+        let mut body = col().grow(1.0).min_w(0.0).gap(6.0).child(
+            text(m.quote.clone())
+                .font(st.small)
+                .color(st.secondary)
+                .wrap()
+                .max_lines(if m.note.is_empty() { 6 } else { 3 }),
+        );
+        if !m.note.is_empty() {
+            body = body.child(text(m.note.clone()).font(st.body).color(st.text).wrap());
+        }
+        body = body.child(
+            row()
+                .w_full()
+                .items_center()
+                .child(
+                    text(tr("Page {n}").replace("{n}", &(m.page + 1).to_string()))
+                        .font(st.small)
+                        .color(st.secondary),
+                )
+                .child(spacer())
+                .child(tool(
+                    st,
+                    format!("{k}/note-edit-{id}"),
+                    "Edit",
+                    &icons::PENCIL,
+                    false,
+                    with(access, move |r, _| {
+                        r.events.push(ReaderEvent::HighlightClicked(id));
+                    }),
+                )),
+        );
+        let hover_access = access.clone();
+        list = list.child(
+            row()
+                .key(format!("{k}/note-{id}"))
+                .role("button")
+                .label(m.quote.clone())
+                .w_full()
+                .gap(10.0)
+                .padding(10.0)
+                .radius(8.0)
+                .fill(if lit { st.hover } else { st.chip })
+                .hover(st.hover)
+                .cursor(rune::Cursor::Pointer)
+                .on_press(with(access, move |r, _| r.go_to_mark(id)))
+                .on_hover_change(move |s: &mut S, inside: bool, _: &mut Tx| {
+                    if let Some(r) = hover_access(s) {
+                        if inside {
+                            r.hovered = Some(id);
+                        } else if r.hovered == Some(id) {
+                            r.hovered = None;
+                        }
+                    }
+                })
+                .child(el().w(3.0).h_full().radius(1.5).fill(m.color))
+                .child(body),
+        );
+    }
+    col()
+        .key(format!("{k}/notes"))
+        .w(280.0)
+        .h_full()
+        .min_h(0.0)
+        .fill(st.bar)
+        .scroll(ScrollSpec::default())
+        .child(header)
+        .child(list)
 }
 
 fn outline_view<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> El {
@@ -1379,7 +1567,7 @@ fn page_view<S: 'static>(
     // Highlights under the text, so a drag over them still selects; the one
     // under the pointer stronger and outlined, as it opens on a click.
     for (id, color, rects) in r.mark_rects.get(&i).map(Vec::as_slice).unwrap_or(&[]) {
-        let hovered = r.hovered == Some(*id);
+        let hovered = r.hovered == Some(*id) || r.focused == Some(*id);
         page = page.children(
             boxes(rects, color.alpha(if hovered { 0.5 } else { 0.35 }))
                 .into_iter()
@@ -1424,6 +1612,7 @@ fn page_view<S: 'static>(
                 let at = tx.press_point();
                 let Some(r) = press_access(s) else { return };
                 r.picked = None;
+                r.focused = None;
                 let Some(at) = at else { return };
                 let (x, y) = (at.x / at.w.max(1.0), at.y / at.h.max(1.0));
                 if let Some(id) = hit(&press_marks, x, y) {
@@ -1542,6 +1731,16 @@ mod icons {
         SEARCH,
         "reader-search",
         r#"<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>"#
+    );
+    lucide!(
+        NOTES,
+        "reader-notes",
+        r#"<path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/>"#
+    );
+    lucide!(
+        PENCIL,
+        "reader-pencil",
+        r#"<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>"#
     );
     lucide!(
         X,

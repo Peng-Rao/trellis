@@ -347,3 +347,6 @@
 "Saved the skill for {agent} at {file}" = "{agent} 用のスキルを保存しました：{file}"
 "The agent works through the trellis command-line tool, so it needs to be able to run commands. It can read, cite, write notes, tag and file papers and add new ones; it can never delete anything." = "エージェントは trellis コマンドラインツールを使って作業するため、コマンドを実行できる必要があります。閲読、引用、メモの作成、タグ付けや分類、新しい論文の追加ができますが、削除は一切できません。"
 "Update Skill" = "スキルを更新"
+"Page {n}" = "{n} ページ"
+"No highlights yet" = "ハイライトはまだありません"
+"Select text to highlight it or add a note." = "テキストを選択してハイライトやメモを追加します。"

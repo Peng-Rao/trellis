@@ -347,3 +347,6 @@
 "Saved the skill for {agent} at {file}" = "Skill für {agent} gespeichert unter {file}"
 "The agent works through the trellis command-line tool, so it needs to be able to run commands. It can read, cite, write notes, tag and file papers and add new ones; it can never delete anything." = "Der Agent arbeitet mit dem Kommandozeilenwerkzeug trellis und muss deshalb Befehle ausführen können. Er kann lesen, zitieren, Notizen schreiben, Artikel verschlagworten und einordnen und neue hinzufügen; löschen kann er nie etwas."
 "Update Skill" = "Skill aktualisieren"
+"Page {n}" = "Seite {n}"
+"No highlights yet" = "Noch keine Markierungen"
+"Select text to highlight it or add a note." = "Markiere Text, um ihn hervorzuheben oder eine Notiz hinzuzufügen."
