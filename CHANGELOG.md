@@ -3,7 +3,7 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.3.1] - 2026-12-23
 
 ### Added
 - A sync button at the top right of the window, in the library and beside PDF tabs: click it to sync right away and see how it went. It turns red when syncing fails, and opens Settings → Sync while sync is off.
@@ -32,6 +32,16 @@ All notable changes to Trellis are recorded here. Versions follow
 
 ### Removed
 - `trellis mcp`, the MCP server, and the **Let assistants change the library** switch in Settings → AI.
+
+### Download
+
+| Platform | Installer | Archive |
+| --- | --- | --- |
+| macOS 14+ (Apple silicon) | `Trellis-0.3.1-macos-arm64.dmg`: open it and drag Trellis to Applications | `Trellis-0.3.1-macos-arm64.zip` |
+| Linux x64 (Debian, Ubuntu) | `trellis_0.3.1_amd64.deb`: `sudo apt install ./trellis_0.3.1_amd64.deb` | `Trellis-0.3.1-linux-x64.tar.gz` |
+| Windows 10/11 x64 | `Trellis-0.3.1-windows-x64-setup.exe` | `Trellis-0.3.1-windows-x64.zip` |
+
+The builds are not code-signed yet: on macOS, right-click Trellis and choose **Open** the first time; on Windows, choose **More info → Run anyway** in SmartScreen. `SHA256SUMS.txt` lists every file's checksum.
 
 ## [0.3.0] - 2026-12-20
 
