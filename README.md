@@ -319,7 +319,7 @@ skills/trellis               The Trellis skill (the app puts it in the prompt it
 - Network and PDF work runs on Rune's task pool and never blocks the interface.
 - PDFs are read in pure Rust by hayro (pinned exactly, as it is pre-1.0). The reader draws pages with CoreGraphics on macOS and hayro elsewhere, keeps only the pages near the view, and lays a selectable text layer from hayro over each.
 - Each change is written to SQLite, and the in-memory library is then rebuilt from the database.
-- Trellis is safe Rust throughout: every crate forbids `unsafe`, so the compiler rejects it.
+- All of Trellis’s own Rust code is written in Safe Rust. Every workspace crate and the app’s build script enforce `#![forbid(unsafe_code)]`. Third-party dependencies may use `unsafe`.
 - The app executable is `TrellisApp` rather than `Trellis`. macOS file systems are case-insensitive, so `Trellis` and the `trellis` CLI can't sit in the same folder.
 
 ## Development

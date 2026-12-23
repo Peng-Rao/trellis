@@ -305,7 +305,7 @@ skills/trellis               Trellis 技能（应用会把它放进提供给你�
 - 网络和 PDF 相关工作都在 Rune 的任务池中运行，不会阻塞界面。
 - PDF 由 hayro 以纯 Rust 读取（hayro 尚未到 1.0，因此固定到确切版本）。阅读器在 macOS 上用 CoreGraphics、在其他平台上用 hayro 绘制页面，只保留视图附近的页面，并在每页上覆盖由 hayro 生成的可选中文本层。
 - 每次修改都先写入 SQLite，然后从数据库重建内存中的文献库。
-- Trellis 全部使用安全的 Rust：每个 crate 都禁止 `unsafe`，编译器会拒绝它。
+- Trellis 自有的 Rust 代码全部使用 Safe Rust。工作区中的每个 crate 和应用构建脚本都启用了 `#![forbid(unsafe_code)]`。第三方依赖可能使用 `unsafe`。
 - 应用的可执行文件名为 `TrellisApp` 而不是 `Trellis`：macOS 文件系统不区分大小写，`Trellis` 和命令行工具 `trellis` 无法放在同一个文件夹中。
 
 ## 开发
@@ -323,7 +323,3 @@ script/icon.sh                                  # 从 assets/icon.svg 重新生�
 界面中的每个字符串都用英文编写，并包在 `t!("…")` 中；含有变量时使用 `tf!("… {n} …", n = …)`。英文原文就是 `app/locales/<code>.toml` 中的键。如果某种语言缺少代码用到的字符串、保留了不再使用的字符串，或丢掉了 `{占位符}`，`cargo test -p trellis-app` 就会失败。要新增一种语言，请添加对应文件，并在 `app/src/i18n.rs` 的 `LANGUAGES` 中加入一项。
 
 每次推送和拉取请求时，CI 都会在 macOS、Linux 和 Windows 上运行 Clippy、测试并生成发布包（格式检查只在 Linux 上运行），并把各平台的安装包作为构建产物上传。
-
-## 致谢
-
-Trellis 是受 [Lattice](https://github.com/stringer07/Lattice_release) 启发的独立实现。Lattice 是一款用 Swift 编写的原生 macOS 文献管理工具。Trellis 的功能和三栏式设计参考了 Lattice，但没有共用任何代码。

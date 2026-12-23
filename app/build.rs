@@ -1,5 +1,7 @@
 //! Embeds the app icon and version info in the Windows executable.
 
+#![forbid(unsafe_code)]
+
 fn main() {
     println!("cargo::rerun-if-changed=../assets/windows/trellis.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
