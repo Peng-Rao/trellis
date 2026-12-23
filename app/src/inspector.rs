@@ -348,7 +348,8 @@ fn labelled(look: &Look, label: &str, content: El) -> El {
             text(label.to_string())
                 .w(74.0)
                 .font(look.ty(11.0, 400.0))
-                .color(look.p.text_secondary),
+                .color(look.p.text_secondary)
+                .wrap(),
         )
         .child(el().grow(1.0).shrink().child(content))
 }
@@ -418,6 +419,21 @@ fn disclosure(look: &Look, key: &str, title: &str, open: bool, toggle: fn(&mut T
                 .font(look.ty(13.0, 500.0))
                 .color(p.text),
         )
+}
+
+/// A Unix time as the date and time here, to read and copy.
+fn moment(look: &Look, seconds: i64) -> El {
+    let shown = chrono::DateTime::from_timestamp(seconds, 0)
+        .map(|d| {
+            d.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        })
+        .unwrap_or_default();
+    text(shown)
+        .font(look.body())
+        .color(look.p.text)
+        .selectable(true)
 }
 
 fn metadata(s: &Trellis, look: &Look, paper: &Paper) -> El {
@@ -712,6 +728,16 @@ fn metadata(s: &Trellis, look: &Look, paper: &Paper) -> El {
                 .child(add("add-tag-to-paper", tags_menu)),
         ))
         .child(labelled(look, t!("PDF"), pdf_line))
+        .child(labelled(
+            look,
+            t!("Date Added"),
+            moment(look, paper.date_added),
+        ))
+        .child(labelled(
+            look,
+            t!("Modified"),
+            moment(look, paper.date_modified),
+        ))
         .child(gap())
         .child(section_label(look, t!("CONTENT")))
         .child(disclosure(
