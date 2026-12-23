@@ -225,6 +225,7 @@ cargo run -p trellis-app
 | --- | --- |
 | <kbd>Return</kbd> | 在标签页中打开 PDF |
 | <kbd>Delete</kbd> | 删除选中的论文 |
+| <kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd> | 撤销 / 重做对文献库的修改 |
 | <kbd>⌘F</kbd> | 搜索文献库，或在标签页中搜索 PDF |
 | <kbd>⌘O</kbd> | 导入文件 |
 | <kbd>⇧⌘D</kbd> | 通过 DOI、arXiv 编号或 ISBN 添加 |

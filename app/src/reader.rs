@@ -313,7 +313,7 @@ impl Trellis {
                     note: String::new(),
                     created: chrono::Utc::now().timestamp(),
                 };
-                let Some(saved) = self.mutate(|s| s.add_highlight(highlight)) else {
+                let Some(saved) = self.change(|s| s.add_highlight(highlight)) else {
                     return;
                 };
                 self.sync_highlights(paper);
@@ -356,13 +356,13 @@ impl Trellis {
         let mut h = edit.highlight;
         h.note = edit.note.text.trim_end().to_string();
         let paper = h.paper_id;
-        self.mutate(|s| s.update_highlight(&h));
+        self.change(|s| s.update_highlight(&h));
         self.sync_highlights(paper);
     }
 
     pub fn delete_highlight(&mut self, h: &Highlight) {
         let paper = h.paper_id;
-        self.mutate(|s| s.delete_highlight(h));
+        self.change(|s| s.delete_highlight(h));
         self.sync_highlights(paper);
     }
 }

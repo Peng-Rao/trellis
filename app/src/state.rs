@@ -11,6 +11,7 @@ use trellis_core::db;
 use trellis_core::library::{Filter, Sort, SortKey};
 use trellis_core::model::{CollectionId, Paper, PaperId, TagId};
 use trellis_core::store::Store;
+use trellis_core::undo::{Snapshot, Step};
 
 use crate::inspector::InspectorState;
 use crate::reader::ReaderTab;
@@ -25,6 +26,8 @@ pub const INSPECTOR_RANGE: (f32, f32) = (260., 520.);
 /// How often the database is checked for changes made by the `trellis` CLI
 /// (AI agents and scripts), in seconds.
 const RELOAD_EVERY: f64 = 1.5;
+/// How many changes ⌘Z can take back.
+const UNDO_LIMIT: usize = 100;
 
 pub struct Progress {
     pub label: String,
@@ -95,6 +98,9 @@ pub struct Trellis {
     /// The selected papers in table order; the first is the inspector's.
     pub selection: Vec<PaperId>,
     pub collapsed: HashSet<CollectionId>,
+    /// Changes ⌘Z takes back, the latest last, and those ⇧⌘Z makes again.
+    pub undo: Vec<trellis_core::undo::Step>,
+    pub redo: Vec<trellis_core::undo::Step>,
     /// Where what is being dragged in the sidebar would land.
     pub drop_target: Option<crate::sidebar::DropAt>,
     pub sidebar: PaneState,
@@ -190,6 +196,8 @@ impl Trellis {
             table,
             selection: Vec::new(),
             collapsed: HashSet::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
             drop_target: None,
             sidebar,
             inspector_pane,
@@ -357,6 +365,53 @@ impl Trellis {
         self.sync_soon();
         self.journals_soon();
         out
+    }
+
+    /// [`Self::mutate`] for what the user does: ⌘Z takes it back.
+    pub fn change<R>(&mut self, f: impl FnOnce(&mut Store) -> db::Result<R>) -> Option<R> {
+        let before = Snapshot::take(&self.store).ok();
+        let out = self.mutate(f);
+        if out.is_some()
+            && let Some(before) = before
+            && let Ok(after) = Snapshot::take(&self.store)
+            && let Some(step) = Step::between(&before, &after)
+        {
+            self.undo.push(step);
+            if self.undo.len() > UNDO_LIMIT {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+        out
+    }
+
+    /// ⌘Z: takes back the last change.
+    pub fn undo(&mut self) {
+        let Some(step) = self.undo.pop() else { return };
+        if self.mutate(|s| s.undo(&step)).is_some() {
+            self.redo.push(step);
+            self.after_undo();
+        }
+    }
+
+    /// ⇧⌘Z: makes again the change last taken back.
+    pub fn redo(&mut self) {
+        let Some(step) = self.redo.pop() else { return };
+        if self.mutate(|s| s.redo(&step)).is_some() {
+            self.undo.push(step);
+            self.after_undo();
+        }
+    }
+
+    /// Open PDFs show their highlights as they are now; a paper gone closes.
+    fn after_undo(&mut self) {
+        let open: Vec<PaperId> = self.tabs.iter().map(|t| t.id).collect();
+        for id in open {
+            self.sync_highlights(id);
+        }
+        self.close_stale_readers();
+        self.selection
+            .retain(|id| self.store.lib.paper(*id).is_some());
     }
 
     pub fn save_settings(&mut self) {

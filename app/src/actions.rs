@@ -15,6 +15,9 @@ pub struct Command {
     pub run: fn(&mut Trellis, &mut Tx),
     /// A line above it in its menu.
     pub separator_before: bool,
+    /// A focused text field takes the key first (its own ⌘Z), the command
+    /// only when nothing else does.
+    pub keys_first: bool,
 }
 
 const fn cmd(
@@ -29,7 +32,13 @@ const fn cmd(
         keys,
         run,
         separator_before: false,
+        keys_first: false,
     }
+}
+
+const fn keys_first(mut c: Command) -> Command {
+    c.keys_first = true;
+    c
 }
 
 const fn sep(mut c: Command) -> Command {
@@ -83,7 +92,17 @@ pub fn commands() -> Vec<Command> {
                 tx.close_window();
             }
         })),
-        cmd(edit, "Find", Some("mod+f"), |s, tx| s.focus_search(tx)),
+        keys_first(cmd(edit, "Undo", Some("mod+z"), |s, tx| {
+            if !tx.text_focused() {
+                s.undo()
+            }
+        })),
+        keys_first(cmd(edit, "Redo", Some("mod+shift+z"), |s, tx| {
+            if !tx.text_focused() {
+                s.redo()
+            }
+        })),
+        sep(cmd(edit, "Find", Some("mod+f"), |s, tx| s.focus_search(tx))),
         cmd(view, "Toggle Sidebar", Some("mod+alt+s"), |s, _| {
             s.toggle_sidebar()
         }),
@@ -174,6 +193,9 @@ pub fn menu_items() -> Vec<MenuItem<Trellis>> {
             && let Ok(shortcut) = keys.parse()
         {
             item = item.key_equivalent(shortcut);
+        }
+        if c.keys_first {
+            item = item.keys_first();
         }
         items.push(place(item));
     }

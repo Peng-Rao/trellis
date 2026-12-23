@@ -238,6 +238,7 @@ On Linux and Windows, use <kbd>Ctrl</kbd> where macOS uses <kbd>⌘</kbd>.
 | --- | --- |
 | <kbd>Return</kbd> | Open the PDF in a tab |
 | <kbd>Delete</kbd> | Delete the selected papers |
+| <kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd> | Undo / redo a change to the library |
 | <kbd>⌘F</kbd> | Search the library, or the PDF in a tab |
 | <kbd>⌘O</kbd> | Import files |
 | <kbd>⇧⌘D</kbd> | Add by DOI, arXiv id or ISBN |

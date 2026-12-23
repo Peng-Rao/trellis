@@ -21,4 +21,5 @@ pub mod store;
 pub mod sync;
 pub mod template;
 pub mod text_clean;
+pub mod undo;
 pub mod zotero;

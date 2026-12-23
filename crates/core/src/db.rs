@@ -636,6 +636,63 @@ impl Database {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Every highlight in the library, by the `uid` that names it across
+    /// computers.
+    pub fn all_highlights(&self) -> Result<Vec<(String, Highlight)>> {
+        if self.version()? < 3 {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT id, paper_id, page_index, quote, occurrence, color, note, created, \
+             COALESCE(uid, CAST(id AS TEXT)) FROM highlights",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(8)?,
+                Highlight {
+                    id: r.get(0)?,
+                    paper_id: uuid_col(r, 1)?,
+                    page_index: r.get(2)?,
+                    quote: r.get(3)?,
+                    occurrence: r.get(4)?,
+                    color: r.get(5)?,
+                    note: r.get(6)?,
+                    created: r.get(7)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Puts back a highlight as it was, with its id and `uid`.
+    pub fn restore_highlight(&self, uid: &str, h: &Highlight) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO highlights \
+             (id, paper_id, page_index, quote, occurrence, color, note, created, uid) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                h.id,
+                h.paper_id.to_string(),
+                h.page_index,
+                h.quote,
+                h.occurrence,
+                h.color,
+                h.note,
+                h.created,
+                uid
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_reading_position(&self, id: PaperId) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM reading_positions WHERE paper_id = ?1",
+            params![id.to_string()],
+        )?;
+        Ok(())
+    }
+
     pub fn update_highlight(&self, id: i64, color: &str, note: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE highlights SET color = ?2, note = ?3 WHERE id = ?1",

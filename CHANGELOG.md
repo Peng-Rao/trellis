@@ -6,6 +6,7 @@ All notable changes to Trellis are recorded here. Versions follow
 ## [Unreleased]
 
 ### Added
+- **Undo and redo** (⌘Z, ⇧⌘Z, also in the Edit menu) for what you change in the library: edits to a paper's details and notes, ratings, collections and tags, highlights, filing and dragging, and deleting papers, collections or tags, which come back with their highlights, tags and reading position. In a text field the keys still undo your typing. Imports, metadata refreshes, renaming or moving PDFs, and changes from sync are not undone.
 - The reader shows your highlights and notes in a **Notes** panel beside the pages, in reading order. Click one to jump to it; its pencil edits it. The panel opens by itself when a paper has highlights, and the toolbar's notes button shows or hides it.
 - `trellis read`, `note`, `tag`, `file`, `collections` and `tags`: read a PDF's text, write paper notes, tag and file papers, and list how the library is organized, from the command line. `trellis search` takes `--collection` and `--tag`, `trellis show --json` adds the abstract, note, reading progress and highlights, and papers can be named by DOI too.
 - Settings → AI installs the Trellis skill for Claude Code or Codex in one click.

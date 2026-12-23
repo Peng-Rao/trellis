@@ -283,17 +283,17 @@ impl Trellis {
             Field::Abstract => p.abstract_text = v,
             Field::Note => {
                 let id = p.id;
-                self.mutate(|s| s.set_note(id, value.trim_end(), false));
+                self.change(|s| s.set_note(id, value.trim_end(), false));
                 return;
             }
         }
-        self.mutate(|s| s.update(&p));
+        self.change(|s| s.update(&p));
     }
 
     fn set_paper_type(&mut self, id: PaperId, t: PaperType) {
         if let Some(mut p) = self.store.lib.paper(id).cloned() {
             p.paper_type = t;
-            self.mutate(|s| s.update(&p));
+            self.change(|s| s.update(&p));
         }
     }
 }

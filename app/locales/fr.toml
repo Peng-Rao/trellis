@@ -351,3 +351,5 @@
 "No highlights yet" = "Aucun surlignage pour l’instant"
 "Select text to highlight it or add a note." = "Sélectionnez du texte pour le surligner ou ajouter une note."
 "{n} papers" = "{n} articles"
+"Undo" = "Annuler"
+"Redo" = "Rétablir"

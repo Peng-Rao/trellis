@@ -351,3 +351,5 @@
 "No highlights yet" = "还没有高亮"
 "Select text to highlight it or add a note." = "选中文字即可高亮或添加笔记。"
 "{n} papers" = "{n} 篇论文"
+"Undo" = "撤销"
+"Redo" = "重做"

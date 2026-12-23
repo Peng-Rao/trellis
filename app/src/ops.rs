@@ -74,11 +74,11 @@ impl Trellis {
     }
 
     pub fn set_rating(&mut self, ids: &[PaperId], rating: u8) {
-        self.mutate(|s| s.set_rating(ids, rating));
+        self.change(|s| s.set_rating(ids, rating));
     }
 
     pub fn set_collection(&mut self, ids: &[PaperId], c: CollectionId, on: bool) {
-        self.mutate(|s| {
+        self.change(|s| {
             if on {
                 s.add_to_collection(ids, c)
             } else {
@@ -89,14 +89,14 @@ impl Trellis {
 
     /// Moves papers from collection `from` into `to`.
     pub fn move_papers(&mut self, ids: &[PaperId], from: CollectionId, to: CollectionId) {
-        self.mutate(|s| {
+        self.change(|s| {
             s.add_to_collection(ids, to)?;
             s.remove_from_collection(ids, from)
         });
     }
 
     pub fn set_tag(&mut self, ids: &[PaperId], t: TagId, on: bool) {
-        self.mutate(|s| {
+        self.change(|s| {
             if on {
                 s.add_tag(ids, t)
             } else {
@@ -149,7 +149,7 @@ impl Trellis {
                 }
             }
         }
-        self.mutate(|s| s.delete(&ids, false));
+        self.change(|s| s.delete(&ids, false));
         self.close_stale_readers();
     }
 
@@ -371,7 +371,7 @@ impl Trellis {
             t!("Create"),
             move |s, name, _| {
                 let papers = papers.clone();
-                s.mutate(|st| {
+                s.change(|st| {
                     let id = st.create_collection(&name, parent)?;
                     if !papers.is_empty() {
                         st.add_to_collection(&papers, id)?;
@@ -398,13 +398,13 @@ impl Trellis {
             &name,
             t!("Rename"),
             move |s, name, _| {
-                s.mutate(|st| st.rename_collection(id, &name));
+                s.change(|st| st.rename_collection(id, &name));
             },
         );
     }
 
     pub fn set_include_children(&mut self, id: CollectionId, include: bool) {
-        self.mutate(|s| s.set_include_children(id, include));
+        self.change(|s| s.set_include_children(id, include));
     }
 
     pub fn move_collection(
@@ -413,7 +413,7 @@ impl Trellis {
         parent: Option<CollectionId>,
         index: usize,
     ) {
-        self.mutate(|s| s.move_collection(id, parent, index));
+        self.change(|s| s.move_collection(id, parent, index));
     }
 
     pub fn confirm_delete_collection(&mut self, id: CollectionId) {
@@ -432,7 +432,7 @@ impl Trellis {
                 if matches!(s.filter, Filter::Collection(c) if c == id) {
                     s.filter = Filter::All;
                 }
-                s.mutate(|st| st.delete_collection(id));
+                s.change(|st| st.delete_collection(id));
             },
         );
     }
@@ -445,7 +445,7 @@ impl Trellis {
             t!("Create"),
             move |s, name, _| {
                 let papers = papers.clone();
-                s.mutate(|st| {
+                s.change(|st| {
                     let id = st.ensure_tag(&name)?;
                     if !papers.is_empty() {
                         st.add_tag(&papers, id)?;
@@ -469,13 +469,13 @@ impl Trellis {
             &name,
             t!("Rename"),
             move |s, name, _| {
-                s.mutate(|st| st.rename_tag(id, &name));
+                s.change(|st| st.rename_tag(id, &name));
             },
         );
     }
 
     pub fn set_tag_color(&mut self, id: TagId, color: Option<String>) {
-        self.mutate(|s| s.set_tag_color(id, color));
+        self.change(|s| s.set_tag_color(id, color));
     }
 
     pub fn confirm_delete_tag(&mut self, id: TagId) {
@@ -494,7 +494,7 @@ impl Trellis {
                 if matches!(s.filter, Filter::Tag(t) if t == id) {
                     s.filter = Filter::All;
                 }
-                s.mutate(|st| st.delete_tag(id));
+                s.change(|st| st.delete_tag(id));
             },
         );
     }
