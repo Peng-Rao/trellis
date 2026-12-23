@@ -87,6 +87,14 @@ impl Trellis {
         });
     }
 
+    /// Moves papers from collection `from` into `to`.
+    pub fn move_papers(&mut self, ids: &[PaperId], from: CollectionId, to: CollectionId) {
+        self.mutate(|s| {
+            s.add_to_collection(ids, to)?;
+            s.remove_from_collection(ids, from)
+        });
+    }
+
     pub fn set_tag(&mut self, ids: &[PaperId], t: TagId, on: bool) {
         self.mutate(|s| {
             if on {

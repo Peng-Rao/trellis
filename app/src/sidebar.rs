@@ -162,12 +162,19 @@ fn drop_target(r: El, filter: Filter) -> El {
         },
     )
     .on_payload_drop(
-        move |s: &mut Trellis, payload: &rune::DragPayload, point, _: &mut Tx| {
+        move |s: &mut Trellis, payload: &rune::DragPayload, point, tx: &mut Tx| {
             s.drop_target = None;
             if let Some(drag) = payload.downcast_ref::<PaperDrag>() {
                 match filter {
-                    Filter::Collection(c) => s.set_collection(&drag.0, c, true),
-                    Filter::Tag(t) => s.set_tag(&drag.0, t, true),
+                    // Out of the collection shown into another moves them, as
+                    // Finder does; with ⌥ held they stay in both.
+                    Filter::Collection(c) => match drag.from {
+                        Some(from) if from != c && !tx.mods().alt => {
+                            s.move_papers(&drag.papers, from, c)
+                        }
+                        _ => s.set_collection(&drag.papers, c, true),
+                    },
+                    Filter::Tag(t) => s.set_tag(&drag.papers, t, true),
                     _ => {}
                 }
             } else if let Some(drag) = payload.downcast_ref::<CollectionDrag>()

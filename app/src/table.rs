@@ -4,8 +4,8 @@ use std::borrow::Cow;
 
 use rune::{Align, DragPayload, El, PointerPress, Tx, el, icon, row, text};
 use rune_kit::{Cell, SortDir, Table, TableColumn};
-use trellis_core::library::SortKey;
-use trellis_core::model::{Paper, PaperId, PaperType};
+use trellis_core::library::{Filter, SortKey};
+use trellis_core::model::{CollectionId, Paper, PaperId, PaperType};
 
 use crate::icons;
 use crate::state::Trellis;
@@ -172,7 +172,12 @@ impl Row {
 }
 
 /// Papers dragged from the table, onto a collection or tag in the sidebar.
-pub struct PaperDrag(pub Vec<PaperId>);
+pub struct PaperDrag {
+    pub papers: Vec<PaperId>,
+    /// The collection shown when the drag began: dropped on another, the
+    /// papers move out of it.
+    pub from: Option<CollectionId>,
+}
 
 /// The papers an action on row `i` applies to: the whole selection when the
 /// row is part of it, otherwise just that row.
@@ -305,7 +310,11 @@ pub fn view(s: &Trellis, look: &Look) -> El {
                 } else {
                     vec![id]
                 };
-                Some(DragPayload::new(PaperDrag(ids)))
+                let from = match s.filter {
+                    Filter::Collection(c) => Some(c),
+                    _ => None,
+                };
+                Some(DragPayload::new(PaperDrag { papers: ids, from }))
             })
             .drag_preview_label(preview)
             .on_payload_drag_start(move |s: &mut Trellis, _, _| {
