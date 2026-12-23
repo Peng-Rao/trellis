@@ -232,7 +232,10 @@ impl Trellis {
                     Ok(b) => {
                         let aspect = b.height as f32 / b.width.max(1) as f32;
                         preview.page = Some((
-                            Pixels::from_rgba_gpu_only(b.width, b.height, b.rgba),
+                            // With a copy in memory: Rune lets go of a picture
+                            // out of sight, as while a PDF's tab is shown, and
+                            // one only the GPU had would come back blank.
+                            Pixels::from_rgba(b.width, b.height, b.rgba),
                             aspect,
                         ));
                     }
