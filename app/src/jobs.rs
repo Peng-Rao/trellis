@@ -437,19 +437,25 @@ impl Trellis {
             self.spawn(
                 "refresh metadata",
                 move || {
-                    let record = metadata::resolve(&metadata::lookup_for(&p));
+                    let lookup = trellis_pdf::refresh_lookup(&p);
+                    let (record, rejected) = metadata::resolve_checked(&lookup);
                     let anns = pdf.and_then(|(path, progress)| extract(path, &progress).ok());
-                    (p, record, anns)
+                    (p, record, rejected, anns)
                 },
-                move |s, (mut p, record, anns), _| {
+                move |s, (mut p, record, rejected, anns), _| {
                     if let Some(id) = read_id {
                         s.end_pdf_read(id);
                     }
                     let found = record.is_some();
-                    if let Some(r) = record {
+                    // An identifier that turned out to name another work goes,
+                    // with what its record brought.
+                    rejected.clear(&mut p);
+                    if let Some(r) = &record {
                         let citekey = p.citekey.clone();
                         r.apply(&mut p, true);
                         p.citekey = citekey;
+                    }
+                    if found || rejected.any() {
                         s.mutate(|st| st.update(&p));
                     }
                     if let Some((anns, mtime)) = anns {

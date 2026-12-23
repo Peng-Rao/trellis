@@ -218,6 +218,22 @@ const IDENTIFIER_TITLE_GUARD: f64 = 0.5;
 /// Looks a paper up. Services are queried in parallel; the most authoritative
 /// answer fills the record first and the others fill what it lacks.
 pub fn resolve(lookup: &Lookup) -> Option<Record> {
+    resolve_checked(lookup).0
+}
+
+/// The identifiers a lookup carried whose records turned out to be another
+/// work, so a refresh can drop them and what they brought.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Rejected {
+    pub doi: bool,
+    pub arxiv: bool,
+    pub isbn: bool,
+}
+
+/// [`resolve`], also saying which of the lookup's identifiers named another
+/// work.
+pub fn resolve_checked(lookup: &Lookup) -> (Option<Record>, Rejected) {
+    let mut rejected = Rejected::default();
     let agent = agent();
     let mut lookup = lookup.clone();
     if let Some(doi) = lookup.doi.as_deref().map(normalize_doi) {
@@ -231,6 +247,13 @@ pub fn resolve(lookup: &Lookup) -> Option<Record> {
         .title
         .as_deref()
         .filter(|t| t.split_whitespace().count() >= 3);
+    // Checking an identifier's record against the title takes less: two
+    // words are enough to tell a book on English conversation from a
+    // magazine column.
+    let guard_title = lookup
+        .title
+        .as_deref()
+        .filter(|t| t.split_whitespace().count() >= 2);
     // An identifier read from the PDF's text can belong to a cited work, so
     // its record must fit the PDF's own title; the next identifier gets a turn.
     let mut identifiers = Vec::new();
@@ -248,15 +271,30 @@ pub fn resolve(lookup: &Lookup) -> Option<Record> {
             Identifier::Doi(doi) => resolve_doi(&agent, doi),
             Identifier::Isbn(isbn) => resolve_isbn(&agent, isbn),
         };
-        match (record, hint_title) {
-            (Some(r), Some(t)) if !titles_fit(&r.title, t) => {
-                tracing::debug!("{id:?}: its record's title does not fit the PDF's");
-            }
-            (Some(r), _) => return Some(r),
-            (None, _) => {}
+        let Some(r) = record else { continue };
+        let Some(t) = guard_title else {
+            return (Some(r), rejected);
+        };
+        // A book's ISBN on its copyright page is its own, even when the
+        // title on record differs from the one it was saved under, once its
+        // authors are on the pages.
+        let book_by_authors = matches!(id, Identifier::Isbn(_))
+            && lookup.text.as_deref().is_some_and(|t| !t.trim().is_empty())
+            && corroborated(&r, t, &lookup);
+        if titles_fit(&r.title, t) || book_by_authors {
+            return (Some(r), rejected);
+        }
+        tracing::debug!("{id:?}: its record's title does not fit the paper's");
+        match id {
+            Identifier::Arxiv(_) => rejected.arxiv = true,
+            Identifier::Doi(_) => rejected.doi = true,
+            Identifier::Isbn(_) => rejected.isbn = true,
         }
     }
-    hint_title.and_then(|t| resolve_title(&agent, t, &lookup))
+    (
+        hint_title.and_then(|t| resolve_title(&agent, t, &lookup)),
+        rejected,
+    )
 }
 
 #[derive(Debug)]
@@ -404,6 +442,39 @@ fn resolve_title(agent: &ureq::Agent, title: &str, lookup: &Lookup) -> Option<Re
     Some(finish(best))
 }
 
+impl Rejected {
+    pub fn any(self) -> bool {
+        self.doi || self.arxiv || self.isbn
+    }
+
+    /// Clears from `p` the identifiers that named another work and what their
+    /// records filled in: a DOI's journal, issue, pages and abstract.
+    pub fn clear(self, p: &mut Paper) {
+        if self.doi {
+            let doi = p.doi.to_lowercase();
+            if !doi.is_empty() && p.url.to_lowercase().contains(&doi) {
+                p.url.clear();
+            }
+            p.doi.clear();
+            p.journal.clear();
+            p.volume.clear();
+            p.issue.clear();
+            p.pages.clear();
+            p.abstract_text.clear();
+            p.publisher.clear();
+        }
+        if self.arxiv {
+            if p.doi.to_lowercase().starts_with("10.48550/arxiv.") {
+                p.doi.clear();
+            }
+            p.arxiv_id.clear();
+        }
+        if self.isbn {
+            p.isbn.clear();
+        }
+    }
+}
+
 /// The lookup hints a paper already carries, for a metadata refresh.
 pub fn lookup_for(p: &Paper) -> Lookup {
     let some = |s: &str| (!s.trim().is_empty()).then(|| s.trim().to_string());
@@ -534,6 +605,36 @@ mod tests {
             "A Mathematical Theory of Communication in Noisy Channels",
             &bare
         ));
+    }
+
+    #[test]
+    fn a_rejected_doi_takes_what_it_brought() {
+        let mut p = Paper::new("English Conversation");
+        p.doi = "10.1287/lytx.2008.06.07".into();
+        p.url = "https://doi.org/10.1287/LYTX.2008.06.07".into();
+        p.journal = "Winter 2008".into();
+        p.abstract_text = "Someone else's abstract".into();
+        p.isbn = "9781259642180".into();
+        Rejected {
+            doi: true,
+            ..Default::default()
+        }
+        .clear(&mut p);
+        assert!(p.doi.is_empty() && p.url.is_empty() && p.journal.is_empty());
+        assert!(p.abstract_text.is_empty());
+        assert_eq!(p.isbn, "9781259642180", "the ISBN was not rejected");
+        assert!(!Rejected::default().any());
+    }
+
+    #[test]
+    #[ignore = "live network"]
+    fn live_rejects_a_doi_for_another_work() {
+        let (_, rejected) = resolve_checked(&Lookup {
+            doi: Some("10.1287/lytx.2008.06.07".into()),
+            title: Some("English Coversation".into()),
+            ..Default::default()
+        });
+        assert!(rejected.doi);
     }
 
     #[test]

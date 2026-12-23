@@ -13,10 +13,12 @@ All notable changes to Trellis are recorded here. Versions follow
 - `trellis import` adds papers from the command line: PDFs, folders of PDFs, .bib and .ris files, and DOIs, arXiv ids or ISBNs, into a collection and with tags if you like. It works like Import in the app: PDFs are looked up online and their annotations read, papers already in the library are skipped (or updated with `--replace`), and PDFs are organized or renamed as Settings say.
 
 ### Changed
+- Refreshing metadata reads the paper's PDF again, as importing it does: identifiers the paper lacks, a book's ISBN from its copyright page, and the names on its first pages, which confirm a book whose saved title differs from its catalogue title.
 - AI agents work with the library through the Trellis skill and the `trellis` command-line tool instead of an MCP server. The skill teaches them the commands; they can do everything they could before and still never delete anything. Update the skill from Settings → AI, and remove `trellis` from your agents' MCP servers (for Claude Code: `claude mcp remove trellis`).
 - The inspector labels the journal's impact **IF**, as the table does, so the label no longer runs into the number.
 
 ### Fixed
+- Refreshing a paper's metadata checks the DOI, arXiv id or ISBN it was saved with against its title, even a two-word one. An identifier that names another work is dropped, with the journal, issue, pages and abstract it brought in, so a wrong record no longer comes back on every refresh.
 - Papers can be dragged from the table onto a collection or tag in the sidebar again, to file or tag them; drag a selection to move all of it. Dragged out of the collection you are viewing into another, papers move rather than staying in both; hold ⌥ to keep them in both. Collections can be dragged again too: onto another collection to nest them, between two to reorder them, or onto the Collections heading to bring one back to the top level.
 - With a PDF open, the library no longer spends a row on the sidebar button under the tabs: the button sits in the tab bar.
 - On macOS the window buttons line up with the sidebar button when no PDF is open; they sat a few points higher. The tab bar is now as tall as the library's title bar.

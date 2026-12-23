@@ -76,10 +76,11 @@ pub fn paper_for_import(path: &Path, online: bool, looking_up: impl FnOnce()) ->
     let mut paper = import::baseline_paper(path, &probe);
     let mut lookup = import::lookup_from_probe(&probe);
     if lookup.isbn.is_none()
-        && let Some(isbn) = book_isbn(path)
+        && let Some((isbn, front)) = book_isbn(path)
     {
         paper.isbn = isbn.clone();
         lookup.isbn = Some(isbn);
+        append_text(&mut lookup, &front);
     }
     if online && !lookup.is_empty() {
         looking_up();
@@ -91,22 +92,58 @@ pub fn paper_for_import(path: &Path, online: bool, looking_up: impl FnOnce()) ->
     paper
 }
 
+/// What a metadata refresh asks about `p`: the identifiers it carries, and,
+/// when its PDF can be read, what the PDF says: identifiers it lacks, a
+/// book's ISBN, and the first pages' text, where the right record's authors
+/// are named.
+pub fn refresh_lookup(p: &Paper) -> metadata::Lookup {
+    let mut lookup = metadata::lookup_for(p);
+    let Some(path) = p.pdf_path.as_deref().filter(|path| path.is_file()) else {
+        return lookup;
+    };
+    let probe = probe(path, 2).unwrap_or_default();
+    let found = import::lookup_from_probe(&probe);
+    lookup.doi = lookup.doi.or(found.doi);
+    lookup.arxiv = lookup.arxiv.or(found.arxiv);
+    lookup.isbn = lookup.isbn.or(found.isbn);
+    lookup.text = found.text;
+    if let Some((isbn, front)) = book_isbn(path) {
+        lookup.isbn.get_or_insert(isbn);
+        append_text(&mut lookup, &front);
+    }
+    lookup
+}
+
+fn append_text(lookup: &mut metadata::Lookup, more: &str) {
+    let text = lookup.text.get_or_insert_with(String::new);
+    text.push('\n');
+    text.push_str(more);
+}
+
 /// Below this many pages a PDF is taken for an article, not a book.
 const BOOK_PAGES: usize = 40;
 /// A book's ISBN is on its copyright page, a few pages after the cover.
 const ISBN_PAGES: usize = 12;
 
-/// The ISBN on a book's front pages, past the two the probe read.
-fn book_isbn(path: &Path) -> Option<String> {
+/// The ISBN on a book's front pages, past the two the probe read, with those
+/// pages' text: the title page names the authors.
+fn book_isbn(path: &Path) -> Option<(String, String)> {
     let pages = text(path, 0, 0).ok()?.page_count;
     if pages < BOOK_PAGES {
         return None;
     }
     let front = text(path, 2, ISBN_PAGES - 2).ok()?;
-    front
+    let isbn = front
         .pages
         .iter()
-        .find_map(|p| trellis_core::identifiers::find_isbn(&p.text))
+        .find_map(|p| trellis_core::identifiers::find_isbn(&p.text))?;
+    let text = front
+        .pages
+        .iter()
+        .map(|p| p.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some((isbn, text))
 }
 
 /// The file's modification time, which decides whether annotations are stale.
