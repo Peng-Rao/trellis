@@ -250,7 +250,6 @@ pub struct Settings {
     pub templates: Templates,
     pub citation: Citation,
     pub interface: Interface,
-    pub ai: Ai,
     pub sync: Sync,
 }
 
@@ -261,23 +260,6 @@ pub struct Sync {
     pub enabled: bool,
     /// `None` uses `Trellis` in iCloud Drive.
     pub folder: Option<PathBuf>,
-}
-
-/// What AI assistants connected through `trellis mcp` may do.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Ai {
-    /// Whether they may change the library (notes, tags, collections, new
-    /// papers) or only read it. They can never delete anything.
-    pub allow_changes: bool,
-}
-
-impl Default for Ai {
-    fn default() -> Self {
-        Self {
-            allow_changes: true,
-        }
-    }
 }
 
 impl Settings {

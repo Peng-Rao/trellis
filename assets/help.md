@@ -50,6 +50,9 @@ trellis render --citekey vaswani:2017 --annotations
 trellis pick --annotations      # choose a paper in a picker window
 trellis bibtex --citekey vaswani:2017
 trellis import paper.pdf --collection Inbox   # add PDFs, .bib/.ris files or DOIs
+trellis read vaswani:2017 --from 3            # a PDF's text, 10 pages at a time
 ```
 
 In Shortcuts, use *Run Shell Script* with one of these commands and pass the output to Obsidian, Bear, Notion or the clipboard. `trellis://paper/<id>` links (the `trellisurl` template variable) open a paper in Trellis.
+
+AI agents such as Claude Code and Codex use the same tool. In Settings → AI, **Install Skill** teaches them the commands, or **Copy Prompt** gives you a message that has any other agent install the skill.

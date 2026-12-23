@@ -56,7 +56,7 @@ impl SettingsState {
     }
 }
 
-/// The `trellis` CLI beside the running app; it also serves MCP.
+/// The `trellis` CLI beside the running app, which the skill has agents run.
 fn cli_path() -> PathBuf {
     std::env::current_exe()
         .map(|exe| ai::cli_beside(&exe))
@@ -953,16 +953,15 @@ fn citation(s: &Trellis, look: &Look) -> El {
         )
 }
 
-fn ai_section(s: &Trellis, look: &Look) -> El {
+fn ai_section(_: &Trellis, look: &Look) -> El {
     let p = look.p;
     let cli = cli_path();
-    let allow = s.store.settings.ai.allow_changes;
     let prompt = ai::skill_prompt(&cli);
     let prompt_preview = format!("{}\n…", prompt.split("\n\n").next().unwrap_or_default());
     let mut c = col().w_full().gap(16.0).child(heading(
         look,
         t!("AI"),
-        t!("Let Claude, ChatGPT, Cursor and other AI assistants search, read and cite your library."),
+        t!("Let Claude Code, Codex and other AI agents search, read, cite and organize your library."),
     ));
     if !cli.exists() {
         c = c.child(
@@ -978,65 +977,57 @@ fn ai_section(s: &Trellis, look: &Look) -> El {
             .wrap(),
         );
     }
-    let label = |s: &str| {
-        text(s.to_string())
-            .font(look.ty(12.0, 500.0))
-            .color(p.text)
-            .pt(4.0)
-    };
-    c.child(
-        group(look, t!("Access"))
-            .child(setting_row(
+    let mut skill = group(look, t!("Skill"))
+        .child(note(
+            look,
+            t!(
+                "The Trellis skill teaches your agent how to work with your library: search before answering, cite with your citekeys and never invent references, give page numbers, and write literature reviews and reading notes."
+            ),
+        ))
+        .child(note(
+            look,
+            t!(
+                "The agent works through the trellis command-line tool, so it needs to be able to run commands. It can read, cite, write notes, tag and file papers and add new ones; it can never delete anything."
+            ),
+        ));
+    for (i, (agent, folder)) in ai::AGENTS.iter().enumerate() {
+        let installed =
+            ai::skills_dir(folder).is_some_and(|d| d.join("trellis/SKILL.md").is_file());
+        let cli = cli.clone();
+        skill = skill.child(setting_row(
+            look,
+            agent,
+            button(
                 look,
-                t!("Let assistants change the library"),
-                switch(look, "ai-allow-changes", allow, |s| {
-                    s.set(|st| st.ai.allow_changes = !st.ai.allow_changes)
-                }),
-            ))
+                &format!("install-skill-{i}"),
+                if installed {
+                    t!("Update Skill")
+                } else {
+                    t!("Install Skill")
+                },
+                false,
+                move |s, _| {
+                    let saved = ai::skills_dir(folder)
+                        .ok_or_else(|| "no home folder".to_string())
+                        .and_then(|d| ai::install_skill(&d, &cli).map_err(|e| e.to_string()));
+                    match saved {
+                        Ok(file) => s.notify(tf!(
+                            "Saved the skill for {agent} at {file}",
+                            agent = agent,
+                            file = file.display()
+                        )),
+                        Err(e) => s.error(tf!("Could not save the skill: {e}", e = e)),
+                    }
+                },
+            ),
+        ));
+    }
+    c.child(skill).child(
+        group(look, t!("Other agents"))
             .child(note(
                 look,
                 t!(
-                    "Assistants can always search, read and cite. With this on they can also write paper notes, tag and file papers, and add papers by DOI, arXiv id or ISBN. They can never delete anything."
-                ),
-            )),
-    )
-    .child(
-        group(look, t!("Connect with MCP"))
-            .child(note(
-                look,
-                t!(
-                    "Trellis serves your library to assistants over the Model Context Protocol. Add it once to each assistant you use; Trellis doesn't need to be running."
-                ),
-            ))
-            .child(label(t!("Claude Code — run in a terminal")))
-            .child(copyable(
-                look,
-                "copy-claude-code",
-                ai::claude_code_command(&cli),
-            ))
-            .child(label(t!("Codex — run in a terminal")))
-            .child(copyable(look, "copy-codex", ai::codex_command(&cli)))
-            .child(label(t!("Claude Desktop, Cursor and other apps")))
-            .child(note(
-                look,
-                t!(
-                    "Add this to the app's MCP configuration. In Claude Desktop: Settings → Developer → Edit Config, then restart Claude."
-                ),
-            ))
-            .child(copyable(look, "copy-config", ai::mcp_config(&cli))),
-    )
-    .child(
-        group(look, t!("Skill"))
-            .child(note(
-                look,
-                t!(
-                    "The Trellis skill teaches your agent how to work with your library: search before answering, cite with your citekeys and never invent references, give page numbers, and write literature reviews and reading notes."
-                ),
-            ))
-            .child(note(
-                look,
-                t!(
-                    "Copy this prompt and send it to Claude Code, Codex or another agent. The skill is inside it; the agent saves it where it keeps skills."
+                    "Copy this prompt and send it to your agent. The skill is inside it; the agent saves it where it keeps skills."
                 ),
             ))
             .child(

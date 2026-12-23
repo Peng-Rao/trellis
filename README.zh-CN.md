@@ -28,7 +28,7 @@ Trellis 让 PDF 留在它们原本所在的位置，并自动补全元数据。�
 - **内置阅读器。** PDF 在标签页中打开，记住你读到的页码，并显示阅读进度。
 - **高亮与笔记。** 选中文字后可以用八种颜色之一高亮，或附上一条笔记。在预览、Acrobat、Zotero 或其他阅读器里做的标注也会被读取。
 - **笔记由你决定格式。** 模板把论文及其标注转成 Markdown 或 TextBundle；BibTeX、RIS 和命令行工具负责其余的事。
-- **与你的 AI 助手协作。** Claude、ChatGPT/Codex、Cursor 等助手可以通过 MCP 搜索、阅读、引用和整理你的文献库，Trellis 技能会教你的智能体用好它。
+- **与你的 AI 智能体协作。** Trellis 技能教 Claude Code、Codex 等智能体通过 `trellis` 命令行工具搜索、阅读、引用和整理你的文献库。
 - **使用你的语言。** 支持 English、简体中文、繁體中文、日本語、Deutsch、Français 和 Español，默认跟随系统语言，也可以自行选择。
 - **小而快。** 原生 Rust 应用，没有网页视图，没有后台服务，整个文献库就是一个 SQLite 文件。
 
@@ -122,15 +122,14 @@ Trellis 专注于日常的阅读和引用，舍弃了大多数人从不使用的
 
 ### 10. 自动化与备份
 
-- `trellis` 命令行工具可以搜索、查看、渲染和导出论文，并在应用中打开它们。
+- `trellis` 命令行工具可以搜索、查看、阅读、渲染和导出论文，导入论文、加标签、归类、写笔记，并在应用中打开它们。
 - `trellis://paper/<id>` 链接可以跳回某篇论文；论文选择器可以配合苹果的“快捷指令”使用。
 - 把整个文献库备份为 zip 文件，并可从中恢复。
 
 ### 11. AI 助手
 
-- `trellis mcp` 通过模型上下文协议（MCP）把文献库提供给 AI 助手。它们可以搜索、阅读 PDF 和引用；在你允许时，还可以写笔记、加标签、归类和添加新论文。它们永远无法删除任何内容。
-- Trellis 技能教你的智能体依据你的文献库回答问题，使用你的引用键，并给出页码。设置 → AI 提供一条提示词，发给智能体即可完成安装。
-- 设置 → AI 可以为 Claude Code、Codex、Claude Desktop、Cursor 等一键完成设置。详见 [AI 助手](#ai-助手)。
+- Trellis 技能教你的智能体依据你的文献库回答问题，使用你的引用键，并给出页码。智能体通过 `trellis` 命令行工具工作：可以搜索、阅读 PDF、引用、写笔记、加标签、归类和添加新论文，但永远无法删除任何内容。
+- 设置 → AI 可以一键为 Claude Code 和 Codex 安装技能，并为其他智能体提供一条提示词，发给它即可完成安装。详见 [AI 助手](#ai-助手)。
 
 ### 12. 多语言
 
@@ -241,20 +240,25 @@ cargo run -p trellis-app
 
 ## 命令行
 
-`trellis` 工具与应用放在一起：在 macOS 上位于应用包内的 `Trellis.app/Contents/MacOS/trellis`，在 Linux 和 Windows 上与 `TrellisApp` 位于同一文件夹。它读取文献库时不会锁住应用，因此可以在应用运行时放心使用。只有 `trellis import` 会写入，以及 `trellis mcp` 在助手请求时写入（见 [AI 助手](#ai-助手)）；打开的应用会在几秒内显示新增的内容。
+`trellis` 工具与应用放在一起：在 macOS 上位于应用包内的 `Trellis.app/Contents/MacOS/trellis`，在 Linux 和 Windows 上与 `TrellisApp` 位于同一文件夹。它读取文献库时不会锁住应用，因此可以在应用运行时放心使用。只有 `import`、`note`、`tag` 和 `file` 会写入，且任何命令都不会删除内容；打开的应用会在几秒内显示这些修改。
 
 ```sh
 trellis search attention                    # 引用键、年份、作者、标题
-trellis show vaswani:2017 --json
+trellis search --collection Thesis --tag to-read
+trellis show vaswani:2017 --json            # 含摘要、笔记和高亮
+trellis read vaswani:2017 --from 3          # PDF 的文字，每次 10 页
 trellis render vaswani:2017 --annotations   # 用你的模板生成 Markdown
 trellis copy vaswani:2017                   # 渲染后复制到剪贴板
 trellis bibtex > library.bib                # 整个文献库，或指定引用键
 trellis export --dir ~/Notes vaswani:2017
 trellis import ~/Downloads/paper.pdf refs.bib 10.1038/nature14539 \
     --collection "Thesis/Background" --tag to-read
+trellis note vaswani:2017 "Read for the related work."   # 追加到笔记
+trellis tag vaswani:2017 devlin:2018 --add transformers
+trellis file vaswani:2017 --collection "Thesis/Background"
+trellis collections                         # 以及 trellis tags
 trellis open vaswani:2017                   # 在 Trellis 中显示
 trellis pick --annotations                  # 在窗口中选择一篇论文并输出
-trellis mcp                                 # 为 AI 助手提供文献库服务
 ```
 
 `trellis import` 接受 PDF、包含 PDF 的文件夹、.bib 和 .ris 文件，以及 DOI、arXiv 编号或 ISBN，并像应用中的“导入”一样添加：在线查找 PDF 的元数据（`--offline` 跳过）并读取其中的批注，已在文献库中的论文会被跳过（`--replace` 则更新它们），若设置中开启了整理或重命名，PDF 也会照此处理。每篇论文输出一行，加 `--json` 则输出 JSON。
@@ -263,46 +267,14 @@ trellis mcp                                 # 为 AI 助手提供文献库服务
 
 ## AI 助手
 
-Trellis 可以与 Claude、ChatGPT/Codex、Cursor 以及任何支持[模型上下文协议（MCP）](https://modelcontextprotocol.io)的助手配合使用。`trellis` 工具通过 `trellis mcp` 提供文献库服务。它读取与应用相同的 SQLite 文件，因此应用无需运行；助手做出的修改，应用会在几秒内显示出来。
+能运行命令的 Claude Code、Codex 等 AI 智能体通过 Trellis [技能](skills/trellis/SKILL.md)使用你的文献库。技能教智能体使用上面的 `trellis` 命令以及如何用好它们：先搜索再回答，使用你的引用键、绝不编造文献，为论断给出页码，撰写文献综述和阅读笔记。该工具读取与应用相同的 SQLite 文件，因此应用无需运行；智能体做出的修改，应用会在几秒内显示出来。
 
-**在应用中设置。** 打开 **设置 → AI**，那里会列出适用于这台电脑的确切命令或配置，每一项都有复制按钮：
+**在应用中设置。** 打开 **设置 → AI**：
 
-```sh
-claude mcp add --scope user trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp   # Claude Code
-codex mcp add trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp                 # Codex
-```
+- 点击 Claude Code 或 Codex 旁的**安装技能**，会把技能保存到 `~/.claude/skills/trellis/SKILL.md` 或 `~/.codex/skills/trellis/SKILL.md`，并填好这台电脑上 `trellis` 工具的路径。更新 Trellis 后再点一次即可更新技能。
+- 对于其他智能体，**复制提示词**会复制一条内含技能的消息。把它发给智能体，它会把技能保存到存放技能的位置。
 
-对于 Claude Desktop、Cursor 和大多数其他应用，把下面的内容加入它们的 MCP 配置（在 Claude Desktop 中：设置 → 开发者 → 编辑配置）：
-
-```json
-{
-  "mcpServers": {
-    "trellis": {
-      "command": "/Applications/Trellis.app/Contents/MacOS/trellis",
-      "args": ["mcp"]
-    }
-  }
-}
-```
-
-在 Linux 上命令是 `/usr/bin/trellis`；在 Windows 上是 `C:\Program Files\Trellis\trellis.exe`。
-
-**工具。** 助手可以使用这些工具：
-
-| 工具 | 作用 |
-| --- | --- |
-| `search_papers` | 按关键词、分类和标签搜索 |
-| `get_paper` | 元数据、摘要、笔记、标签、分类、阅读进度、高亮和标注 |
-| `read_paper` | PDF 的文本，每次读取几页 |
-| `list_collections`、`list_tags` | 文献库的组织方式 |
-| `export_citations` | BibTeX、RIS，或用你的笔记模板生成的 Markdown |
-| `set_note` | 追加（或替换）论文笔记 |
-| `tag_papers`、`add_to_collection` | 为论文加标签、归入分类 |
-| `add_paper` | 通过 DOI、arXiv 编号或 ISBN 添加论文 |
-
-任何内容都不会被删除。如果只想让助手读取，可以在 设置 → AI 中关闭 **Let assistants change the library**（允许助手修改文献库），或者用 `trellis mcp --read-only` 启动服务。
-
-**Trellis 技能（Skill）。** 一个[技能](skills/trellis/SKILL.md)会教你的智能体如何使用你的文献库：先搜索再回答，使用你的引用键且绝不编造文献，为观点标注页码，并撰写文献综述和阅读笔记。在 设置 → AI 中点击 **Copy Prompt**（复制提示词），会复制一条包含该技能的消息。把它发给 Claude Code、Codex 或其他智能体，智能体就会把技能保存到它存放技能的位置。
+智能体可以搜索、阅读 PDF 和引用，写论文笔记、加标签和归类，以及通过 DOI、arXiv 编号或 ISBN 添加论文。它运行的任何命令都无法删除内容。
 
 ## 配置
 
@@ -321,7 +293,7 @@ crates/core   trellis-core   数据模型、SQLite 存储、搜索/排序、BibT
                              模板、导出、文件整理、Zotero 导入、备份（不依赖界面）
 crates/pdf    trellis-pdf    PDF 元数据、页面文本、标注和区域图像
 crates/pdfdoc trellis-pdfdoc 用 hayro 打开、读取和渲染 PDF，供 trellis-pdf 和阅读器使用
-crates/cli    trellis-cli    `trellis` 命令行工具和 MCP 服务器（`trellis mcp`）
+crates/cli    trellis-cli    `trellis` 命令行工具，技能让智能体运行它
 crates/reader trellis-reader 标签页中的 PDF 阅读器，基于 Rune
 app           trellis-app    Rune 应用（使用 rune-kit 组件）
 skills/trellis               Trellis 技能（应用会把它放进提供给你的提示词中）

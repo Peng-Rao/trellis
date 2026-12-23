@@ -1,18 +1,19 @@
-//! `trellis`: read the library from scripts and Shortcuts.
+//! `trellis`: the library from scripts, Shortcuts and AI agents (the Trellis
+//! skill teaches agents these commands).
 //!
-//! Everything here reads the database without locking the app out, but for
-//! `import`, `seed-demo` (for development) and the MCP server's write tools,
-//! which add to it as the app does; an open app picks the changes up.
+//! Reading commands open the database without locking the app out. `import`,
+//! `note`, `tag`, `file` and `seed-demo` (for development) change it as the
+//! app does, and an open app picks the changes up. Nothing here deletes.
 #![forbid(unsafe_code)]
 
-mod mcp;
+mod ops;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use trellis_core::db::Database;
 use trellis_core::export::{self, Images};
-use trellis_core::library::{Filter, Library, Sort, SortKey};
+use trellis_core::library::{Filter, Library, Sort};
 use trellis_core::model::Paper;
 use trellis_core::settings::{Settings, data_dir, database_path};
 
@@ -20,20 +21,26 @@ const USAGE: &str = "\
 trellis — command-line access to your Trellis library
 
 USAGE:
-    trellis search [QUERY] [--limit N] [--json]
-    trellis show REF [--json]
+    trellis search [QUERY] [--collection PATH] [--tag NAME] [--limit N] [--json]
+    trellis show REF [--json]              Metadata; --json adds the abstract, note,
+                                           reading progress and every highlight
+    trellis read REF [--from PAGE] [--pages N]   The PDF's text, 10 pages at a time
+    trellis collections [--json]           Collections and how many papers each holds
+    trellis tags [--json]                  Tags and how many papers carry each
     trellis render REF [--annotations]     Render with your metadata template
     trellis copy REF [--annotations]       Render and copy to the clipboard
     trellis bibtex [REF...]                BibTeX for REFs, or the whole library
     trellis ris [REF...]                   RIS for REFs, or the whole library
     trellis export --dir DIR [REF...]      Write .md / .textbundle notes
     trellis import SOURCE... [OPTIONS]     Add papers to the library
+    trellis note REF [--replace] [TEXT]    Add TEXT (or stdin) to the paper's note
+    trellis tag REF... [--add NAME]... [--remove NAME]...
+    trellis file REF... --collection PATH [--no-create]   File papers in a collection
     trellis open REF                       Show the paper in Trellis
     trellis pick [--annotations]           Choose a paper in a window; prints it
-    trellis mcp [--read-only]              Serve the library to AI assistants (MCP)
     trellis seed-demo                      Fill an empty library with sample papers
 
-REF is a paper id (UUID) or a citekey.
+REF is a paper id (UUID), citekey or DOI.
 
 IMPORT:
     SOURCE is a PDF, a folder (searched for PDFs), a .bib or .ris file, or a
@@ -68,14 +75,16 @@ fn open() -> Result<Ctx, String> {
     })
 }
 
-fn resolve<'a>(lib: &'a Library, reference: &str) -> Result<&'a Paper, String> {
-    if let Ok(id) = uuid::Uuid::parse_str(reference.trim())
-        && let Some(p) = lib.paper(id)
-    {
-        return Ok(p);
+/// The library for changing, as the app opens it.
+fn writer() -> Result<trellis_core::store::Store, String> {
+    let dir = data_dir();
+    if !database_path(&dir).exists() {
+        return Err(format!(
+            "no Trellis library at {}: open Trellis once to create it",
+            dir.display()
+        ));
     }
-    lib.find_by_citekey(reference)
-        .ok_or_else(|| format!("no paper with id or citekey “{reference}”"))
+    trellis_core::store::Store::open(&dir).map_err(|e| e.to_string())
 }
 
 fn flag(args: &[String], name: &str) -> bool {
@@ -151,7 +160,7 @@ fn papers_for<'a>(ctx: &'a Ctx, refs: &[String]) -> Result<Vec<&'a Paper>, Strin
             .filter_map(|id| ctx.lib.paper(id))
             .collect());
     }
-    refs.iter().map(|r| resolve(&ctx.lib, r)).collect()
+    refs.iter().map(|r| ops::resolve(&ctx.lib, r)).collect()
 }
 
 /// The system's clipboard commands, tried in order: `pbcopy` on macOS, `clip`
@@ -217,19 +226,17 @@ fn run(args: Vec<String>) -> Result<(), String> {
         "--version" | "version" => println!("{}", env!("CARGO_PKG_VERSION")),
         "search" => {
             let ctx = open()?;
-            let query = positional(rest, &["--limit"]).join(" ");
+            let valued = ["--limit", "--collection", "--tag"];
+            let query = positional(rest, &valued).join(" ");
             let limit: usize = value(rest, "--limit")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(20);
-            let sort = if query.is_empty() {
-                Sort {
-                    key: SortKey::DateAdded,
-                    ascending: false,
-                }
-            } else {
-                Sort::default()
-            };
-            let ids = ctx.lib.view(Filter::All, &query, sort);
+            let ids = ops::search(
+                &ctx.lib,
+                &query,
+                value(rest, "--collection").as_deref(),
+                value(rest, "--tag").as_deref(),
+            )?;
             let papers: Vec<&Paper> = ids
                 .iter()
                 .take(limit)
@@ -249,6 +256,9 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     );
                 }
             }
+            if ids.len() > limit {
+                eprintln!("{} more; raise --limit to see them", ids.len() - limit);
+            }
         }
         "show" => {
             let ctx = open()?;
@@ -256,12 +266,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 .into_iter()
                 .next()
                 .ok_or("show needs a REF")?;
-            let p = resolve(&ctx.lib, &r)?;
+            let p = ops::resolve(&ctx.lib, &r)?;
             if flag(rest, "--json") {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json_of(p, &ctx.lib)).unwrap()
-                );
+                let v = ops::details(&ctx.db, &ctx.lib, p)?;
+                println!("{}", serde_json::to_string_pretty(&v).unwrap());
             } else {
                 println!("{}\n{}", p.title, p.authors_full());
                 if let Some(y) = p.year {
@@ -279,7 +287,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 .or_else(|| value(rest, "--id"))
                 .or_else(|| positional(rest, &["--citekey", "--id"]).into_iter().next())
                 .ok_or("render needs a REF")?;
-            let p = resolve(&ctx.lib, &r)?;
+            let p = ops::resolve(&ctx.lib, &r)?;
             let text = render(&ctx, p, flag(rest, "--annotations"))?;
             if cmd == "copy" {
                 copy_to_clipboard(&text)?;
@@ -316,7 +324,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 .into_iter()
                 .next()
                 .ok_or("open needs a REF")?;
-            let p = resolve(&ctx.lib, &r)?;
+            let p = ops::resolve(&ctx.lib, &r)?;
             let url = export::trellis_url(p.id);
             // macOS routes trellis:// links to the app; elsewhere the app is
             // started with the link.
@@ -340,9 +348,93 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 return Err("no paper chosen".into());
             }
         }
-        "mcp" => mcp::serve(mcp::Options {
-            read_only: flag(rest, "--read-only"),
-        })?,
+        "read" => {
+            let ctx = open()?;
+            let valued = ["--from", "--pages"];
+            let r = positional(rest, &valued)
+                .into_iter()
+                .next()
+                .ok_or("read needs a REF")?;
+            let p = ops::resolve(&ctx.lib, &r)?;
+            let number = |name: &str, default: usize| -> Result<usize, String> {
+                match value(rest, name) {
+                    Some(v) => v
+                        .parse()
+                        .map_err(|_| format!("{name} needs a number, not “{v}”")),
+                    None => Ok(default),
+                }
+            };
+            print!(
+                "{}",
+                ops::read(
+                    p,
+                    number("--from", 1)?,
+                    number("--pages", ops::PAGES_DEFAULT)?
+                )?
+            );
+        }
+        "collections" | "tags" => {
+            let ctx = open()?;
+            let (rows, key) = if cmd == "collections" {
+                (ops::collections(&ctx.lib), "collection")
+            } else {
+                (ops::tags(&ctx.lib), "tag")
+            };
+            if flag(rest, "--json") {
+                let v: Vec<_> = rows
+                    .iter()
+                    .map(|(name, n)| serde_json::json!({key: name, "papers": n}))
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&v).unwrap());
+            } else {
+                for (name, n) in rows {
+                    println!("{name}\t{n}");
+                }
+            }
+        }
+        "note" => {
+            let words = positional(rest, &[]);
+            let (r, text) = words.split_first().ok_or("note needs a REF")?;
+            let text = if text.is_empty() || text == ["-"] {
+                let mut s = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)
+                    .map_err(|e| format!("cannot read the note from stdin: {e}"))?;
+                s
+            } else {
+                text.join(" ")
+            };
+            let mut store = writer()?;
+            println!(
+                "{}",
+                ops::set_note(&mut store, r, &text, flag(rest, "--replace"))?
+            );
+        }
+        "tag" => {
+            let valued = ["--add", "--remove"];
+            let mut store = writer()?;
+            println!(
+                "{}",
+                ops::tag(
+                    &mut store,
+                    &positional(rest, &valued),
+                    &values(rest, "--add"),
+                    &values(rest, "--remove"),
+                )?
+            );
+        }
+        "file" => {
+            let collection = value(rest, "--collection").ok_or("file needs --collection PATH")?;
+            let mut store = writer()?;
+            println!(
+                "{}",
+                ops::file(
+                    &mut store,
+                    &positional(rest, &["--collection"]),
+                    &collection,
+                    !flag(rest, "--no-create"),
+                )?
+            );
+        }
         "import" => import(rest)?,
         "seed-demo" => seed_demo(&data_dir())?,
         other => return Err(format!("unknown command “{other}”\n\n{USAGE}")),
@@ -430,7 +522,7 @@ fn read_source(source: &str, online: bool) -> Result<Vec<ToAdd>, String> {
 /// `trellis import`: adds papers the way the app's Import does: the same
 /// duplicate check, annotations, and organizing or renaming of PDFs.
 fn import(args: &[String]) -> Result<(), String> {
-    use trellis_core::store::{AddOutcome, Duplicate, Store};
+    use trellis_core::store::{AddOutcome, Duplicate};
 
     let valued = ["--collection", "--tag"];
     let sources = positional(args, &valued);
@@ -439,16 +531,9 @@ fn import(args: &[String]) -> Result<(), String> {
             "import needs a SOURCE: a PDF, folder, .bib or .ris file, DOI, arXiv id or ISBN".into(),
         );
     }
-    let dir = data_dir();
-    if !database_path(&dir).exists() {
-        return Err(format!(
-            "no Trellis library at {}: open Trellis once to create it",
-            dir.display()
-        ));
-    }
-    let mut store = Store::open(&dir).map_err(|e| e.to_string())?;
+    let mut store = writer()?;
     let collections = match value(args, "--collection") {
-        Some(path) => vec![mcp::ensure_collection(&mut store, &path)?],
+        Some(path) => vec![ops::ensure_collection(&mut store, &path)?],
         None => Vec::new(),
     };
     let tags = values(args, "--tag")

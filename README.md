@@ -28,7 +28,7 @@ Trellis keeps your PDFs where they already are and fills in their metadata. Pape
 - **A reader built in.** PDFs open in tabs, remember your page and show how far you've read.
 - **Highlights and notes.** Select text to highlight it in one of eight colours or attach a note. Annotations from Preview, Acrobat, Zotero or any other reader are read too.
 - **Notes the way you want them.** Templates turn a paper and its annotations into Markdown or a TextBundle. BibTeX, RIS and a command-line tool cover the rest.
-- **Works with your AI assistant.** Claude, ChatGPT/Codex, Cursor and other assistants can search, read, cite and organize your library over MCP, and a Trellis skill teaches your agent how to use it well.
+- **Works with your AI agent.** A Trellis skill teaches Claude Code, Codex and other agents to search, read, cite and organize your library through the `trellis` command-line tool.
 - **In your language.** English, 简体中文, 繁體中文, 日本語, Deutsch, Français and Español, following your system's language or the one you pick.
 - **Small and fast.** A native Rust app with no web view and no background service, and a single SQLite file for the library.
 
@@ -122,15 +122,14 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 ### 10. Automation and backup
 
-- The `trellis` command-line tool searches, shows, renders and exports papers, and opens them in the app.
+- The `trellis` command-line tool searches, shows, reads, renders and exports papers, imports, tags and files them, writes their notes, and opens them in the app.
 - `trellis://paper/<id>` links lead back to a paper, and a paper picker works with Apple Shortcuts.
 - Back up the whole library to a zip file and restore it.
 
 ### 11. AI assistants
 
-- `trellis mcp` serves the library to AI assistants over the Model Context Protocol. They can search, read PDFs and cite, and, if you allow it, write notes, tag and file papers and add new ones. They can never delete anything.
-- A Trellis skill teaches your agent to answer from your library, cite with your citekeys and give page numbers. Settings → AI gives you a prompt to send the agent, which installs it.
-- Settings → AI sets both up for Claude Code, Codex, Claude Desktop, Cursor and others. See [AI assistants](#ai-assistants).
+- A Trellis skill teaches your agent to answer from your library, cite with your citekeys and give page numbers. The agent works through the `trellis` command-line tool: it can search, read PDFs, cite, write notes, tag and file papers and add new ones, and never delete anything.
+- Settings → AI installs the skill for Claude Code and Codex in one click, and gives you a prompt that has any other agent install it. See [AI assistants](#ai-assistants).
 
 ### 12. Languages
 
@@ -254,20 +253,25 @@ On Linux and Windows, use <kbd>Ctrl</kbd> where macOS uses <kbd>⌘</kbd>.
 
 ## Command line
 
-The `trellis` tool sits beside the app: inside the bundle at `Trellis.app/Contents/MacOS/trellis` on macOS, and next to `TrellisApp` on Linux and Windows. It reads the library without locking the app out, so it is safe to run while the app is open. Only `trellis import` writes, and `trellis mcp` when an assistant asks it to (see [AI assistants](#ai-assistants)); the open app shows what they add within a couple of seconds.
+The `trellis` tool sits beside the app: inside the bundle at `Trellis.app/Contents/MacOS/trellis` on macOS, and next to `TrellisApp` on Linux and Windows. It reads the library without locking the app out, so it is safe to run while the app is open. Only `import`, `note`, `tag` and `file` write, and nothing deletes; the open app shows their changes within a couple of seconds.
 
 ```sh
 trellis search attention                    # citekey, year, authors, title
-trellis show vaswani:2017 --json
+trellis search --collection Thesis --tag to-read
+trellis show vaswani:2017 --json            # with abstract, note and highlights
+trellis read vaswani:2017 --from 3          # the PDF's text, 10 pages at a time
 trellis render vaswani:2017 --annotations   # Markdown from your template
 trellis copy vaswani:2017                   # render it to the clipboard
 trellis bibtex > library.bib                # whole library, or pass citekeys
 trellis export --dir ~/Notes vaswani:2017
 trellis import ~/Downloads/paper.pdf refs.bib 10.1038/nature14539 \
     --collection "Thesis/Background" --tag to-read
+trellis note vaswani:2017 "Read for the related work."   # adds to the note
+trellis tag vaswani:2017 devlin:2018 --add transformers
+trellis file vaswani:2017 --collection "Thesis/Background"
+trellis collections                         # and trellis tags
 trellis open vaswani:2017                   # show it in Trellis
 trellis pick --annotations                  # choose a paper in a window, print it
-trellis mcp                                 # serve the library to AI assistants
 ```
 
 `trellis import` takes PDFs, folders of PDFs, .bib and .ris files, and DOIs, arXiv ids or ISBNs, and adds them as the app's Import does: PDFs are looked up online (`--offline` skips that) and their annotations read, papers already in the library are skipped (`--replace` updates them), and PDFs are organized or renamed if Settings say so. It prints one line per paper, or JSON with `--json`.
@@ -276,46 +280,14 @@ trellis mcp                                 # serve the library to AI assistants
 
 ## AI assistants
 
-Trellis works with Claude, ChatGPT/Codex, Cursor and any other assistant that speaks the [Model Context Protocol](https://modelcontextprotocol.io). The `trellis` tool serves the library with `trellis mcp`. It reads the same SQLite file as the app, so the app doesn't need to be running, and the app shows an assistant's changes within a couple of seconds.
+Claude Code, Codex and other AI agents that can run commands work with your library through the Trellis [skill](skills/trellis/SKILL.md). It teaches the agent the `trellis` commands above and how to use them well: search before answering, cite with your citekeys and never invent references, give page numbers for claims, and write literature reviews and reading notes. The tool reads the same SQLite file as the app, so the app doesn't need to be running, and the app shows an agent's changes within a couple of seconds.
 
-**Set it up from the app.** Open **Settings → AI**. It shows the exact command or configuration for this computer, each with a Copy button:
+**Set it up from the app.** Open **Settings → AI**:
 
-```sh
-claude mcp add --scope user trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp   # Claude Code
-codex mcp add trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp                 # Codex
-```
+- **Install Skill** next to Claude Code or Codex saves the skill to `~/.claude/skills/trellis/SKILL.md` or `~/.codex/skills/trellis/SKILL.md`, with the path of this computer's `trellis` tool filled in. Press it again after updating Trellis to update the skill.
+- For any other agent, **Copy Prompt** copies a message with the skill inside it. Send it to the agent, and it saves the skill where it keeps skills.
 
-For Claude Desktop, Cursor and most other apps, add this to their MCP configuration (in Claude Desktop: Settings → Developer → Edit Config):
-
-```json
-{
-  "mcpServers": {
-    "trellis": {
-      "command": "/Applications/Trellis.app/Contents/MacOS/trellis",
-      "args": ["mcp"]
-    }
-  }
-}
-```
-
-On Linux the command is `/usr/bin/trellis`; on Windows it is `C:\Program Files\Trellis\trellis.exe`.
-
-**Tools.** Assistants get these:
-
-| Tool | What it does |
-| --- | --- |
-| `search_papers` | Search by words, collection and tag |
-| `get_paper` | Metadata, abstract, note, tags, collections, reading progress, highlights and annotations |
-| `read_paper` | The PDF's text, a few pages per call |
-| `list_collections`, `list_tags` | How the library is organized |
-| `export_citations` | BibTeX, RIS, or Markdown from your note template |
-| `set_note` | Append to (or replace) a paper's note |
-| `tag_papers`, `add_to_collection` | Tag and file papers |
-| `add_paper` | Add a paper by DOI, arXiv id or ISBN |
-
-Nothing can be deleted. To let assistants only read, turn off **Let assistants change the library** in Settings → AI, or start the server with `trellis mcp --read-only`.
-
-**The Trellis skill.** A [skill](skills/trellis/SKILL.md) teaches your agent how to work with your library: search before answering, cite with your citekeys and never invent references, give page numbers for claims, and write literature reviews and reading notes. In Settings → AI, **Copy Prompt** copies a message with the skill inside it. Send it to Claude Code, Codex or another agent, and the agent saves the skill where it keeps skills.
+An agent can search, read PDFs and cite, write paper notes, tag and file papers, and add papers by DOI, arXiv id or ISBN. Nothing it runs can delete anything.
 
 ## Configuration
 
@@ -335,7 +307,7 @@ crates/core   trellis-core   Model, SQLite store, search/sort, BibTeX & RIS, met
 crates/pdf    trellis-pdf    PDF metadata, page text, annotations and region images
 crates/pdfdoc trellis-pdfdoc Opens, reads and renders PDFs with hayro, for trellis-pdf and the
                              reader
-crates/cli    trellis-cli    The `trellis` command-line tool and MCP server (`trellis mcp`)
+crates/cli    trellis-cli    The `trellis` command-line tool, which the skill has agents run
 crates/reader trellis-reader The PDF reader in the tabs, on Rune
 app           trellis-app    The Rune application (rune-kit components)
 skills/trellis               The Trellis skill (the app puts it in the prompt it gives you)

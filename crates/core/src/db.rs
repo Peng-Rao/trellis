@@ -231,7 +231,7 @@ impl Database {
 
     /// The schema version on disk. The read-only CLI can open a library the
     /// desktop app has not upgraded yet, so newer tables may be missing.
-    /// Changes whenever another connection — the CLI, `trellis mcp` — commits
+    /// Changes whenever another connection — the `trellis` CLI, an AI agent running it — commits
     /// to the database, so the app can tell when to reload.
     pub fn data_version(&self) -> Result<i64> {
         Ok(self

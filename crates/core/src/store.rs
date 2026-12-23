@@ -227,7 +227,7 @@ impl Store {
     }
 
     pub fn set_rating(&mut self, ids: &[PaperId], rating: u8) -> Result<()> {
-        // A second connection (MCP or sync) may have edited the paper since
+        // A second connection (the CLI or sync) may have edited the paper since
         // the last reload. Never write the cached paper back for a rating.
         self.db.transaction(|db| {
             let mut stmt = db
@@ -259,7 +259,7 @@ impl Store {
         Ok(failures)
     }
 
-    /// Update only the note. MCP may append while the desktop is editing
+    /// Update only the note. The CLI may append while the desktop is editing
     /// another field, so read the previous value inside the same statement.
     pub fn set_note(&mut self, id: PaperId, note: &str, append: bool) -> Result<()> {
         self.db.connection().execute(

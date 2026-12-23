@@ -22,8 +22,8 @@ pub const SIDEBAR_RANGE: (f32, f32) = (200., 380.);
 pub const INSPECTOR_WIDTH: f32 = 320.;
 pub const INSPECTOR_RANGE: (f32, f32) = (260., 520.);
 
-/// How often the database is checked for changes made by `trellis mcp` or
-/// scripts, in seconds.
+/// How often the database is checked for changes made by the `trellis` CLI
+/// (AI agents and scripts), in seconds.
 const RELOAD_EVERY: f64 = 1.5;
 
 pub struct Progress {

@@ -1,6 +1,7 @@
-//! Connecting AI assistants: the `trellis mcp` server's configuration for
-//! their apps, and a prompt that has an agent install the Trellis skill, which
-//! teaches it to use the library.
+//! Connecting AI agents through the Trellis skill, which teaches an agent to
+//! work with the library by running the `trellis` command-line tool: the
+//! skill itself, installing it where Claude Code or Codex look, and a prompt
+//! that has any other agent install it.
 
 use std::path::{Path, PathBuf};
 
@@ -12,7 +13,7 @@ const CLI_START: &str = "<!-- trellis-cli -->";
 const CLI_END: &str = "<!-- /trellis-cli -->";
 
 /// The `trellis` command-line tool beside the running app (inside
-/// Trellis.app on macOS), which also serves MCP.
+/// Trellis.app on macOS).
 pub fn cli_beside(exe: &Path) -> PathBuf {
     exe.parent()
         .unwrap_or(Path::new(""))
@@ -44,8 +45,8 @@ the skill tells you how to work with my library of papers.
 \"trellis\" in your user-level skills folder: ~/.claude/skills/trellis/SKILL.md for Claude \
 Code, ~/.codex/skills/trellis/SKILL.md for Codex, or wherever you keep skills. If you don't \
 support skills, add it to your global instructions instead. Replace any older version.
-2. Check whether you can see the Trellis MCP tools (search_papers, read_paper, …). If you \
-can't, tell me: I can connect them in Trellis → Settings → AI.
+2. Check that you can run the Trellis command-line tool the skill names: run it with \
+`collections`. If that fails, tell me what went wrong.
 3. Tell me where you saved the skill.
 
 <<<SKILL.md
@@ -56,44 +57,26 @@ SKILL.md>>>
     )
 }
 
-/// The `mcpServers` entry that Claude Desktop, Cursor, Windsurf and most other
-/// MCP apps read from their JSON configuration.
-pub fn mcp_config(cli: &Path) -> String {
-    let config = serde_json::json!({
-        "mcpServers": {
-            "trellis": {
-                "command": cli.display().to_string(),
-                "args": ["mcp"],
-            }
-        }
-    });
-    serde_json::to_string_pretty(&config).unwrap_or_default()
+/// Agents whose skills folder Trellis knows, by name and the folder under
+/// the home directory where each keeps user-level skills.
+pub const AGENTS: &[(&str, &str)] = &[
+    ("Claude Code", ".claude/skills"),
+    ("Codex", ".codex/skills"),
+];
+
+/// An agent's skills folder, from [`AGENTS`], under this user's home.
+pub fn skills_dir(folder: &str) -> Option<PathBuf> {
+    dirs::home_dir().map(|home| home.join(folder))
 }
 
-fn shell_quote(path: &Path) -> String {
-    let s = path.display().to_string();
-    if s.chars()
-        .all(|c| c.is_ascii_alphanumeric() || "/._-:\\".contains(c))
-    {
-        s
-    } else if cfg!(windows) {
-        format!("\"{s}\"")
-    } else {
-        format!("'{}'", s.replace('\'', r"'\''"))
-    }
-}
-
-/// Registers the server with Claude Code for every project.
-pub fn claude_code_command(cli: &Path) -> String {
-    format!(
-        "claude mcp add --scope user trellis -- {} mcp",
-        shell_quote(cli)
-    )
-}
-
-/// Registers the server with OpenAI's Codex CLI.
-pub fn codex_command(cli: &Path) -> String {
-    format!("codex mcp add trellis -- {} mcp", shell_quote(cli))
+/// Saves the skill as `trellis/SKILL.md` in `skills_dir`, replacing an older
+/// one. Returns the file written.
+pub fn install_skill(skills_dir: &Path, cli: &Path) -> std::io::Result<PathBuf> {
+    let dir = skills_dir.join("trellis");
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join("SKILL.md");
+    std::fs::write(&file, skill_for(cli))?;
+    Ok(file)
 }
 
 #[cfg(test)]
@@ -106,7 +89,7 @@ mod tests {
         let skill = skill_for(cli);
         assert!(skill.starts_with("---\nname: trellis\ndescription: "));
         assert!(skill.contains(
-            "The tool is `/Applications/Trellis.app/Contents/MacOS/trellis` on this computer. It only"
+            "The tool is `/Applications/Trellis.app/Contents/MacOS/trellis` on this computer. Below it"
         ));
         assert!(!skill.contains("trellis-cli -->"));
     }
@@ -124,18 +107,14 @@ mod tests {
     }
 
     #[test]
-    fn configures_mcp_clients() {
-        let cli = Path::new("/Applications/Trellis.app/Contents/MacOS/trellis");
-        let config: serde_json::Value = serde_json::from_str(&mcp_config(cli)).unwrap();
-        assert_eq!(config["mcpServers"]["trellis"]["args"][0], "mcp");
-        assert_eq!(
-            claude_code_command(cli),
-            "claude mcp add --scope user trellis -- /Applications/Trellis.app/Contents/MacOS/trellis mcp"
-        );
-        #[cfg(not(windows))]
-        assert_eq!(
-            codex_command(Path::new("/Users/a b/trellis")),
-            "codex mcp add trellis -- '/Users/a b/trellis' mcp"
-        );
+    fn installs_where_the_agent_looks() {
+        let home = tempfile::tempdir().unwrap();
+        let skills = home.path().join(AGENTS[0].1);
+        let cli = Path::new("/usr/bin/trellis");
+        let file = install_skill(&skills, cli).unwrap();
+        assert_eq!(file, skills.join("trellis/SKILL.md"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), skill_for(cli));
+        // Again, over the older copy.
+        install_skill(&skills, cli).unwrap();
     }
 }

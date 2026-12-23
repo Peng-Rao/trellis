@@ -6,16 +6,22 @@ All notable changes to Trellis are recorded here. Versions follow
 ## [Unreleased]
 
 ### Added
+- `trellis read`, `note`, `tag`, `file`, `collections` and `tags`: read a PDF's text, write paper notes, tag and file papers, and list how the library is organized, from the command line. `trellis search` takes `--collection` and `--tag`, `trellis show --json` adds the abstract, note, reading progress and highlights, and papers can be named by DOI too.
+- Settings → AI installs the Trellis skill for Claude Code or Codex in one click.
 - The inspector shows a preview of the paper's first page at the top; click it to open the PDF.
 - `trellis import` adds papers from the command line: PDFs, folders of PDFs, .bib and .ris files, and DOIs, arXiv ids or ISBNs, into a collection and with tags if you like. It works like Import in the app: PDFs are looked up online and their annotations read, papers already in the library are skipped (or updated with `--replace`), and PDFs are organized or renamed as Settings say.
 
 ### Changed
+- AI agents work with the library through the Trellis skill and the `trellis` command-line tool instead of an MCP server. The skill teaches them the commands; they can do everything they could before and still never delete anything. Update the skill from Settings → AI, and remove `trellis` from your agents' MCP servers (for Claude Code: `claude mcp remove trellis`).
 - The inspector labels the journal's impact **IF**, as the table does, so the label no longer runs into the number.
 
 ### Fixed
 - With a PDF open, the library no longer spends a row on the sidebar button under the tabs: the button sits in the tab bar.
 - On macOS the window buttons line up with the sidebar button when no PDF is open; they sat a few points higher. The tab bar is now as tall as the library's title bar.
 - Importing a PDF that is already in the library skips it, even when its title is too short to recognize it by.
+
+### Removed
+- `trellis mcp`, the MCP server, and the **Let assistants change the library** switch in Settings → AI.
 
 ## [0.3.0] - 2026-12-20
 
