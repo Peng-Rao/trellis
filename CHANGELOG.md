@@ -14,6 +14,7 @@ All notable changes to Trellis are recorded here. Versions follow
 - `trellis import` adds papers from the command line: PDFs, folders of PDFs, .bib and .ris files, and DOIs, arXiv ids or ISBNs, into a collection and with tags if you like. It works like Import in the app: PDFs are looked up online and their annotations read, papers already in the library are skipped (or updated with `--replace`), and PDFs are organized or renamed as Settings say.
 
 ### Changed
+- The table's **Reading Progress** column is now **Progress** and shows just the percentage, in a narrower column; click it to open the PDF, as before.
 - Refreshing metadata reads the paper's PDF again, as importing it does: identifiers the paper lacks, a book's ISBN from its copyright page, and the names on its first pages, which confirm a book whose saved title differs from its catalogue title.
 - AI agents work with the library through the Trellis skill and the `trellis` command-line tool instead of an MCP server. The skill teaches them the commands; they can do everything they could before and still never delete anything. Update the skill from Settings → AI, and remove `trellis` from your agents' MCP servers (for Claude Code: `claude mcp remove trellis`).
 - The inspector labels the journal's impact **IF**, as the table does, so the label no longer runs into the number.

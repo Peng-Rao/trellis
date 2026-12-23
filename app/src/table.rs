@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use rune::{Align, DragPayload, El, PointerPress, Tx, el, icon, row, text};
+use rune::{Align, DragPayload, El, PointerPress, Tx, icon, row, text};
 use rune_kit::{Cell, SortDir, Table, TableColumn};
 use trellis_core::library::{Filter, SortKey};
 use trellis_core::model::{CollectionId, Paper, PaperId, PaperType};
@@ -62,7 +62,7 @@ impl Col {
             Col::Year => t!("Year"),
             Col::Source => t!("Source"),
             Col::Rating => t!("Rating"),
-            Col::ReadingProgress => t!("Reading Progress"),
+            Col::ReadingProgress => t!("Progress"),
             Col::Note => t!("Note"),
             Col::DateAdded => t!("Date Added"),
             // The usual abbreviation, the same in every language.
@@ -77,7 +77,7 @@ impl Col {
             Col::Year => 56.,
             Col::Source => 124.,
             Col::Rating => 80.,
-            Col::ReadingProgress => 160.,
+            Col::ReadingProgress => 80.,
             Col::Note => 180.,
             Col::DateAdded => 110.,
             Col::Impact => 64.,
@@ -90,7 +90,7 @@ impl Col {
             Col::Title => 140.,
             Col::Year => 48.,
             Col::Rating => 76.,
-            Col::ReadingProgress => 96.,
+            Col::ReadingProgress => 64.,
             Col::DateAdded => 84.,
             Col::Impact => 48.,
             Col::Authors | Col::Source | Col::Note => 72.,
@@ -119,7 +119,7 @@ impl Col {
             _ => c.width(self.default_width()).min(self.min_width()),
         };
         match self {
-            Col::Year | Col::Impact => c.align(Align::End),
+            Col::Year | Col::Impact | Col::ReadingProgress => c.align(Align::End),
             _ => c,
         }
     }
@@ -207,11 +207,8 @@ pub fn view(s: &Trellis, look: &Look) -> El {
     let dark = p.dark;
     let star = p.star;
     let faint = p.text_tertiary;
-    let accent = p.accent;
-    let small = look.small();
     // Custom cells set their colour: only plain text cells get the table's.
     let ink = p.text;
-    let secondary = p.text_secondary;
     table
         .cell(move |s: &Trellis, i, col| {
             let Some(r) = s.rows.get(i) else {
@@ -255,24 +252,15 @@ pub fn view(s: &Trellis, look: &Look) -> El {
                 ),
                 Some(Col::ReadingProgress) if !r.has_pdf => Cell::text("—"),
                 Some(Col::ReadingProgress) => {
-                    let percent = r.reading_percent;
+                    // A click opens the PDF at the page where reading stopped.
                     let id = r.id;
                     Cell::el(
-                        row()
+                        text(format!("{}%", r.reading_percent))
                             .key(format!("progress-{}", r.key))
-                            .w_full()
-                            .gap(8.0)
-                            .items_center()
                             .role("button")
                             .label(tf!("Reading progress for {title}", title = r.title))
-                            .on_press(move |s: &mut Trellis| s.open_reader(id))
-                            .child(el().grow(1.0).child(crate::util::progress_bar(
-                                percent as f32 / 100.0,
-                                faint.alpha(0.35),
-                                accent,
-                                4.0,
-                            )))
-                            .child(text(format!("{percent}%")).font(small).color(secondary)),
+                            .color(ink)
+                            .on_press(move |s: &mut Trellis| s.open_reader(id)),
                     )
                 }
                 Some(Col::Rating) => {
