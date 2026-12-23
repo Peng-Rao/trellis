@@ -7,7 +7,12 @@ use trellis_core::db::Database;
 use trellis_core::settings::{self, Settings};
 use trellis_core::sync;
 
+use rune::{El, Tx, el};
+
+use crate::icons;
+use crate::reader::TITLE_BAR_H;
 use crate::state::Trellis;
+use crate::theme::Look;
 
 /// How often to look for other computers' changes, in seconds.
 const POLL: f64 = 15.0;
@@ -20,6 +25,9 @@ pub struct SyncState {
     pub last: Option<chrono::DateTime<chrono::Local>>,
     pub error: Option<String>,
     pub devices: Vec<sync::Device>,
+    /// The user asked for this run, so it shows in the title bar and says
+    /// how it went; the ones in the background stay quiet.
+    asked: bool,
     /// A run asked for while one was running.
     again: bool,
     /// When the next run is due, in poll seconds.
@@ -56,6 +64,29 @@ impl Trellis {
         self.sync.next
     }
 
+    /// The title bar's button: syncs now, or opens the settings that turn
+    /// sync on.
+    pub fn sync_now(&mut self, tx: &mut Tx) {
+        if !self.store.settings.sync.enabled {
+            self.settings.section = crate::settings_window::Section::Sync;
+            self.open_settings(tx);
+            return;
+        }
+        self.sync.asked = true;
+        self.start_sync();
+    }
+
+    /// Tells the user how the run they asked for went.
+    fn report_sync(&mut self) {
+        if !std::mem::take(&mut self.sync.asked) {
+            return;
+        }
+        match self.sync.error.clone() {
+            Some(e) => self.error(tf!("Sync failed: {e}", e = e)),
+            None => self.notify(t!("Synced")),
+        }
+    }
+
     /// Syncs now, or right after the run in progress.
     pub fn start_sync(&mut self) {
         if !self.store.settings.sync.enabled {
@@ -70,6 +101,7 @@ impl Trellis {
                 t!("iCloud Drive is not turned on on this Mac. Turn it on in System Settings, or choose another folder.")
                     .to_string(),
             );
+            self.report_sync();
             return;
         };
         let db_path = settings::database_path(&self.store.dir);
@@ -99,8 +131,52 @@ impl Trellis {
                 }
                 if s.sync.again {
                     s.start_sync();
+                } else {
+                    s.report_sync();
                 }
             },
         );
     }
+}
+
+/// The sync button's size, and its distance from the window's right edge.
+const BUTTON: f32 = 26.0;
+const MARGIN: f32 = 8.0;
+
+/// The room the sync button takes at the title bar's right end.
+pub fn button_room(look: &Look) -> f32 {
+    look.px(BUTTON) + 2.0 * MARGIN
+}
+
+/// The button at the title bar's right end, over the library and PDFs alike:
+/// red after a failed sync, accented while the sync it started runs.
+pub fn button(s: &Trellis, look: &Look) -> El {
+    let p = look.p;
+    let st = &s.sync;
+    let running = st.running && st.asked;
+    let (help, ink) = if !s.store.settings.sync.enabled {
+        (t!("Set Up Sync…").to_string(), p.text_tertiary)
+    } else if running {
+        (t!("Syncing…").to_string(), p.accent)
+    } else if let Some(e) = &st.error {
+        (tf!("Sync failed: {e}", e = e), p.danger)
+    } else if let Some(at) = st.last {
+        let last = tf!("Last synced {time}", time = at.format("%H:%M"));
+        (format!("{}\n{last}", t!("Sync Now")), p.text_secondary)
+    } else {
+        (t!("Sync Now").to_string(), p.text_secondary)
+    };
+    let size = look.px(BUTTON);
+    el().key("sync-button")
+        .role("button")
+        .label(help.clone())
+        .help(help)
+        .focusable(true)
+        .pin(None, Some((TITLE_BAR_H - size) / 2.0), Some(MARGIN), None)
+        .size(size, size)
+        .center()
+        .radius(size / 2.0)
+        .hover(p.hover)
+        .on_press(|s: &mut Trellis, tx: &mut Tx| s.sync_now(tx))
+        .child(rune::icon(&icons::CLOUD_SYNC, 16.0).color(ink))
 }

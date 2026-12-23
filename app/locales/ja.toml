@@ -354,3 +354,6 @@
 "Undo" = "取り消す"
 "Redo" = "やり直す"
 "Modified" = "更新日"
+"Synced" = "同期しました"
+"Sync failed: {e}" = "同期に失敗しました：{e}"
+"Set Up Sync…" = "同期を設定…"

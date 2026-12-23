@@ -412,6 +412,7 @@ fn main_view(s: &Trellis, look: &Look, cx: &mut Cx<Trellis>) -> El {
         root = root.child(strip);
     }
     root = root.child(el().key("body").w_full().grow(1.0).min_h(0.0).child(body));
+    root = root.child(sync::button(s, look));
     if let Some(n) = dialogs::notices_view(s, look) {
         root = root.child(n);
     }

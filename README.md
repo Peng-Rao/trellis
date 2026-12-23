@@ -143,6 +143,7 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 ### 13. Sync across your Macs
 
 - Turn on Settings → Sync and the library stays the same on every Mac that does: papers, notes, tags, collections, highlights and reading positions, through iCloud Drive. No account or server beyond iCloud.
+- Changes sync by themselves within seconds. The button at the top right of the window syncs right away.
 - PDFs are copied into the sync folder, so a paper you add on one Mac opens on the others. PDFs you keep elsewhere stay where they are.
 - When the same paper is edited on two Macs, the later change wins. Any folder a sync service mirrors (Dropbox, Syncthing, a network share) works instead of iCloud Drive. See [Sync](#sync).
 

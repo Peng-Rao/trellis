@@ -354,3 +354,6 @@
 "Undo" = "Deshacer"
 "Redo" = "Rehacer"
 "Modified" = "Modificado"
+"Synced" = "Sincronizado"
+"Sync failed: {e}" = "Error de sincronización: {e}"
+"Set Up Sync…" = "Configurar sincronización…"

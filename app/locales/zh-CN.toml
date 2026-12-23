@@ -354,3 +354,6 @@
 "Undo" = "撤销"
 "Redo" = "重做"
 "Modified" = "修改日期"
+"Synced" = "已同步"
+"Sync failed: {e}" = "同步失败：{e}"
+"Set Up Sync…" = "设置同步…"

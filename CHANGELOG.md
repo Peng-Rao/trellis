@@ -6,6 +6,7 @@ All notable changes to Trellis are recorded here. Versions follow
 ## [Unreleased]
 
 ### Added
+- A sync button at the top right of the window, in the library and beside PDF tabs: click it to sync right away and see how it went. It turns red when syncing fails, and opens Settings → Sync while sync is off.
 - The inspector shows when a paper was added and when its details were last modified, under **Date Added** and **Modified**.
 - **Undo and redo** (⌘Z, ⇧⌘Z, also in the Edit menu) for what you change in the library: edits to a paper's details and notes, ratings, collections and tags, highlights, filing and dragging, and deleting papers, collections or tags, which come back with their highlights, tags and reading position. In a text field the keys still undo your typing. Imports, metadata refreshes, renaming or moving PDFs, and changes from sync are not undone.
 - The reader shows your highlights and notes in a **Notes** panel beside the pages, in reading order. Click one to jump to it; its pencil edits it. The panel opens by itself when a paper has highlights, and the toolbar's notes button shows or hides it.

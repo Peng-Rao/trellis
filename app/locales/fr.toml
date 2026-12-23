@@ -354,3 +354,6 @@
 "Undo" = "Annuler"
 "Redo" = "Rétablir"
 "Modified" = "Modifié"
+"Synced" = "Synchronisé"
+"Sync failed: {e}" = "Échec de la synchronisation : {e}"
+"Set Up Sync…" = "Configurer la synchronisation…"
