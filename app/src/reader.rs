@@ -509,15 +509,29 @@ pub fn tab_strip(s: &Trellis, look: &Look, inset: f32) -> Option<El> {
         .pr(8.0)
         .gap(4.0)
         .items_center()
-        .window_drag()
-        .child(tab(
-            look,
-            "tab-library".into(),
-            t!("Library"),
-            s.active_tab.is_none(),
-            |s| s.activate_reader(None),
-            None,
-        ));
+        .window_drag();
+    // The library's sidebar button moves up here, so the library needs no
+    // title row of its own under the tabs.
+    if s.active_tab.is_none() {
+        strip = strip.child(
+            crate::util::icon_button(
+                look,
+                "strip-sidebar-toggle",
+                &icons::PANEL_LEFT,
+                t!("Toggle Sidebar"),
+                |s, _| s.toggle_sidebar(),
+            )
+            .mr(4.0),
+        );
+    }
+    strip = strip.child(tab(
+        look,
+        "tab-library".into(),
+        t!("Library"),
+        s.active_tab.is_none(),
+        |s| s.activate_reader(None),
+        None,
+    ));
     for t in &s.tabs {
         let id = t.id;
         strip = strip.child(tab(

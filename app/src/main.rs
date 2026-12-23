@@ -398,7 +398,7 @@ fn main_view(s: &Trellis, look: &Look, cx: &mut Cx<Trellis>) -> El {
     let strip = reader::tab_strip(s, look, inset);
     let body = match s.active_reader_tab() {
         Some(tab) => reader::view(look, tab),
-        None => library_view(s, look, if strip.is_some() { 0.0 } else { inset }),
+        None => library_view(s, look, inset, strip.is_none()),
     };
     let mut root = col()
         .key("root")
@@ -425,7 +425,9 @@ fn main_view(s: &Trellis, look: &Look, cx: &mut Cx<Trellis>) -> El {
 }
 
 /// Sidebar, paper table and inspector.
-fn library_view(s: &Trellis, look: &Look, inset: f32) -> El {
+/// `titlebar`: the library draws the window's title row, with the sidebar
+/// button past the traffic lights; without it the tab strip above holds them.
+fn library_view(s: &Trellis, look: &Look, inset: f32, titlebar: bool) -> El {
     let p = look.p;
     let count = s.rows.len();
     let toolbar = row()
@@ -507,6 +509,7 @@ fn library_view(s: &Trellis, look: &Look, inset: f32) -> El {
             |s: &mut Trellis| &mut s.inspector_pane,
             inspector::view(s, look),
         )
-        .titlebar_inset(inset)
+        .titlebar_inset(if titlebar { inset } else { 0.0 })
+        .titlebar(titlebar)
         .build(&look.kit)
 }
