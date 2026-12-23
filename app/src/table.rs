@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use rune::{Align, El, PointerPress, Tx, el, icon, row, text};
+use rune::{Align, DragPayload, El, PointerPress, Tx, el, icon, row, text};
 use rune_kit::{Cell, SortDir, Table, TableColumn};
 use trellis_core::library::SortKey;
 use trellis_core::model::{Paper, PaperId, PaperType};
@@ -171,6 +171,9 @@ impl Row {
     }
 }
 
+/// Papers dragged from the table, onto a collection or tag in the sidebar.
+pub struct PaperDrag(pub Vec<PaperId>);
+
 /// The papers an action on row `i` applies to: the whole selection when the
 /// row is part of it, otherwise just that row.
 pub fn targets(s: &Trellis, i: usize) -> Vec<PaperId> {
@@ -287,19 +290,47 @@ pub fn view(s: &Trellis, look: &Look) -> El {
         .row(|s: &Trellis, i, row| {
             let ids = targets(s, i);
             let key = s.rows[i].key.clone();
-            row.on_secondary_press(move |s: &mut Trellis, press: PointerPress, tx: &mut Tx| {
-                if !s.table.is_selected(&key) {
+            let id = s.rows[i].id;
+            let preview = if ids.len() > 1 {
+                tf!("{n} papers", n = ids.len())
+            } else {
+                s.rows[i].title.clone()
+            };
+            let drag_key = key.clone();
+            // Dragged, a row carries the selection it is part of, or else
+            // itself, which it then selects.
+            row.on_drag_payload(move |s: &Trellis| {
+                let ids = if s.selection.contains(&id) {
+                    s.selection.clone()
+                } else {
+                    vec![id]
+                };
+                Some(DragPayload::new(PaperDrag(ids)))
+            })
+            .drag_preview_label(preview)
+            .on_payload_drag_start(move |s: &mut Trellis, _, _| {
+                if !s.table.is_selected(&drag_key) {
                     s.table.clear_selection();
-                    s.table.select(key.clone());
+                    s.table.select(drag_key.clone());
                     s.sync_selection();
                 }
-                let ids = if ids.len() > 1 {
-                    ids.clone()
-                } else {
-                    s.selection.clone()
-                };
-                crate::menus::paper_menu(s, ids, press.into(), tx);
             })
+            .on_payload_drag_end(|s: &mut Trellis, _, _| s.drop_target = None)
+            .on_secondary_press(
+                move |s: &mut Trellis, press: PointerPress, tx: &mut Tx| {
+                    if !s.table.is_selected(&key) {
+                        s.table.clear_selection();
+                        s.table.select(key.clone());
+                        s.sync_selection();
+                    }
+                    let ids = if ids.len() > 1 {
+                        ids.clone()
+                    } else {
+                        s.selection.clone()
+                    };
+                    crate::menus::paper_menu(s, ids, press.into(), tx);
+                },
+            )
         })
         .on_sort(|s: &mut Trellis, col, dir, _| {
             if let Some(col) = Col::from_key(col) {

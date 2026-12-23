@@ -95,6 +95,8 @@ pub struct Trellis {
     /// The selected papers in table order; the first is the inspector's.
     pub selection: Vec<PaperId>,
     pub collapsed: HashSet<CollectionId>,
+    /// Where what is being dragged in the sidebar would land.
+    pub drop_target: Option<crate::sidebar::DropAt>,
     pub sidebar: PaneState,
     pub inspector_pane: PaneState,
     pub inspector: InspectorState,
@@ -188,6 +190,7 @@ impl Trellis {
             table,
             selection: Vec::new(),
             collapsed: HashSet::new(),
+            drop_target: None,
             sidebar,
             inspector_pane,
             inspector: InspectorState::default(),

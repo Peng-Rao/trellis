@@ -8,6 +8,7 @@ use trellis_core::model::CollectionId;
 
 use crate::icons;
 use crate::state::Trellis;
+use crate::table::PaperDrag;
 use crate::theme::{Look, parse_hex};
 
 const ROW_H: f32 = 30.0;
@@ -58,7 +59,23 @@ fn sidebar_row(
                 s.import_paths_into(paths.to_vec(), colls, tags);
             },
         );
-    r = if active {
+    if matches!(filter, Filter::Collection(_) | Filter::Tag(_)) {
+        r = drop_target(r, filter);
+    }
+    let line = |at_top: bool| {
+        el().pin(
+            Some(0.0),
+            at_top.then_some(-1.0),
+            Some(0.0),
+            (!at_top).then_some(-1.0),
+        )
+        .h(2.0)
+        .radius(1.0)
+        .fill(p.accent)
+    };
+    r = if s.drop_target == Some(DropAt::Into(filter)) {
+        r.fill(p.drop).border(1.0, p.accent)
+    } else if active {
         r.fill(p.sidebar_item_active)
     } else {
         r.hover(p.hover)
@@ -70,7 +87,124 @@ fn sidebar_row(
                 .color(p.text_tertiary),
         );
     }
-    r
+    // A collection dragged beside this one: a line where it would go.
+    match (s.drop_target, filter) {
+        (Some(DropAt::Before(c)), Filter::Collection(id)) if c == id => r.child(line(true)),
+        (Some(DropAt::After(c)), Filter::Collection(id)) if c == id => r.child(line(false)),
+        _ => r,
+    }
+}
+
+/// Where a drag over the sidebar would land.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropAt {
+    /// Into a collection or tag: papers join it, a collection nests in it.
+    Into(Filter),
+    /// A collection, beside this one.
+    Before(CollectionId),
+    After(CollectionId),
+    /// A collection, to the top level.
+    TopLevel,
+}
+
+/// A collection being dragged, to nest or reorder it.
+pub struct CollectionDrag(pub CollectionId);
+
+/// Whether `moving` can go into or beside `target`: not into itself or below it.
+fn can_move(s: &Trellis, moving: CollectionId, target: CollectionId) -> bool {
+    moving != target && !s.store.lib.descendants(moving).contains(&target)
+}
+
+/// Makes a collection or tag row take papers dragged from the table, and a
+/// collection row take collections: into it from its middle, beside it from
+/// its top or bottom quarter.
+fn drop_target(r: El, filter: Filter) -> El {
+    let coll = match filter {
+        Filter::Collection(c) => Some(c),
+        _ => None,
+    };
+    let at = move |payload: &rune::DragPayload, point: Option<rune::PointerEvent>| {
+        if payload.is::<PaperDrag>() {
+            return Some(DropAt::Into(filter));
+        }
+        let c = coll?;
+        let f = point.map_or(0.5, |p| p.y / p.h.max(1.0));
+        Some(if f < 0.25 {
+            DropAt::Before(c)
+        } else if f > 0.75 {
+            DropAt::After(c)
+        } else {
+            DropAt::Into(filter)
+        })
+    };
+    r.accepts_payload(move |s: &Trellis, payload: &rune::DragPayload| {
+        payload.is::<PaperDrag>()
+            || coll
+                .zip(payload.downcast_ref::<CollectionDrag>())
+                .is_some_and(|(c, d)| can_move(s, d.0, c))
+    })
+    .on_payload_hover(
+        move |s: &mut Trellis, hover: &rune::PayloadHover, _: &mut Tx| {
+            let here = at(hover.payload(), hover.point());
+            if hover.left() {
+                // Only this row's mark: the next row may have set its own.
+                let mine = match s.drop_target {
+                    Some(DropAt::Into(f)) => f == filter,
+                    Some(DropAt::Before(c) | DropAt::After(c)) => coll == Some(c),
+                    _ => false,
+                };
+                if mine {
+                    s.drop_target = None;
+                }
+            } else {
+                s.drop_target = here;
+            }
+        },
+    )
+    .on_payload_drop(
+        move |s: &mut Trellis, payload: &rune::DragPayload, point, _: &mut Tx| {
+            s.drop_target = None;
+            if let Some(drag) = payload.downcast_ref::<PaperDrag>() {
+                match filter {
+                    Filter::Collection(c) => s.set_collection(&drag.0, c, true),
+                    Filter::Tag(t) => s.set_tag(&drag.0, t, true),
+                    _ => {}
+                }
+            } else if let Some(drag) = payload.downcast_ref::<CollectionDrag>()
+                && let Some(place) = at(payload, Some(point))
+            {
+                s.place_collection(drag.0, place);
+            }
+        },
+    )
+}
+
+impl Trellis {
+    /// Moves collection `id` where a drag let it go.
+    fn place_collection(&mut self, id: CollectionId, place: DropAt) {
+        let lib = &self.store.lib;
+        let beside = |target: CollectionId, after: bool| {
+            let parent = lib.collection(target).and_then(|c| c.parent);
+            let i = lib
+                .child_collections(parent)
+                .iter()
+                .filter(|c| c.id != id)
+                .position(|c| c.id == target)
+                .unwrap_or(0);
+            (parent, i + usize::from(after))
+        };
+        let (parent, index) = match place {
+            DropAt::Into(Filter::Collection(c)) => {
+                self.collapsed.remove(&c);
+                (Some(c), usize::MAX)
+            }
+            DropAt::Before(c) => beside(c, false),
+            DropAt::After(c) => beside(c, true),
+            DropAt::TopLevel => (None, usize::MAX),
+            DropAt::Into(_) => return,
+        };
+        self.move_collection(id, parent, index);
+    }
 }
 
 fn leading_icon(look: &Look, i: &'static Icon, active: bool) -> El {
@@ -178,6 +312,9 @@ fn collection_rows(s: &Trellis, look: &Look, id: CollectionId, depth: usize, out
             depth,
         )
         .expanded(!collapsed)
+        .drag_payload(CollectionDrag(id))
+        .drag_preview_label(c.name.clone())
+        .on_payload_drag_end(|s: &mut Trellis, _, _| s.drop_target = None)
         .on_secondary_press(move |s: &mut Trellis, press: PointerPress, tx: &mut Tx| {
             crate::menus::collection_menu(s, id, press.into(), tx)
         }),
@@ -222,12 +359,40 @@ pub fn view(s: &Trellis, look: &Look) -> El {
             0,
         ));
     }
-    list = list.child(section_header(
+    // A collection dropped on the heading goes to the top level.
+    let top_level = s.drop_target == Some(DropAt::TopLevel);
+    let mut header = section_header(
         s,
         look,
         t!("Collections"),
         Some(|s: &mut Trellis| s.new_collection_for(None, Vec::new())),
-    ));
+    )
+    .key("collections-header")
+    .accepts_payload(|s: &Trellis, payload: &rune::DragPayload| {
+        payload.downcast_ref::<CollectionDrag>().is_some_and(|d| {
+            s.store
+                .lib
+                .collection(d.0)
+                .is_some_and(|c| c.parent.is_some())
+        })
+    })
+    .on_payload_hover(|s: &mut Trellis, hover: &rune::PayloadHover, _: &mut Tx| {
+        if hover.left() {
+            if s.drop_target == Some(DropAt::TopLevel) {
+                s.drop_target = None;
+            }
+        } else {
+            s.drop_target = Some(DropAt::TopLevel);
+        }
+    })
+    .on_payload_drop_as(|s: &mut Trellis, d: &CollectionDrag, _, _: &mut Tx| {
+        s.drop_target = None;
+        s.place_collection(d.0, DropAt::TopLevel);
+    });
+    if top_level {
+        header = header.fill(p.drop);
+    }
+    list = list.child(header);
     let mut rows = Vec::new();
     for c in lib.child_collections(None) {
         collection_rows(s, look, c.id, 0, &mut rows);
