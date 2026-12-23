@@ -181,6 +181,14 @@ impl Trellis {
         if !interface.inspector_visible {
             inspector_pane = inspector_pane.collapsed();
         }
+        // What was selected last time, unless it was deleted since.
+        let filter = Filter::from_key(&interface.selected)
+            .filter(|f| match f {
+                Filter::Collection(id) => store.lib.collection(*id).is_some(),
+                Filter::Tag(id) => store.lib.tags.iter().any(|t| t.id == *id),
+                _ => true,
+            })
+            .unwrap_or(Filter::All);
         let settings = SettingsState::new(&store.settings);
         let mut s = Self {
             store,
@@ -188,7 +196,7 @@ impl Trellis {
             next_reload_check: 0.0,
             now: 0.0,
             handle: None,
-            filter: Filter::All,
+            filter,
             search: TextEdit::new(""),
             sort,
             columns,
@@ -301,7 +309,7 @@ impl Trellis {
             .view(self.filter, &self.search.text, Sort::default())
             .contains(&id)
         {
-            self.filter = Filter::All;
+            self.set_filter(Filter::All);
             self.search = TextEdit::new("");
         }
         self.rebuild();
@@ -314,6 +322,8 @@ impl Trellis {
 
     pub fn set_filter(&mut self, filter: Filter) {
         self.filter = filter;
+        self.store.settings.interface.selected = filter.key();
+        self.save_settings();
         self.rebuild();
     }
 

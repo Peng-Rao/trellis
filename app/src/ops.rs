@@ -430,7 +430,7 @@ impl Trellis {
             None,
             move |s, _, _| {
                 if matches!(s.filter, Filter::Collection(c) if c == id) {
-                    s.filter = Filter::All;
+                    s.set_filter(Filter::All);
                 }
                 s.change(|st| st.delete_collection(id));
             },
@@ -492,7 +492,7 @@ impl Trellis {
             None,
             move |s, _, _| {
                 if matches!(s.filter, Filter::Tag(t) if t == id) {
-                    s.filter = Filter::All;
+                    s.set_filter(Filter::All);
                 }
                 s.change(|st| st.delete_tag(id));
             },

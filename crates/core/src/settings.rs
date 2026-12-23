@@ -179,6 +179,8 @@ pub struct Interface {
     pub column_widths: Vec<(String, f32)>,
     pub sort_column: String,
     pub sort_ascending: bool,
+    /// What the sidebar had selected: a [`crate::library::Filter`]'s key.
+    pub selected: String,
     pub sidebar_visible: bool,
     pub inspector_visible: bool,
     /// The main window as it was last left.
@@ -232,6 +234,7 @@ impl Default for Interface {
             column_widths: Vec::new(),
             sort_column: "title".into(),
             sort_ascending: true,
+            selected: "all".into(),
             sidebar_visible: true,
             inspector_visible: true,
             window: None,

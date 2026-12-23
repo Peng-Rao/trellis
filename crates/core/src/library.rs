@@ -21,6 +21,34 @@ pub enum Filter {
     Tag(TagId),
 }
 
+impl Filter {
+    /// Its name in the settings file.
+    pub fn key(self) -> String {
+        match self {
+            Filter::All => "all".into(),
+            Filter::Unfiled => "unfiled".into(),
+            Filter::MissingDoi => "missing_doi".into(),
+            Filter::MissingPdf => "missing_pdf".into(),
+            Filter::Collection(id) => format!("collection:{id}"),
+            Filter::Tag(id) => format!("tag:{id}"),
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Filter> {
+        Some(match key {
+            "all" => Filter::All,
+            "unfiled" => Filter::Unfiled,
+            "missing_doi" => Filter::MissingDoi,
+            "missing_pdf" => Filter::MissingPdf,
+            _ => match key.split_once(':')? {
+                ("collection", id) => Filter::Collection(id.parse().ok()?),
+                ("tag", id) => Filter::Tag(id.parse().ok()?),
+                _ => return None,
+            },
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SortKey {
     Title,
@@ -439,6 +467,24 @@ mod tests {
         db.insert_paper(&b).unwrap();
         db.add_to_collection(&[a.id], child.id).unwrap();
         (db, root.id, child.id)
+    }
+
+    #[test]
+    fn filters_are_read_back_from_their_keys() {
+        let id = uuid::Uuid::new_v4();
+        for f in [
+            Filter::All,
+            Filter::Unfiled,
+            Filter::MissingDoi,
+            Filter::MissingPdf,
+            Filter::Collection(id),
+            Filter::Tag(id),
+        ] {
+            assert_eq!(Filter::from_key(&f.key()), Some(f));
+        }
+        for bad in ["", "collection:", "tag:nope", "shelf:1"] {
+            assert_eq!(Filter::from_key(bad), None);
+        }
     }
 
     #[test]
