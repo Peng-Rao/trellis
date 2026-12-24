@@ -184,6 +184,14 @@ pub struct Interface {
     pub sidebar_visible: bool,
     pub inspector_visible: bool,
     pub assistant_visible: bool,
+    /// The inspector's tab: 0 the metadata, 1 the annotations.
+    pub inspector_tab: usize,
+    /// Collections folded in the sidebar.
+    pub collapsed: Vec<crate::model::CollectionId>,
+    /// Whether PDFs open with their contents and their notes beside them,
+    /// when they have any.
+    pub reader_outline: bool,
+    pub reader_notes: bool,
     /// The main window as it was last left.
     pub window: Option<WindowState>,
     pub sidebar_width: Option<f32>,
@@ -240,6 +248,10 @@ impl Default for Interface {
             sidebar_visible: true,
             inspector_visible: true,
             assistant_visible: false,
+            inspector_tab: 0,
+            collapsed: Vec::new(),
+            reader_outline: true,
+            reader_notes: true,
             window: None,
             sidebar_width: None,
             inspector_width: None,

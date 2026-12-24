@@ -109,9 +109,12 @@ impl Trellis {
         });
         self.sync_highlights(id);
         // Open beside the notes when there are any to show.
-        let any = !self.store.highlights(id).is_empty();
+        let i = &self.store.settings.interface;
+        let outline = i.reader_outline;
+        let any = i.reader_notes && !self.store.highlights(id).is_empty();
         if let Some(tab) = self.tab_mut(id) {
             tab.reader.show_notes = any;
+            tab.reader.want_outline = outline;
         }
         self.active_tab = Some(id);
     }
@@ -323,6 +326,15 @@ impl Trellis {
             }
             ReaderEvent::HighlightClicked(id) => self.edit_highlight(paper, id, false),
             ReaderEvent::Copy(text) => tx.copy(text),
+            // The next PDF opens the same way.
+            ReaderEvent::OutlineShown(shown) => {
+                self.store.settings.interface.reader_outline = shown;
+                self.save_settings();
+            }
+            ReaderEvent::NotesShown(shown) => {
+                self.store.settings.interface.reader_notes = shown;
+                self.save_settings();
+            }
             ReaderEvent::OpenUrl(url) => {
                 if ["http://", "https://", "mailto:"]
                     .iter()

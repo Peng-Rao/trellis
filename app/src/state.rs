@@ -10,6 +10,7 @@ use rune_kit::{SortDir, TableState};
 use trellis_core::db;
 use trellis_core::library::{Filter, Sort, SortKey};
 use trellis_core::model::{CollectionId, Paper, PaperId, TagId};
+use trellis_core::settings::Interface;
 use trellis_core::store::Store;
 use trellis_core::undo::{Snapshot, Step};
 
@@ -117,8 +118,6 @@ pub struct Trellis {
     pub active_tab: Option<PaperId>,
 
     pub settings: SettingsState,
-    /// Widths and panes as last saved, so a change is saved once.
-    saved_layout: Vec<(String, f32)>,
     /// Papers whose annotations are being read from their PDF.
     pub annotations_reading: HashSet<PaperId>,
     pub sync: crate::sync::SyncState,
@@ -190,6 +189,13 @@ impl Trellis {
                 _ => true,
             })
             .unwrap_or(Filter::All);
+        let inspector_tab = interface.inspector_tab.min(1);
+        let collapsed = interface
+            .collapsed
+            .iter()
+            .copied()
+            .filter(|id| store.lib.collection(*id).is_some())
+            .collect();
         let settings = SettingsState::new(&store.settings);
         let assistant = crate::assistant::AssistantState::new(&store);
         let mut s = Self {
@@ -205,7 +211,7 @@ impl Trellis {
             rows: Vec::new(),
             table,
             selection: Vec::new(),
-            collapsed: HashSet::new(),
+            collapsed,
             undo: Vec::new(),
             redo: Vec::new(),
             drop_target: None,
@@ -219,7 +225,6 @@ impl Trellis {
             tabs: Vec::new(),
             active_tab: None,
             settings,
-            saved_layout: Vec::new(),
             annotations_reading: HashSet::new(),
             sync: Default::default(),
             assistant,
@@ -230,8 +235,8 @@ impl Trellis {
             next_pdf_read: 0,
             pending_urls: Vec::new(),
         };
+        s.inspector.tab = inspector_tab;
         s.journals_soon();
-        s.saved_layout = s.layout_snapshot();
         s.rebuild();
         s
     }
@@ -521,12 +526,10 @@ impl Trellis {
 
     pub fn toggle_sidebar(&mut self) {
         self.sidebar.toggle();
-        self.save_interface();
     }
 
     pub fn toggle_inspector(&mut self) {
         self.inspector_pane.toggle();
-        self.save_interface();
     }
 
     pub fn toggle_column(&mut self, col: Col) {
@@ -539,7 +542,6 @@ impl Trellis {
             self.columns.push(col);
             self.columns.sort_by_key(order);
         }
-        self.save_interface();
     }
 
     pub fn sort_by(&mut self, col: Col, ascending: bool) {
@@ -554,38 +556,33 @@ impl Trellis {
         self.rebuild();
     }
 
-    pub fn save_interface(&mut self) {
-        let hidden: Vec<String> = Col::ALL
+    /// The settings with the window's layout as it is now.
+    fn layout(&self) -> Interface {
+        let mut i = self.store.settings.interface.clone();
+        i.sidebar_visible = self.sidebar.is_open();
+        i.inspector_visible = self.inspector_pane.is_open();
+        i.assistant_visible = self.assistant.pane.is_open();
+        i.sidebar_width = Some(self.sidebar.width());
+        i.inspector_width = Some(self.inspector_pane.width());
+        i.assistant_width = Some(self.assistant.pane.width());
+        i.inspector_tab = self.inspector.tab;
+        i.hidden_columns = Col::ALL
             .into_iter()
             .filter(|c| !self.columns.contains(c))
             .map(|c| c.key().to_string())
             .collect();
-        let i = &mut self.store.settings.interface;
-        i.sidebar_visible = self.sidebar.is_open();
-        i.inspector_visible = self.inspector_pane.is_open();
-        i.assistant_visible = self.assistant.pane.is_open();
-        i.hidden_columns = hidden;
-        self.save_settings();
-    }
-
-    /// Column and pane widths, to notice when the user drags one.
-    fn layout_snapshot(&self) -> Vec<(String, f32)> {
-        let mut out: Vec<(String, f32)> = Col::ALL
+        i.column_widths = Col::ALL
             .into_iter()
             .filter(|c| *c != Col::Title)
-            .filter_map(|c| {
-                self.table
-                    .column_width(c.key())
-                    .map(|w| (c.key().to_string(), w))
-            })
+            .filter_map(|c| Some((c.key().to_string(), self.table.column_width(c.key())?)))
             .collect();
-        out.push(("~sidebar".into(), self.sidebar.width()));
-        out.push(("~inspector".into(), self.inspector_pane.width()));
-        out.push(("~assistant".into(), self.assistant.pane.width()));
-        out
+        i.collapsed = self.collapsed.iter().copied().collect();
+        i.collapsed.sort_unstable();
+        i
     }
 
-    /// Saves widths the user dragged, once the drag ends.
+    /// Saves the layout when it changed, whatever changed it: Rune's own
+    /// controls move the panes too. A drag is saved once it ends.
     fn save_layout_if_changed(&mut self) {
         if self.sidebar.is_resizing()
             || self.inspector_pane.is_resizing()
@@ -593,21 +590,11 @@ impl Trellis {
         {
             return;
         }
-        let now = self.layout_snapshot();
-        if now == self.saved_layout {
-            return;
+        let now = self.layout();
+        if now != self.store.settings.interface {
+            self.store.settings.interface = now;
+            self.save_settings();
         }
-        self.saved_layout = now.clone();
-        let i = &mut self.store.settings.interface;
-        i.column_widths = now
-            .iter()
-            .filter(|(k, _)| !k.starts_with('~'))
-            .cloned()
-            .collect();
-        i.sidebar_width = Some(self.sidebar.width());
-        i.inspector_width = Some(self.inspector_pane.width());
-        i.assistant_width = Some(self.assistant.pane.width());
-        self.save_settings();
     }
 
     /// Called at the start of every frame. True when something visible changed.
@@ -676,5 +663,36 @@ impl Trellis {
         if let Err(e) = spawned {
             tracing::warn!("{name}: could not start: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reopens_with_the_layout_it_was_left_with() {
+        let dir = std::env::temp_dir().join(format!("trellis-layout-{}", uuid::Uuid::new_v4()));
+        let open = || Trellis::new(Store::open(&dir).unwrap());
+        let mut s = open();
+        let folder = s.store.create_collection("Folder", None).unwrap();
+        let deleted = uuid::Uuid::new_v4();
+        // As Rune's own controls do, without telling Trellis.
+        s.sidebar.set_open(false);
+        s.inspector_pane.set_width(300.0);
+        s.assistant.pane.set_open(true);
+        s.inspector.tab = 1;
+        s.collapsed.extend([folder, deleted]);
+        s.save_layout_if_changed();
+        drop(s);
+
+        let s = open();
+        assert!(!s.sidebar.is_open());
+        assert!(s.inspector_pane.is_open() && s.assistant.pane.is_open());
+        assert_eq!(s.inspector_pane.width(), 300.0);
+        assert_eq!(s.inspector.tab, 1);
+        assert_eq!(s.collapsed, HashSet::from([folder]));
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -256,7 +256,6 @@ pub fn explain(e: &Error) -> String {
 impl Trellis {
     pub fn toggle_assistant(&mut self, tx: &mut Tx) {
         self.assistant.pane.toggle();
-        self.save_interface();
         if self.assistant.pane.is_open() {
             // Whatever failed last time gets another try.
             if matches!(self.assistant.status, Status::Failed(_)) {

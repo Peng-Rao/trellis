@@ -134,6 +134,9 @@ pub enum ReaderEvent {
     HighlightClicked(i64),
     Copy(String),
     OpenUrl(String),
+    /// The user opened or closed the outline, or the notes.
+    OutlineShown(bool),
+    NotesShown(bool),
 }
 
 /// Colours and type the reader draws with.
@@ -303,7 +306,9 @@ pub struct PdfReader {
     viewport: (f32, f32),
     /// Pixels per point on the window's display.
     px_scale: f32,
-    pub show_outline: bool,
+    show_outline: bool,
+    /// Whether the outline shows once the PDF is read, if it has one.
+    pub want_outline: bool,
     /// The list of highlights and notes beside the pages.
     pub show_notes: bool,
     find: Option<Find>,
@@ -369,6 +374,7 @@ impl PdfReader {
             viewport: (0.0, 0.0),
             px_scale: 2.0,
             show_outline: false,
+            want_outline: true,
             show_notes: false,
             find: None,
             marks: Vec::new(),
@@ -498,8 +504,7 @@ impl PdfReader {
                 self.links = l.links;
                 self.doc = Some(l.doc);
                 self.state = State::Ready;
-                // Like Zotero, show the outline beside a PDF that has one.
-                self.show_outline = !self.outline.is_empty();
+                self.show_outline = self.want_outline && !self.outline.is_empty();
                 let n = self.dims.len();
                 let start = self.resume.take().unwrap_or(0).min(n.saturating_sub(1));
                 // Something shows at once, before the pages report in.
@@ -1034,7 +1039,10 @@ fn toolbar<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> El {
             "Table of contents",
             &icons::LIST_TREE,
             r.show_outline,
-            with(access, |r, _| r.show_outline = !r.show_outline),
+            with(access, |r, _| {
+                r.show_outline = !r.show_outline;
+                r.events.push(ReaderEvent::OutlineShown(r.show_outline));
+            }),
         ));
     }
     bar = bar
@@ -1136,7 +1144,10 @@ fn toolbar<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> El {
         "Notes",
         &icons::NOTES,
         r.show_notes,
-        with(access, |r, _| r.show_notes = !r.show_notes),
+        with(access, |r, _| {
+            r.show_notes = !r.show_notes;
+            r.events.push(ReaderEvent::NotesShown(r.show_notes));
+        }),
     ))
 }
 

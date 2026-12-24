@@ -10,6 +10,9 @@ All notable changes to Trellis are recorded here. Versions follow
 - The assistant uses the `opencode` command-line tool on your computer, with its sign-in and models; Trellis has no key or password of its own. Settings → AI shows whether it is connected. Your questions and the text of the papers in a chat go to OpenCode and the model's provider. The model can read what you add and answer, nothing else: it has no access to your files or library.
 - Pages, tables, figures, sections and equations named in the assistant's answers are **links**: click "Table 1" or "p. 4" and the PDF opens there, with the caption, heading or equation outlined.
 
+### Fixed
+- Trellis reopens with the layout you left. Closing the sidebar with its button or ⇧⌘B was forgotten; the inspector's tab, folded collections, and whether PDFs show their table of contents and notes are now remembered too.
+
 ## [0.3.1] - 2026-12-23
 
 ### Added
