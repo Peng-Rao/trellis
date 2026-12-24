@@ -119,6 +119,20 @@ impl Trellis {
         self.active_tab = Some(id);
     }
 
+    /// Opens the tabs left open last time. A PDF that is gone stays closed;
+    /// the others are read once their tab is shown.
+    pub fn reopen_tabs(&mut self) {
+        let i = &self.store.settings.interface;
+        let (open, active) = (i.open_tabs.clone(), i.active_tab);
+        for id in open {
+            let pdf = self.store.lib.paper(id).and_then(|p| p.pdf_path.as_ref());
+            if pdf.is_some_and(|p| p.is_file()) {
+                self.open_reader(id);
+            }
+        }
+        self.activate_reader(active);
+    }
+
     /// Shows the paper's highlights in its tab, if it has one open.
     pub fn sync_highlights(&mut self, paper: PaperId) {
         let marks: Vec<Mark> = self

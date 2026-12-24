@@ -188,6 +188,10 @@ pub struct Interface {
     pub inspector_tab: usize,
     /// Collections folded in the sidebar.
     pub collapsed: Vec<crate::model::CollectionId>,
+    /// The papers whose PDFs are open in tabs, and the one shown; `None` is
+    /// the library.
+    pub open_tabs: Vec<crate::model::PaperId>,
+    pub active_tab: Option<crate::model::PaperId>,
     /// Whether PDFs open with their contents and their notes beside them,
     /// when they have any.
     pub reader_outline: bool,
@@ -250,6 +254,8 @@ impl Default for Interface {
             assistant_visible: false,
             inspector_tab: 0,
             collapsed: Vec::new(),
+            open_tabs: Vec::new(),
+            active_tab: None,
             reader_outline: true,
             reader_notes: true,
             window: None,

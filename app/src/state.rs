@@ -236,6 +236,7 @@ impl Trellis {
             pending_urls: Vec::new(),
         };
         s.inspector.tab = inspector_tab;
+        s.reopen_tabs();
         s.journals_soon();
         s.rebuild();
         s
@@ -578,6 +579,8 @@ impl Trellis {
             .collect();
         i.collapsed = self.collapsed.iter().copied().collect();
         i.collapsed.sort_unstable();
+        i.open_tabs = self.tabs.iter().map(|t| t.id).collect();
+        i.active_tab = self.active_tab;
         i
     }
 
@@ -677,6 +680,22 @@ mod tests {
         let mut s = open();
         let folder = s.store.create_collection("Folder", None).unwrap();
         let deleted = uuid::Uuid::new_v4();
+        // Two PDFs in tabs, one of them gone by the next time.
+        let [kept, gone] = ["kept", "gone"].map(|name| {
+            let pdf = dir.join(name).with_extension("pdf");
+            std::fs::write(&pdf, "").unwrap();
+            let incoming = trellis_core::import::Incoming {
+                paper: trellis_core::model::Paper::new(name),
+                tags: Vec::new(),
+            };
+            let skip = trellis_core::store::Duplicate::Skip;
+            s.store.add(incoming, &[], &[], skip).unwrap();
+            let id = s.store.lib.view(Filter::All, name, Default::default())[0];
+            s.store.set_pdf(id, Some(pdf.clone())).unwrap();
+            s.open_reader(id);
+            (id, pdf)
+        });
+        s.activate_reader(Some(kept.0));
         // As Rune's own controls do, without telling Trellis.
         s.sidebar.set_open(false);
         s.inspector_pane.set_width(300.0);
@@ -685,13 +704,24 @@ mod tests {
         s.collapsed.extend([folder, deleted]);
         s.save_layout_if_changed();
         drop(s);
+        std::fs::remove_file(&gone.1).unwrap();
 
-        let s = open();
+        let mut s = open();
         assert!(!s.sidebar.is_open());
         assert!(s.inspector_pane.is_open() && s.assistant.pane.is_open());
         assert_eq!(s.inspector_pane.width(), 300.0);
         assert_eq!(s.inspector.tab, 1);
         assert_eq!(s.collapsed, HashSet::from([folder]));
+        assert_eq!(s.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [kept.0]);
+        assert_eq!(s.active_tab, Some(kept.0));
+        assert!(s.notices.is_empty());
+
+        // Left in the library, with the tab still open.
+        s.activate_reader(None);
+        s.save_layout_if_changed();
+        drop(s);
+        let s = open();
+        assert_eq!((s.tabs.len(), s.active_tab), (1, None));
         drop(s);
         let _ = std::fs::remove_dir_all(&dir);
     }

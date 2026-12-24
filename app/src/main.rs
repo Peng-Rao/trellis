@@ -328,6 +328,8 @@ impl Trellis {
     fn handle_url(&mut self, url: &str, tx: &mut Tx) {
         if let Some(rest) = url.strip_prefix("trellis://paper/") {
             if let Ok(id) = Uuid::parse_str(rest.trim_end_matches('/')) {
+                // The library, over any PDF tab.
+                self.activate_reader(None);
                 self.select_paper(id, tx);
                 tx.focus_window("main");
             }

@@ -3,6 +3,11 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+- Trellis reopens with the PDF tabs you had open, each at the page where you stopped.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added
