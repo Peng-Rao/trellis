@@ -184,7 +184,7 @@ pub struct Source {
     pub pages: std::sync::Arc<Vec<(String, String)>>,
 }
 
-/// The most tokens of papers a question brings along. Go's models take half
+/// The most tokens of papers a chat brings along. Go's models take half
 /// a million or more; the rest is for the conversation and the answer.
 pub const ROOM: u64 = 350_000;
 

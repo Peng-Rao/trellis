@@ -577,9 +577,10 @@ impl Trellis {
         self.spawn(
             "ask the assistant",
             move || {
-                let (new, cut) = chat::attachments(&new, chat::ROOM);
+                (q.before, _) = chat::attachments(&given, chat::ROOM);
+                let taken = q.before.iter().map(|a| chat::tokens(&a.text)).sum();
+                let (new, cut) = chat::attachments(&new, chat::ROOM.saturating_sub(taken));
                 q.new = new;
-                q.before = chat::attachments(&given, chat::ROOM).0;
                 q.before.extend(chat::transcript(&said));
                 let mut waiting = String::new();
                 let mut last: Option<Instant> = None;
@@ -687,16 +688,19 @@ impl Trellis {
 
 // Menus
 
+/// The id of a menu's title. A menu with an empty id in it is not shown.
+const HEADING: &str = "heading";
+
 fn model_menu(s: &Trellis, tx: &mut Tx) {
     let a = &s.assistant;
     let current = a.model(&s.store.settings.assistant.model).map(|m| &m.id);
-    let mut menu = PopupMenu::new().item(PopupItem::new("", "OpenCode Go").enabled(false));
+    let mut menu = PopupMenu::new().item(PopupItem::new(HEADING, "OpenCode Go").enabled(false));
     for m in a.models() {
         menu =
             menu.item(PopupItem::new(m.id.clone(), m.name.clone()).checked(current == Some(&m.id)));
     }
     tx.popup_menu(menu, "assistant-model", |s: &mut Trellis, picked, _| {
-        if let Some(id) = picked.filter(|id| !id.is_empty()) {
+        if let Some(id) = picked.filter(|id| *id != HEADING) {
             s.store.settings.assistant.model = id.to_string();
             s.save_settings();
         }
@@ -705,12 +709,12 @@ fn model_menu(s: &Trellis, tx: &mut Tx) {
 
 fn add_menu(s: &Trellis, tx: &mut Tx) {
     let mut menu = PopupMenu::new()
-        .item(PopupItem::new("", t!("Add to this chat")).enabled(false))
+        .item(PopupItem::new(HEADING, t!("Add to this chat")).enabled(false))
         .separator();
     let papers: Vec<PaperId> = s.papers_at_hand();
     if papers.is_empty() {
         menu = menu.item(
-            PopupItem::new("", t!("Select papers in the library or open a PDF")).enabled(false),
+            PopupItem::new("none", t!("Select papers in the library or open a PDF")).enabled(false),
         );
     }
     for id in papers.iter().take(20) {

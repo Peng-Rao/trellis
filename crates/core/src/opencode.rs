@@ -9,11 +9,12 @@
 //! can read what it is sent and answer, nothing else.
 //! See <https://agentclientprotocol.com>.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -135,6 +136,11 @@ impl Tool {
     fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new(&self.path);
         c.args(args).current_dir(&self.dir);
+        // Installed by npm it needs `node`, which is in the same places.
+        let own = self.path.parent().map(Path::to_path_buf);
+        if let Ok(path) = std::env::join_paths(own.into_iter().chain(places())) {
+            c.env("PATH", path);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -161,31 +167,28 @@ impl Tool {
             .command(&["acp"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| match e.kind() {
                 std::io::ErrorKind::NotFound => Error::Missing,
                 _ => failed(e),
             })?;
-        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+        let (input, output, errors) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        let mut session = Session { link: None, child };
+        let (Some(input), Some(output), Some(errors)) = (input, output, errors) else {
             return Err(failed("opencode has no input or output"));
         };
         let (send, inbox) = channel();
-        let started = std::thread::Builder::new()
-            .name("opencode".into())
-            .spawn(move || {
-                for line in BufReader::new(output).lines() {
-                    let Ok(line) = line else { break };
-                    if send.send(line).is_err() {
-                        break;
-                    }
-                }
-            });
-        let mut session = Session {
-            link: Some(Link::new(Box::new(input), inbox)),
-            child,
-        };
-        started.map_err(failed)?;
+        let link = session.link.insert(Link::new(Box::new(input), inbox));
+        let complaint = link.complaint.clone();
+        read_lines(output, move |line| send.send(line).is_ok())?;
+        read_lines(errors, move |line| {
+            if let (false, Ok(mut last)) = (line.trim().is_empty(), complaint.lock()) {
+                *last = line.trim().chars().take(300).collect();
+            }
+            true
+        })?;
         session.link()?.hello()?;
         Ok(session)
     }
@@ -235,12 +238,22 @@ fn places() -> Vec<PathBuf> {
             ".opencode/bin",
             ".local/bin",
             ".bun/bin",
+            ".volta/bin",
             ".npm-global/bin",
             "AppData/Roaming/npm",
             "scoop/shims",
         ] {
             dirs.push(home.join(d));
         }
+        // nvm keeps a folder for each version of Node.
+        let mut versions: Vec<PathBuf> = std::fs::read_dir(home.join(".nvm/versions/node"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|v| v.path().join("bin"))
+            .collect();
+        versions.sort();
+        dirs.extend(versions.into_iter().rev());
     }
     for d in [
         "/opt/homebrew/bin",
@@ -264,6 +277,25 @@ fn search(places: &[PathBuf]) -> Option<PathBuf> {
         .filter(|d| d.is_absolute())
         .flat_map(|d| names.iter().map(|n| d.join(n)))
         .find(|p| p.is_file())
+}
+
+/// Hands each line to `on` from a thread, until it wants no more.
+fn read_lines(
+    from: impl Read + Send + 'static,
+    mut on: impl FnMut(String) -> bool + Send + 'static,
+) -> Result<(), Error> {
+    std::thread::Builder::new()
+        .name("opencode".into())
+        .spawn(move || {
+            for line in BufReader::new(from).split(b'\n') {
+                let Ok(line) = line else { break };
+                if !on(String::from_utf8_lossy(&line).into_owned()) {
+                    break;
+                }
+            }
+        })
+        .map(|_| ())
+        .map_err(failed)
 }
 
 /// A running tool; dropped, it is let go.
@@ -299,6 +331,8 @@ struct Link {
     out: Box<dyn Write + Send>,
     inbox: Receiver<String>,
     next: u64,
+    /// The last thing the tool printed as an error.
+    complaint: Arc<Mutex<String>>,
 }
 
 /// What came in, or that nothing did for a moment.
@@ -313,6 +347,7 @@ impl Link {
             out,
             inbox,
             next: 1,
+            complaint: Arc::default(),
         }
     }
 
@@ -322,7 +357,17 @@ impl Link {
         self.out
             .write_all(line.as_bytes())
             .and_then(|()| self.out.flush())
-            .map_err(failed)
+            .map_err(|_| self.ended())
+    }
+
+    /// The tool is gone: why, if it said.
+    fn ended(&self) -> Error {
+        // Its last words may still be on their way.
+        std::thread::sleep(Duration::from_millis(50));
+        match self.complaint.lock() {
+            Ok(why) if !why.is_empty() => failed(why),
+            _ => failed("opencode ended unexpectedly"),
+        }
     }
 
     fn request(&mut self, method: &str, params: Value) -> Result<u64, Error> {
@@ -339,7 +384,7 @@ impl Link {
             Ok(line) => line,
             Err(RecvTimeoutError::Timeout) => return Ok(Incoming::Quiet),
             Err(RecvTimeoutError::Disconnected) => {
-                return Err(failed("opencode ended unexpectedly"));
+                return Err(self.ended());
             }
         };
         let Ok(v) = serde_json::from_str::<Value>(&line) else {
@@ -770,7 +815,8 @@ mod tests {
         let (to, inbox) = channel();
         drop(to);
         let mut link = Link::new(Box::new(std::io::sink()), inbox);
-        assert!(matches!(link.hello(), Err(Error::Failed(_))));
+        *link.complaint.lock().unwrap() = "no such command".into();
+        assert_eq!(link.hello(), Err(Error::Failed("no such command".into())));
     }
 
     #[test]
