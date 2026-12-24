@@ -3,7 +3,7 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-24
 
 ### Added
 - An **assistant** in a panel on the right of the window answers questions about your papers with your OpenCode Go subscription. Add papers from the selection, by dragging them in, or with **Ask Assistant** in a paper's menu, and it reads their PDFs' text and names the pages its answers rest on. The button at the top right (⌥⌘A) opens and closes the panel, in the library and beside a PDF. Your chats are kept, so you can go back to one and carry on.
@@ -12,6 +12,16 @@ All notable changes to Trellis are recorded here. Versions follow
 
 ### Fixed
 - Trellis reopens with the layout you left. Closing the sidebar with its button or ⇧⌘B was forgotten; the inspector's tab, folded collections, and whether PDFs show their table of contents and notes are now remembered too.
+
+### Download
+
+| Platform | Installer | Archive |
+| --- | --- | --- |
+| macOS 14+ (Apple silicon) | `Trellis-0.4.0-macos-arm64.dmg`: open it and drag Trellis to Applications | `Trellis-0.4.0-macos-arm64.zip` |
+| Linux x64 (Debian, Ubuntu) | `trellis_0.4.0_amd64.deb`: `sudo apt install ./trellis_0.4.0_amd64.deb` | `Trellis-0.4.0-linux-x64.tar.gz` |
+| Windows 10/11 x64 | `Trellis-0.4.0-windows-x64-setup.exe` | `Trellis-0.4.0-windows-x64.zip` |
+
+The builds are not code-signed yet: on macOS, right-click Trellis and choose **Open** the first time; on Windows, choose **More info → Run anyway** in SmartScreen. `SHA256SUMS.txt` lists every file's checksum.
 
 ## [0.3.1] - 2026-12-23
 
