@@ -192,6 +192,7 @@ impl Database {
             )));
         }
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(crate::chat::SCHEMA)?;
         crate::sync::install(&conn)?;
         // Only when it changes: a write would make the app reload the library
         // whenever the background sync opens the database.

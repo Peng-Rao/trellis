@@ -512,7 +512,7 @@ pub fn tab_strip(s: &Trellis, look: &Look, inset: f32) -> Option<El> {
         .h(TITLE_BAR_H)
         // Clear of the traffic lights, with a gap like the one between tabs.
         .pl(if inset > 0.0 { inset + 12.0 } else { 8.0 })
-        // The sync button sits at the right end.
+        // The assistant and sync buttons sit at the right end.
         .pr(crate::sync::button_room(look))
         .gap(4.0)
         .items_center()

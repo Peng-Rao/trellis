@@ -122,6 +122,7 @@ pub struct Trellis {
     /// Papers whose annotations are being read from their PDF.
     pub annotations_reading: HashSet<PaperId>,
     pub sync: crate::sync::SyncState,
+    pub assistant: crate::assistant::AssistantState,
     pub journals: crate::journal_impact::JournalLookups,
     pub import: Option<crate::jobs::ImportJob>,
     pub refresh: Option<crate::jobs::RefreshJob>,
@@ -190,6 +191,7 @@ impl Trellis {
             })
             .unwrap_or(Filter::All);
         let settings = SettingsState::new(&store.settings);
+        let assistant = crate::assistant::AssistantState::new(&store);
         let mut s = Self {
             store,
             seen_version,
@@ -220,6 +222,7 @@ impl Trellis {
             saved_layout: Vec::new(),
             annotations_reading: HashSet::new(),
             sync: Default::default(),
+            assistant,
             journals: Default::default(),
             import: None,
             refresh: None,
@@ -551,7 +554,7 @@ impl Trellis {
         self.rebuild();
     }
 
-    fn save_interface(&mut self) {
+    pub fn save_interface(&mut self) {
         let hidden: Vec<String> = Col::ALL
             .into_iter()
             .filter(|c| !self.columns.contains(c))
@@ -560,6 +563,7 @@ impl Trellis {
         let i = &mut self.store.settings.interface;
         i.sidebar_visible = self.sidebar.is_open();
         i.inspector_visible = self.inspector_pane.is_open();
+        i.assistant_visible = self.assistant.pane.is_open();
         i.hidden_columns = hidden;
         self.save_settings();
     }
@@ -577,12 +581,16 @@ impl Trellis {
             .collect();
         out.push(("~sidebar".into(), self.sidebar.width()));
         out.push(("~inspector".into(), self.inspector_pane.width()));
+        out.push(("~assistant".into(), self.assistant.pane.width()));
         out
     }
 
     /// Saves widths the user dragged, once the drag ends.
     fn save_layout_if_changed(&mut self) {
-        if self.sidebar.is_resizing() || self.inspector_pane.is_resizing() {
+        if self.sidebar.is_resizing()
+            || self.inspector_pane.is_resizing()
+            || self.assistant.pane.is_resizing()
+        {
             return;
         }
         let now = self.layout_snapshot();
@@ -598,6 +606,7 @@ impl Trellis {
             .collect();
         i.sidebar_width = Some(self.sidebar.width());
         i.inspector_width = Some(self.inspector_pane.width());
+        i.assistant_width = Some(self.assistant.pane.width());
         self.save_settings();
     }
 
@@ -622,6 +631,7 @@ impl Trellis {
         changed |= self.poll_readers(tx);
         self.inspector.sync(&self.store, &self.selection);
         self.sync_preview();
+        self.assistant_tick();
         self.save_layout_if_changed();
         for due in [self.sync_tick(), self.journals_tick()]
             .into_iter()

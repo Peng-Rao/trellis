@@ -28,6 +28,7 @@ Trellis keeps your PDFs where they already are and fills in their metadata. Pape
 - **A reader built in.** PDFs open in tabs, remember your page and show how far you've read.
 - **Highlights and notes.** Select text to highlight it in one of eight colours or attach a note. Annotations from Preview, Acrobat, Zotero or any other reader are read too.
 - **Notes the way you want them.** Templates turn a paper and its annotations into Markdown or a TextBundle. BibTeX, RIS and a command-line tool cover the rest.
+- **Ask about your papers.** An assistant beside the library and the reader answers from the PDFs you add to the chat, with your OpenCode Go subscription.
 - **Works with your AI agent.** A Trellis skill teaches Claude Code, Codex and other agents to search, read, cite and organize your library through the `trellis` command-line tool.
 - **In your language.** English, 简体中文, 繁體中文, 日本語, Deutsch, Français and Español, following your system's language or the one you pick.
 - **Small and fast.** A native Rust app with no web view and no background service, and a single SQLite file for the library.
@@ -130,6 +131,7 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 ### 11. AI assistants
 
+- The assistant panel (the button at the top right, or ⌥⌘A) answers questions about the papers you add to a chat, from their PDFs' text and with page numbers. It uses your OpenCode Go subscription, and your chats are kept. See [The assistant panel](#the-assistant-panel).
 - A Trellis skill teaches your agent to answer from your library, cite with your citekeys and give page numbers. The agent works through the `trellis` command-line tool: it can search, read PDFs, cite, write notes, tag and file papers and add new ones, and never delete anything.
 - Settings → AI installs the skill for Claude Code and Codex in one click, and gives you a prompt that has any other agent install it. See [AI assistants](#ai-assistants).
 
@@ -284,6 +286,20 @@ trellis pick --annotations                  # choose a paper in a window, print 
 
 ## AI assistants
 
+### The assistant panel
+
+The panel on the right of the window asks a model from your [OpenCode Go](https://opencode.ai/go) subscription about your papers. It works through the `opencode` command-line tool on your computer, so there is no key to paste into Trellis:
+
+1. Install [OpenCode](https://opencode.ai) and sign in with `opencode auth login`.
+2. Open the panel with the button at the top right (⌥⌘A). **Settings → AI** shows whether it is connected, and lets you choose the tool if Trellis doesn't find it.
+3. Add papers with the suggestion or paperclip in the panel, by dragging them in from the table, or with **Ask Assistant** in a paper's menu. Then ask.
+
+A paper's details and the text of its PDF go along with your next question; scanned PDFs without text send only the details. Very long papers may lose their last pages, and Trellis says so. Chats are kept in your library, and are not synced; each one continues as a session of OpenCode's, and deleting a chat deletes that session too.
+
+Your questions and the papers' text are sent to OpenCode and the provider of the model you pick. Trellis doesn't list the models marked as contributor models, whose providers train on what they are sent. The model has no tools: it can't read files, run commands or change your library.
+
+### Your own agent
+
 Claude Code, Codex and other AI agents that can run commands work with your library through the Trellis [skill](skills/trellis/SKILL.md). It teaches the agent the `trellis` commands above and how to use them well: search before answering, cite with your citekeys and never invent references, give page numbers for claims, and write literature reviews and reading notes. The tool reads the same SQLite file as the app, so the app doesn't need to be running, and the app shows an agent's changes within a couple of seconds.
 
 **Set it up from the app.** Open **Settings → AI**:
@@ -307,7 +323,8 @@ All other preferences live in the Settings window and are saved to `settings.tom
 
 ```
 crates/core   trellis-core   Model, SQLite store, search/sort, BibTeX & RIS, metadata services,
-                             templates, export, file organizing, Zotero import, backup (no UI)
+                             templates, export, file organizing, Zotero import, backup, the
+                             assistant's chats and its link to `opencode` (no UI)
 crates/pdf    trellis-pdf    PDF metadata, page text, annotations and region images
 crates/pdfdoc trellis-pdfdoc Opens, reads and renders PDFs with hayro, for trellis-pdf and the
                              reader

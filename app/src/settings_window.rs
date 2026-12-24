@@ -9,12 +9,14 @@ use rune::{
 };
 use rune_kit::Switch;
 use trellis_core::ai;
+use trellis_core::opencode::{self, Error};
 use trellis_core::settings::{
     Appearance, DEFAULT_FONT_SIZE, ExportFormat, MAX_FONT_SIZE, MIN_FONT_SIZE, OrganizeMode,
     OrganizeScheme, Settings,
 };
 use trellis_core::template;
 
+use crate::assistant::Status;
 use crate::icons;
 use crate::state::Trellis;
 use crate::theme::Look;
@@ -147,6 +149,7 @@ impl Trellis {
         self.mutate(|_| Ok(()));
         self.settings = SettingsState::new(&self.store.settings);
         self.settings.section = Section::Backup;
+        self.reload_assistant();
         match result {
             Ok(m) => self.notify(tf!("Restored {n} papers", n = m.papers)),
             Err(e) => self.error(e.to_string()),
@@ -953,7 +956,101 @@ fn citation(s: &Trellis, look: &Look) -> El {
         )
 }
 
-fn ai_section(_: &Trellis, look: &Look) -> El {
+impl Trellis {
+    pub fn show_settings_section(&mut self, section: Section) {
+        self.settings.section = section;
+        if section == Section::Ai && matches!(self.assistant.status, Status::Unknown) {
+            self.check_opencode();
+        }
+    }
+}
+
+/// The OpenCode tool the assistant asks through.
+fn opencode_group(s: &Trellis, look: &Look) -> El {
+    let p = look.p;
+    let status = match &s.assistant.status {
+        Status::Ready(c) => tf!("Connected, {n} models", n = c.models.len()),
+        Status::Failed(_) => t!("Not connected").to_string(),
+        Status::Unknown | Status::Checking => t!("Connecting…").to_string(),
+    };
+    let mut g = group(look, t!("Assistant"))
+        .child(note(
+            look,
+            t!(
+                "The assistant panel answers questions about your papers with your OpenCode Go subscription, through the opencode tool on this computer. Your questions and the text of the papers you add to a chat go to OpenCode and the model's provider."
+            ),
+        ))
+        .child(setting_row(
+            look,
+            "OpenCode Go",
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    text(status)
+                        .font(look.ty(12.0, 400.0))
+                        .color(p.text_secondary),
+                )
+                .child(button(look, "opencode-check", t!("Check Again"), false, |s, _| {
+                    s.check_opencode()
+                })),
+        ));
+    if let Status::Failed(e) = &s.assistant.status {
+        g = g.child(
+            text(crate::assistant::explain(e))
+                .font(look.ty(12.0, 400.0))
+                .color(p.danger)
+                .wrap()
+                .w_full(),
+        );
+        g = match e {
+            Error::Missing => g.child(row().child(button(
+                look,
+                "opencode-site",
+                t!("Get OpenCode…"),
+                false,
+                |_, tx| {
+                    let _ = tx.open_url(opencode::SITE);
+                },
+            ))),
+            Error::SignIn | Error::NoPlan => {
+                g.child(copyable(look, "opencode-sign-in", opencode::SIGN_IN.into()))
+            }
+            Error::Failed(_) => g,
+        };
+    }
+    let chosen = s.store.settings.assistant.cli.as_ref();
+    let mut place = row()
+        .gap(8.0)
+        .items_center()
+        .child(
+            text(chosen.map_or_else(
+                || t!("Found automatically").to_string(),
+                |c| c.display().to_string(),
+            ))
+            .font(look.ty(12.0, 400.0))
+            .color(p.text_secondary),
+        )
+        .child(button(
+            look,
+            "opencode-choose",
+            t!("Choose…"),
+            false,
+            |s, tx| {
+                s.choose_path(tx, t!("Choose…"), false, |st, path| {
+                    st.assistant.cli = Some(path)
+                })
+            },
+        ));
+    if chosen.is_some() {
+        place = place.child(button(look, "opencode-auto", t!("Reset"), false, |s, _| {
+            s.set(|st| st.assistant.cli = None);
+        }));
+    }
+    g.child(setting_row(look, t!("opencode tool"), place))
+}
+
+fn ai_section(s: &Trellis, look: &Look) -> El {
     let p = look.p;
     let cli = cli_path();
     let prompt = ai::skill_prompt(&cli);
@@ -961,8 +1058,9 @@ fn ai_section(_: &Trellis, look: &Look) -> El {
     let mut c = col().w_full().gap(16.0).child(heading(
         look,
         t!("AI"),
-        t!("Let Claude Code, Codex and other AI agents search, read, cite and organize your library."),
-    ));
+        t!("Ask about your papers in Trellis, and let Claude Code, Codex and other AI agents work with your library."),
+    ))
+    .child(opencode_group(s, look));
     if !cli.exists() {
         c = c.child(
             text(tf!(
@@ -1370,7 +1468,7 @@ fn nav(s: &Trellis, look: &Look, inset: f32) -> El {
             .gap(8.0)
             .items_center()
             .radius(7.0)
-            .on_press(move |s: &mut Trellis| s.settings.section = section)
+            .on_press(move |s: &mut Trellis| s.show_settings_section(section))
             .child(icon(glyph, 15.0).color(if active {
                 p.accent_text
             } else {

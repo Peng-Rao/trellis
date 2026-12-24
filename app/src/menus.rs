@@ -140,7 +140,8 @@ pub fn paper_menu(s: &mut Trellis, ids: Vec<PaperId>, anchor: PopupAnchor, tx: &
         .item(item("export-ris", t!("RIS…")));
     let mut menu = PopupMenu::new()
         .item(item("open", t!("Open PDF")))
-        .item(item("reveal", t!("Reveal in Finder")).enabled(has_pdf));
+        .item(item("reveal", t!("Reveal in Finder")).enabled(has_pdf))
+        .item(item("ask", t!("Ask Assistant")));
     if single {
         menu = menu.item(item(
             "replace",
@@ -184,6 +185,7 @@ pub fn paper_menu(s: &mut Trellis, ids: Vec<PaperId>, anchor: PopupAnchor, tx: &
         match picked {
             "open" => s.open_pdfs(&ids, tx),
             "reveal" => s.reveal_pdfs(&ids, tx),
+            "ask" => s.ask_about(&ids, tx),
             "replace" => s.replace_pdf(ids[0], tx),
             "refresh" => s.refresh_metadata(ids),
             "rename" => s.rename_pdfs(&ids),

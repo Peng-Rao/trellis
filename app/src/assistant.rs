@@ -1,0 +1,1341 @@
+//! The assistant: a panel on the window's right where the user asks a model
+//! from their OpenCode Go subscription about their papers, through their own
+//! `opencode` command-line tool.
+//!
+//! Each chat is kept in the library's database with the papers added to it,
+//! and goes on in a session of OpenCode's. A paper's text goes along with the
+//! first question after it was added; the session remembers it from there.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use rune::{
+    Color, El, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx, col, el, icon, row, spacer, text,
+    text_input,
+};
+use rune_kit::shell::PaneState;
+use trellis_core::chat::{self, Chat, ChatId, Message, Source};
+use trellis_core::model::PaperId;
+use trellis_core::opencode::{Catalogue, Error, Event, Model, Question, Tool};
+use trellis_core::store::Store;
+
+use crate::icons;
+use crate::reader::TITLE_BAR_H;
+use crate::state::Trellis;
+use crate::table::PaperDrag;
+use crate::theme::Look;
+use crate::util::{button, icon_button};
+
+pub const WIDTH: f32 = 360.;
+pub const RANGE: (f32, f32) = (300., 640.);
+/// The least room the library or a PDF keeps beside the panel.
+pub const MAIN_MIN: f32 = 360.;
+
+const DRAFT: &str = "assistant-draft";
+const SCROLL: &str = "assistant-scroll";
+/// How often an arriving answer is drawn.
+const FLUSH: Duration = Duration::from_millis(50);
+
+/// A PDF's text by page: each page's label and what is on it.
+type Pages = Arc<Vec<(String, String)>>;
+
+/// A PDF's text, read once for as long as its paper is in the chat shown.
+struct PaperText {
+    /// The file and its modification time it was read from.
+    of: Option<(PathBuf, Option<i64>)>,
+    state: TextState,
+}
+
+enum TextState {
+    Reading,
+    Ready { pages: Pages, tokens: u64 },
+    Failed(String),
+}
+
+/// An answer on its way.
+struct Run {
+    id: u64,
+    chat: ChatId,
+    /// The papers that are in the chat's session once it is answered.
+    papers: Vec<PaperId>,
+    model: String,
+    text: String,
+    stop: Arc<AtomicBool>,
+}
+
+/// Whether the `opencode` tool can be asked.
+pub enum Status {
+    /// Not looked at yet, or not since something changed.
+    Unknown,
+    Checking,
+    Ready(Catalogue),
+    Failed(Error),
+}
+
+pub struct AssistantState {
+    pub pane: PaneState,
+    pub status: Status,
+    /// The setting `status` was found with.
+    cli: Option<PathBuf>,
+    chats: Vec<Chat>,
+    /// The chat shown; not among `chats` until its first question.
+    chat: Chat,
+    messages: Vec<Message>,
+    draft: TextEdit,
+    texts: HashMap<PaperId, PaperText>,
+    history: bool,
+    run: Option<Run>,
+    next_run: u64,
+    /// Why a chat's last question has no answer.
+    error: Option<(ChatId, Error)>,
+}
+
+impl AssistantState {
+    pub fn new(store: &Store) -> Self {
+        let i = &store.settings.interface;
+        let mut pane = PaneState::new(WIDTH)
+            .range(RANGE.0, RANGE.1)
+            .auto_collapse(false);
+        if let Some(w) = i.assistant_width {
+            pane = pane.with_width(w);
+        }
+        if !i.assistant_visible {
+            pane = pane.collapsed();
+        }
+        Self {
+            pane,
+            status: Status::Unknown,
+            cli: store.settings.assistant.cli.clone(),
+            chats: load_chats(store),
+            chat: Chat::new(Vec::new()),
+            messages: Vec::new(),
+            draft: TextEdit::new(""),
+            texts: HashMap::new(),
+            history: false,
+            run: None,
+            next_run: 0,
+            error: None,
+        }
+    }
+
+    /// The answer arriving in the chat shown.
+    fn running_here(&self) -> Option<&Run> {
+        self.run.as_ref().filter(|r| r.chat == self.chat.id)
+    }
+
+    fn reading(&self) -> bool {
+        self.chat.papers.iter().any(|id| {
+            self.texts
+                .get(id)
+                .is_none_or(|t| matches!(t.state, TextState::Reading))
+        })
+    }
+
+    fn models(&self) -> &[Model] {
+        match &self.status {
+            Status::Ready(c) => &c.models,
+            _ => &[],
+        }
+    }
+
+    /// The model chosen in `wanted`, or else OpenCode's own default.
+    fn model(&self, wanted: &str) -> Option<&Model> {
+        let Status::Ready(c) = &self.status else {
+            return None;
+        };
+        let find = |id: &str| c.models.iter().find(|m| m.id == id);
+        find(wanted)
+            .or_else(|| find(c.default.as_deref()?))
+            .or(c.models.first())
+    }
+
+    /// Fills the panel for headless snapshots, without asking OpenCode.
+    pub fn sample(&mut self, paper: Option<PaperId>) {
+        self.pane.set_open(true);
+        self.status = Status::Ready(Catalogue {
+            models: vec![Model {
+                id: "sample".into(),
+                name: "GLM-5.3".into(),
+            }],
+            default: None,
+        });
+        self.chat = Chat::new(paper.into_iter().collect());
+        self.chat.title = "What is the main idea, and how is it tested?".into();
+        self.chats.insert(0, self.chat.clone());
+        self.messages = vec![
+            Message {
+                mine: true,
+                text: self.chat.title.clone(),
+                model: String::new(),
+            },
+            Message {
+                mine: false,
+                text: "**The idea.** Files stay in the reader's own folders, and the library only \
+                       keeps links to them (p. 1).\n\n**The test.** Two setups are compared (p. 2):\n\n\
+                       1. A library that copies every PDF\n2. A library that links to them\n\n\
+                       The text doesn't say how many people took part."
+                    .into(),
+                model: "GLM-5.3".into(),
+            },
+        ];
+    }
+
+    pub fn show_history(&mut self) {
+        self.history = true;
+    }
+}
+
+fn load_chats(store: &Store) -> Vec<Chat> {
+    store.db().chats().unwrap_or_else(|e| {
+        tracing::warn!("could not read the chats: {e}");
+        Vec::new()
+    })
+}
+
+/// What to tell the user when the assistant can't answer.
+pub fn explain(e: &Error) -> String {
+    match e {
+        Error::Missing => t!("The opencode command-line tool was not found. Install OpenCode, or choose where it is in Settings.").into(),
+        Error::SignIn => t!("OpenCode is not signed in. Run opencode auth login in a terminal.").into(),
+        Error::NoPlan => t!("OpenCode has no Go models to offer. Sign in with an account that has an OpenCode Go subscription.").into(),
+        Error::Failed(why) => tf!("OpenCode could not answer: {why}", why = why),
+    }
+}
+
+impl Trellis {
+    pub fn toggle_assistant(&mut self, tx: &mut Tx) {
+        self.assistant.pane.toggle();
+        self.save_interface();
+        if self.assistant.pane.is_open() {
+            // Whatever failed last time gets another try.
+            if matches!(self.assistant.status, Status::Failed(_)) {
+                self.assistant.status = Status::Unknown;
+            }
+            tx.focus(DRAFT, false);
+        }
+    }
+
+    /// Opens the panel with these papers in the chat: the one shown while it
+    /// is still empty, or else a new one.
+    pub fn ask_about(&mut self, papers: &[PaperId], tx: &mut Tx) {
+        if !self.assistant.pane.is_open() {
+            self.toggle_assistant(tx);
+        }
+        if !self.assistant.messages.is_empty() {
+            self.new_chat();
+        }
+        self.assistant.history = false;
+        self.add_to_chat(papers);
+        tx.focus(DRAFT, false);
+    }
+
+    fn new_chat(&mut self) {
+        let a = &mut self.assistant;
+        a.chat = Chat::new(Vec::new());
+        a.messages.clear();
+        a.history = false;
+    }
+
+    fn open_chat(&mut self, id: ChatId) {
+        let Some(chat) = self.assistant.chats.iter().find(|c| c.id == id).cloned() else {
+            return;
+        };
+        match self.store.db().chat_messages(id) {
+            Ok(messages) => {
+                let a = &mut self.assistant;
+                a.chat = chat;
+                a.messages = messages;
+                a.history = false;
+            }
+            Err(e) => self.error(e.to_string()),
+        }
+    }
+
+    fn confirm_delete_chat(&mut self, id: ChatId) {
+        let Some(chat) = self.assistant.chats.iter().find(|c| c.id == id) else {
+            return;
+        };
+        self.confirm(
+            tf!("Delete “{title}”?", title = chat.title),
+            t!("The conversation is deleted for good. Papers are not affected."),
+            t!("Delete"),
+            None,
+            move |s, _, _| {
+                if let Err(e) = s.store.db().delete_chat(id) {
+                    s.error(e.to_string());
+                    return;
+                }
+                if s.assistant.run.as_ref().is_some_and(|r| r.chat == id) {
+                    s.drop_run();
+                }
+                s.delete_session(id);
+                s.assistant.chats.retain(|c| c.id != id);
+                if s.assistant.chat.id == id {
+                    s.new_chat();
+                    s.assistant.history = true;
+                }
+            },
+        );
+    }
+
+    /// Deletes what OpenCode keeps of a chat.
+    fn delete_session(&mut self, id: ChatId) {
+        let session = self
+            .assistant
+            .chats
+            .iter()
+            .find(|c| c.id == id)
+            .and_then(|c| c.session.clone());
+        let (Some(session), Ok(tool)) = (session, self.opencode()) else {
+            return;
+        };
+        self.spawn(
+            "delete OpenCode session",
+            move || tool.delete(&session),
+            |_, deleted, _| {
+                if let Err(e) = deleted {
+                    tracing::warn!("could not delete the OpenCode session: {e}");
+                }
+            },
+        );
+    }
+
+    /// Reads the chats again, after a backup replaced the library.
+    pub fn reload_assistant(&mut self) {
+        self.drop_run();
+        self.assistant.chats = load_chats(&self.store);
+        self.new_chat();
+    }
+
+    // Papers in the chat
+
+    fn add_to_chat(&mut self, papers: &[PaperId]) {
+        let chat = &mut self.assistant.chat;
+        for id in papers {
+            if !chat.papers.contains(id) {
+                chat.papers.push(*id);
+            }
+        }
+        self.save_chat_papers();
+    }
+
+    fn remove_from_chat(&mut self, id: PaperId) {
+        self.assistant.chat.papers.retain(|p| *p != id);
+        self.save_chat_papers();
+    }
+
+    /// Changes a chat wherever it is held, and saves it.
+    fn update_chat(&mut self, id: ChatId, f: impl Fn(&mut Chat)) {
+        let a = &mut self.assistant;
+        if a.chat.id == id {
+            f(&mut a.chat);
+        }
+        let Some(saved) = a.chats.iter_mut().find(|c| c.id == id) else {
+            return;
+        };
+        f(saved);
+        let saved = saved.clone();
+        if let Err(e) = self.store.db().save_chat(&saved) {
+            self.error(e.to_string());
+        }
+    }
+
+    fn save_chat_papers(&mut self) {
+        // One without a question yet is saved with its first.
+        let papers = self.assistant.chat.papers.clone();
+        self.update_chat(self.assistant.chat.id, |c| c.papers = papers.clone());
+    }
+
+    /// Papers one click from the chat: the PDF being read, or else what is
+    /// selected in the library; then the other open PDFs.
+    fn papers_at_hand(&self) -> Vec<PaperId> {
+        let mut out: Vec<PaperId> = match self.active_tab {
+            Some(id) => vec![id],
+            None => self.selection.clone(),
+        };
+        for t in &self.tabs {
+            if !out.contains(&t.id) {
+                out.push(t.id);
+            }
+        }
+        out.retain(|id| !self.assistant.chat.papers.contains(id));
+        out
+    }
+
+    /// Reads the PDFs of the papers in the chat, looks for the tool once,
+    /// and forgets papers that are gone. Runs every frame, so it only
+    /// compares until there is work.
+    pub fn assistant_tick(&mut self) {
+        if self.assistant.cli != self.store.settings.assistant.cli {
+            self.assistant.cli = self.store.settings.assistant.cli.clone();
+            self.check_opencode();
+        }
+        if !self.assistant.pane.is_open() {
+            return;
+        }
+        let lib = &self.store.lib;
+        let a = &mut self.assistant;
+        a.chat.papers.retain(|id| lib.paper(*id).is_some());
+        a.texts.retain(|id, _| a.chat.papers.contains(id));
+        let mut read = Vec::new();
+        for id in &a.chat.papers {
+            let Some(p) = lib.paper(*id) else { continue };
+            let of = p.pdf_path.clone().map(|path| (path, p.pdf_mtime));
+            if a.texts.get(id).is_some_and(|t| t.of == of) {
+                continue;
+            }
+            let state = match &of {
+                Some((path, _)) => {
+                    read.push((*id, path.clone(), of.clone()));
+                    TextState::Reading
+                }
+                None => TextState::Ready {
+                    pages: Arc::default(),
+                    tokens: 0,
+                },
+            };
+            a.texts.insert(*id, PaperText { of, state });
+        }
+        for (id, path, of) in read {
+            self.spawn(
+                "read PDF for the assistant",
+                move || {
+                    trellis_pdf::text(&path, 0, usize::MAX).map(|t| {
+                        let pages: Vec<(String, String)> =
+                            t.pages.into_iter().map(|p| (p.label, p.text)).collect();
+                        let tokens = pages.iter().map(|(_, t)| chat::tokens(t)).sum();
+                        (pages, tokens)
+                    })
+                },
+                move |s, read, _| {
+                    let Some(t) = s.assistant.texts.get_mut(&id).filter(|t| t.of == of) else {
+                        return;
+                    };
+                    t.state = match read {
+                        Ok((pages, tokens)) => TextState::Ready {
+                            pages: Arc::new(pages),
+                            tokens,
+                        },
+                        Err(e) => TextState::Failed(e),
+                    };
+                },
+            );
+        }
+        if matches!(self.assistant.status, Status::Unknown) {
+            self.check_opencode();
+        }
+    }
+
+    // The tool
+
+    fn opencode(&self) -> Result<Tool, Error> {
+        let chosen = self.store.settings.assistant.cli.as_deref();
+        Tool::find(chosen, &self.store.dir)
+    }
+
+    /// Finds the tool and asks it for the models it offers.
+    pub fn check_opencode(&mut self) {
+        let tool = match self.opencode() {
+            Ok(t) => t,
+            Err(e) => {
+                self.assistant.status = Status::Failed(e);
+                return;
+            }
+        };
+        self.assistant.status = Status::Checking;
+        self.spawn(
+            "check OpenCode",
+            move || (tool.catalogue(), tool),
+            |s, (found, tool), _| {
+                // Another tool was chosen meanwhile.
+                if s.opencode().as_ref() != Ok(&tool) {
+                    return;
+                }
+                s.assistant.status = match found {
+                    Ok(c) => Status::Ready(c),
+                    Err(e) => Status::Failed(e),
+                };
+            },
+        );
+    }
+
+    // Asking
+
+    fn can_send(&self) -> bool {
+        let a = &self.assistant;
+        matches!(a.status, Status::Ready(_))
+            && a.run.is_none()
+            && !a.reading()
+            && !a.draft.text.trim().is_empty()
+    }
+
+    fn send(&mut self, tx: &mut Tx) {
+        if !self.can_send() {
+            return;
+        }
+        let question = self.assistant.draft.text.trim().to_string();
+        let mut chat = self.assistant.chat.clone();
+        if chat.title.is_empty() {
+            chat.title = chat::title_from(&question);
+        }
+        let message = Message {
+            mine: true,
+            text: question,
+            model: String::new(),
+        };
+        if !self.record(chat, message) {
+            return;
+        }
+        let mut draft = TextEdit::new("");
+        draft.focused = self.assistant.draft.focused;
+        self.assistant.draft = draft;
+        tx.scroll_to_bottom(SCROLL);
+        self.ask();
+    }
+
+    /// Adds a message to a chat, which it moves to the top of the history.
+    fn record(&mut self, mut chat: Chat, message: Message) -> bool {
+        chat.updated = chrono::Utc::now().timestamp();
+        let db = self.store.db();
+        if let Err(e) = db
+            .save_chat(&chat)
+            .and_then(|()| db.add_chat_message(chat.id, &message))
+        {
+            self.error(e.to_string());
+            return false;
+        }
+        let a = &mut self.assistant;
+        a.chats.retain(|c| c.id != chat.id);
+        a.chats.insert(0, chat.clone());
+        if a.chat.id == chat.id {
+            a.chat = chat;
+            a.messages.push(message);
+        }
+        true
+    }
+
+    /// Sends the last question of the chat shown.
+    fn ask(&mut self) {
+        let tool = match self.opencode() {
+            Ok(t) => t,
+            Err(e) => {
+                self.assistant.status = Status::Failed(e);
+                return;
+            }
+        };
+        let a = &mut self.assistant;
+        let Some(model) = a.model(&self.store.settings.assistant.model).cloned() else {
+            return;
+        };
+        let Some((question, said)) = a.messages.split_last().filter(|(q, _)| q.mine) else {
+            return;
+        };
+        if a.run.is_some() || a.reading() {
+            return;
+        }
+        let source = |id: &PaperId| {
+            let paper = self.store.lib.paper(*id)?.clone();
+            let pages = match &a.texts.get(id)?.state {
+                TextState::Ready { pages, .. } => pages.clone(),
+                _ => Arc::default(),
+            };
+            Some(Source { paper, pages })
+        };
+        let (given, new): (Vec<PaperId>, Vec<PaperId>) = a
+            .chat
+            .papers
+            .iter()
+            .partition(|id| a.chat.given.contains(id));
+        let given: Vec<Source> = given.iter().filter_map(source).collect();
+        let new: Vec<Source> = new.iter().filter_map(source).collect();
+        let mut q = Question {
+            session: a.chat.session.clone(),
+            model: model.id,
+            text: question.text.clone(),
+            ..Default::default()
+        };
+        let said = said.to_vec();
+        let chat = a.chat.id;
+        let stop = Arc::new(AtomicBool::new(false));
+        let id = a.next_run;
+        a.next_run += 1;
+        a.error = None;
+        a.run = Some(Run {
+            id,
+            chat,
+            papers: a.chat.papers.clone(),
+            model: model.name,
+            text: String::new(),
+            stop: stop.clone(),
+        });
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        self.spawn(
+            "ask the assistant",
+            move || {
+                let (new, cut) = chat::attachments(&new, chat::ROOM);
+                q.new = new;
+                q.before = chat::attachments(&given, chat::ROOM).0;
+                q.before.extend(chat::transcript(&said));
+                let mut waiting = String::new();
+                let mut last: Option<Instant> = None;
+                let flush = |piece: String| {
+                    handle.update(move |s: &mut Trellis, _: &mut Tx| {
+                        if let Some(r) = s.assistant.run.as_mut().filter(|r| r.id == id) {
+                            r.text.push_str(&piece);
+                        }
+                    });
+                };
+                let result = tool.ask(&q, &stop, |event| match event {
+                    Event::Text(t) => {
+                        waiting.push_str(t);
+                        if last.is_none_or(|at| at.elapsed() >= FLUSH) {
+                            last = Some(Instant::now());
+                            flush(std::mem::take(&mut waiting));
+                        }
+                    }
+                    Event::Session(session) => {
+                        let session = session.to_string();
+                        handle.update(move |s: &mut Trellis, _: &mut Tx| {
+                            s.update_chat(chat, |c| {
+                                c.session = Some(session.clone());
+                                c.given.clear();
+                            })
+                        });
+                    }
+                    Event::Title(title) => {
+                        let title = title.to_string();
+                        handle.update(move |s: &mut Trellis, _: &mut Tx| {
+                            s.update_chat(chat, |c| c.title = title.clone())
+                        });
+                    }
+                });
+                if !waiting.is_empty() {
+                    flush(waiting);
+                }
+                (result, cut)
+            },
+            move |s, (result, cut), _| s.answered(id, result, cut),
+        );
+    }
+
+    fn answered(&mut self, id: u64, result: Result<(), Error>, cut: bool) {
+        let Some(run) = self.assistant.run.take_if(|r| r.id == id) else {
+            // Stopped, and saved then.
+            return;
+        };
+        let empty = run.text.trim().is_empty();
+        let chat = run.chat;
+        self.keep_answer(run);
+        match result {
+            Err(e) => self.assistant.error = Some((chat, e)),
+            Ok(()) if empty => {
+                let why = t!("the answer was empty").to_string();
+                self.assistant.error = Some((chat, Error::Failed(why)))
+            }
+            Ok(()) => {}
+        }
+        if cut {
+            self.notify(t!(
+                "The papers are too long to send whole, so their last pages were left out."
+            ));
+        }
+    }
+
+    /// Saves what has arrived of an answer.
+    fn keep_answer(&mut self, run: Run) {
+        let text = run.text.trim();
+        if text.is_empty() {
+            return;
+        }
+        // It answered, so it has the papers.
+        self.update_chat(run.chat, |c| {
+            for p in &run.papers {
+                if !c.given.contains(p) {
+                    c.given.push(*p);
+                }
+            }
+        });
+        if let Some(chat) = self.assistant.chats.iter().find(|c| c.id == run.chat) {
+            let message = Message {
+                mine: false,
+                text: text.to_string(),
+                model: run.model,
+            };
+            self.record(chat.clone(), message);
+        }
+    }
+
+    /// Ends the answer in progress, keeping what has arrived.
+    pub fn stop_answer(&mut self) {
+        if let Some(run) = self.assistant.run.take() {
+            run.stop.store(true, Ordering::Relaxed);
+            self.keep_answer(run);
+        }
+    }
+
+    fn drop_run(&mut self) {
+        if let Some(run) = self.assistant.run.take() {
+            run.stop.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+// Menus
+
+fn model_menu(s: &Trellis, tx: &mut Tx) {
+    let a = &s.assistant;
+    let current = a.model(&s.store.settings.assistant.model).map(|m| &m.id);
+    let mut menu = PopupMenu::new().item(PopupItem::new("", "OpenCode Go").enabled(false));
+    for m in a.models() {
+        menu =
+            menu.item(PopupItem::new(m.id.clone(), m.name.clone()).checked(current == Some(&m.id)));
+    }
+    tx.popup_menu(menu, "assistant-model", |s: &mut Trellis, picked, _| {
+        if let Some(id) = picked.filter(|id| !id.is_empty()) {
+            s.store.settings.assistant.model = id.to_string();
+            s.save_settings();
+        }
+    });
+}
+
+fn add_menu(s: &Trellis, tx: &mut Tx) {
+    let mut menu = PopupMenu::new()
+        .item(PopupItem::new("", t!("Add to this chat")).enabled(false))
+        .separator();
+    let papers: Vec<PaperId> = s.papers_at_hand();
+    if papers.is_empty() {
+        menu = menu.item(
+            PopupItem::new("", t!("Select papers in the library or open a PDF")).enabled(false),
+        );
+    }
+    for id in papers.iter().take(20) {
+        if let Some(p) = s.store.lib.paper(*id) {
+            menu = menu.item(PopupItem::new(id.to_string(), chat::title_from(&p.title)));
+        }
+    }
+    if papers.len() > 1 {
+        menu = menu
+            .separator()
+            .item(PopupItem::new("all", tf!("All {n}", n = papers.len())));
+    }
+    tx.popup_menu(
+        menu,
+        "assistant-add",
+        move |s: &mut Trellis, picked, _| match picked {
+            Some("all") => s.add_to_chat(&papers),
+            Some(id) => {
+                if let Ok(id) = PaperId::parse_str(id) {
+                    s.add_to_chat(&[id]);
+                }
+            }
+            None => {}
+        },
+    );
+}
+
+// Views
+
+/// The title bar's button, left of the sync button.
+pub fn toggle_button(s: &Trellis, look: &Look, right: f32, size: f32) -> El {
+    let p = look.p;
+    let open = s.assistant.pane.is_open();
+    let mut b = el()
+        .key("assistant-toggle")
+        .role("button")
+        .label(t!("Toggle Assistant"))
+        .help(t!("Toggle Assistant"))
+        .checked(open)
+        .focusable(true)
+        .pin(None, Some((TITLE_BAR_H - size) / 2.0), Some(right), None)
+        .size(size, size)
+        .center()
+        .radius(size / 2.0)
+        .on_press(|s: &mut Trellis, tx: &mut Tx| s.toggle_assistant(tx))
+        .child(icon(&icons::SPARKLES, 16.0).color(if open { p.accent } else { p.text_secondary }));
+    b = if open {
+        b.fill(p.sidebar_item_active)
+    } else {
+        b.hover(p.hover)
+    };
+    b
+}
+
+/// The panel. `titlebar`: it reaches the window's top, where its header makes
+/// room for the title bar's buttons.
+pub fn view(s: &Trellis, look: &Look, titlebar: bool) -> El {
+    let p = look.p;
+    let a = &s.assistant;
+    let title = if a.history {
+        t!("Chats").to_string()
+    } else if a.chat.title.is_empty() {
+        t!("New Chat").to_string()
+    } else {
+        a.chat.title.clone()
+    };
+    let header = row()
+        .key("assistant-header")
+        .w_full()
+        .h(TITLE_BAR_H)
+        .pl(16.0)
+        .pr(if titlebar {
+            crate::sync::button_room(look)
+        } else {
+            8.0
+        })
+        .gap(2.0)
+        .items_center()
+        .window_drag()
+        .child(
+            text(title)
+                .font(look.ty(13.0, 600.0))
+                .color(p.text)
+                .truncate()
+                .shrink(),
+        )
+        .child(spacer())
+        .child(icon_button(
+            look,
+            "assistant-history",
+            &icons::HISTORY,
+            t!("Chats"),
+            |s, _| s.assistant.history = !s.assistant.history,
+        ))
+        .child(icon_button(
+            look,
+            "assistant-new",
+            &icons::SQUARE_PEN,
+            t!("New Chat"),
+            |s, tx| {
+                s.new_chat();
+                tx.focus(DRAFT, false);
+            },
+        ));
+    let mut panel = col()
+        .key("assistant")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(p.inspector)
+        .child(header);
+    panel = if a.history {
+        panel.child(history(s, look))
+    } else if let (Status::Failed(e), true) = (&a.status, a.messages.is_empty()) {
+        panel.child(welcome(look, e))
+    } else {
+        panel
+            .child(conversation(s, look))
+            .child(composer(s, look))
+            .on_payload_drop_as(|s: &mut Trellis, d: &PaperDrag, _, _: &mut Tx| {
+                s.drop_target = None;
+                s.add_to_chat(&d.papers);
+            })
+    };
+    // A line between it and what is on its left.
+    panel.child(
+        el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+            .w(1.0)
+            .fill(p.separator)
+            .a11y_hidden(),
+    )
+}
+
+fn scroller(key: &str, stick: bool) -> El {
+    col()
+        .key(key.to_string())
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(if stick {
+            ScrollSpec::stick_bottom()
+        } else {
+            ScrollSpec::default()
+        })
+}
+
+/// While OpenCode can't be asked: what it takes.
+fn welcome(look: &Look, e: &Error) -> El {
+    let p = look.p;
+    scroller("assistant-welcome", false).child(
+        col()
+            .w_full()
+            .px(24.0)
+            .pt(48.0)
+            .gap(12.0)
+            .items_center()
+            .child(icon(&icons::SPARKLES, 28.0).color(p.accent))
+            .child(
+                text(t!("Ask about your papers"))
+                    .font(look.ty(15.0, 600.0))
+                    .color(p.text),
+            )
+            .child(
+                text(t!(
+                    "The assistant answers with your OpenCode Go subscription, through the opencode tool on this computer."
+                ))
+                .font(look.ty(12.0, 400.0))
+                .color(p.text_secondary)
+                .wrap()
+                .w_full(),
+            )
+            .child(
+                text(explain(e))
+                    .font(look.ty(12.0, 400.0))
+                    .color(p.text)
+                    .wrap()
+                    .w_full(),
+            )
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(button(
+                        look,
+                        "assistant-settings",
+                        t!("Settings…"),
+                        false,
+                        |s, tx| {
+                            s.settings.section = crate::settings_window::Section::Ai;
+                            s.open_settings(tx);
+                        },
+                    ))
+                    .child(button(
+                        look,
+                        "assistant-check",
+                        t!("Try Again"),
+                        true,
+                        |s, _| s.check_opencode(),
+                    )),
+            ),
+    )
+}
+
+fn history(s: &Trellis, look: &Look) -> El {
+    let p = look.p;
+    let a = &s.assistant;
+    let mut list = col().w_full().px(8.0).pb(16.0).gap(2.0);
+    if a.chats.is_empty() {
+        list = list.child(
+            text(t!("No chats yet"))
+                .font(look.body())
+                .color(p.text_tertiary)
+                .padding(8.0),
+        );
+    }
+    for c in &a.chats {
+        let id = c.id;
+        let when = chrono::DateTime::from_timestamp(c.updated, 0)
+            .map(|t| {
+                t.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_default();
+        let current = a.chat.id == id;
+        let mut item = row()
+            .key(format!("chat-{id}"))
+            .role("button")
+            .label(c.title.clone())
+            .focusable(true)
+            .w_full()
+            .px(8.0)
+            .py(6.0)
+            .gap(8.0)
+            .items_center()
+            .radius(7.0)
+            .on_press(move |s: &mut Trellis| s.open_chat(id))
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(
+                        text(c.title.clone())
+                            .font(look.body())
+                            .color(p.text)
+                            .truncate()
+                            .a11y_hidden(),
+                    )
+                    .child(text(when).font(look.small()).color(p.text_tertiary)),
+            )
+            .child(icon_button(
+                look,
+                &format!("chat-delete-{id}"),
+                &icons::TRASH,
+                t!("Delete Chat"),
+                move |s, _| s.confirm_delete_chat(id),
+            ));
+        item = if current {
+            item.fill(p.sidebar_item_active)
+        } else {
+            item.hover(p.hover)
+        };
+        list = list.child(item);
+    }
+    scroller("assistant-chats", false).child(list)
+}
+
+fn conversation(s: &Trellis, look: &Look) -> El {
+    let p = look.p;
+    let a = &s.assistant;
+    let run = a.running_here();
+    let mut list = col()
+        .w_full()
+        .px(16.0)
+        .pt(8.0)
+        .pb(16.0)
+        .gap(16.0)
+        .key(format!("messages-{}", a.chat.id));
+    if a.messages.is_empty() {
+        list = list.child(
+            text(t!(
+                "Add a paper below, or drag one here from the library, then ask about it."
+            ))
+            .font(look.body())
+            .color(p.text_tertiary)
+            .wrap()
+            .w_full(),
+        );
+    }
+    for (i, m) in a.messages.iter().enumerate() {
+        list = list.child(if m.mine {
+            question(look, i, &m.text)
+        } else {
+            answer(look, i, &m.text, &m.model, false)
+        });
+    }
+    if let Some(r) = run {
+        list = list.child(if r.text.is_empty() {
+            text(t!("Thinking…"))
+                .key("assistant-thinking")
+                .font(look.body())
+                .color(p.text_tertiary)
+        } else {
+            answer(look, a.messages.len(), &r.text, &r.model, true)
+        });
+    } else if a.messages.last().is_some_and(|m| m.mine) || a.error_here().is_some() {
+        // The question has no answer, or only part of one.
+        let why = match (&a.status, a.error_here()) {
+            (Status::Failed(e), _) | (_, Some(e)) => Some(explain(e)),
+            _ => None,
+        };
+        let mut c = col().key("assistant-error").w_full().gap(8.0);
+        if let Some(why) = why {
+            c = c.child(
+                text(why)
+                    .font(look.ty(12.0, 400.0))
+                    .color(p.danger)
+                    .wrap()
+                    .w_full()
+                    .selectable(true),
+            );
+        }
+        if a.run.is_none() && a.messages.last().is_some_and(|m| m.mine) {
+            c = c.child(row().child(button(
+                look,
+                "assistant-retry",
+                t!("Try Again"),
+                false,
+                |s, _| match s.assistant.status {
+                    Status::Ready(_) => s.ask(),
+                    _ => s.check_opencode(),
+                },
+            )));
+        }
+        list = list.child(c);
+    }
+    scroller(SCROLL, true).child(list)
+}
+
+fn question(look: &Look, i: usize, body: &str) -> El {
+    let p = look.p;
+    row().w_full().pl(32.0).justify_end().child(
+        text(body.to_string())
+            .key(format!("message-{i}"))
+            .font(look.body())
+            .color(p.text)
+            .wrap()
+            .selectable(true)
+            .shrink()
+            .px(12.0)
+            .py(8.0)
+            .radius(12.0)
+            .fill(p.chip),
+    )
+}
+
+fn answer(look: &Look, i: usize, body: &str, model: &str, arriving: bool) -> El {
+    let p = look.p;
+    let markdown = rune_kit::Markdown::new(body.to_string())
+        .key(format!("message-{i}"))
+        .selectable(true)
+        .streaming(arriving)
+        .streaming_motion(false)
+        .wrap_anywhere(true)
+        .on_link_tx(|_: &mut Trellis, url: &str, tx: &mut Tx| {
+            if url.starts_with("https://") || url.starts_with("http://") {
+                let _ = tx.open_url(url);
+            }
+        })
+        .build(&look.kit);
+    let mut c = col().w_full().gap(4.0).child(markdown);
+    if !arriving {
+        let copied = body.to_string();
+        c = c.child(
+            row()
+                .w_full()
+                .gap(4.0)
+                .items_center()
+                .child(
+                    text(model.to_string())
+                        .font(look.small())
+                        .color(p.text_tertiary),
+                )
+                .child(icon_button(
+                    look,
+                    &format!("copy-{i}"),
+                    &icons::COPY,
+                    t!("Copy"),
+                    move |s, tx| {
+                        tx.copy(copied.clone());
+                        s.notify(t!("Copied"));
+                    },
+                )),
+        );
+    }
+    c
+}
+
+/// A paper in the chat: its title, and how its text is doing.
+fn paper_chip(s: &Trellis, look: &Look, id: PaperId) -> Option<El> {
+    let p = look.p;
+    let paper = s.store.lib.paper(id)?;
+    let mut ink = p.text_tertiary;
+    let (detail, help) = match s.assistant.texts.get(&id).map(|t| &t.state) {
+        None | Some(TextState::Reading) => (t!("Reading…").to_string(), String::new()),
+        Some(TextState::Ready { tokens: 0, .. }) => {
+            ink = p.danger;
+            (
+                t!("details only").to_string(),
+                t!("No text could be read from a PDF of this paper. Only its details and abstract are sent.")
+                    .to_string(),
+            )
+        }
+        Some(TextState::Ready { pages, tokens }) => (
+            tf!("{n} pages", n = pages.len()),
+            tf!("About {n} tokens", n = tokens),
+        ),
+        Some(TextState::Failed(e)) => {
+            ink = p.danger;
+            (t!("details only").to_string(), e.clone())
+        }
+    };
+    let help = if help.is_empty() {
+        paper.title.clone()
+    } else {
+        format!("{}\n{help}", paper.title)
+    };
+    let given = s.assistant.chat.given.contains(&id);
+    let mut chip = row()
+        .key(format!("chat-paper-{id}"))
+        .help(help)
+        .h(look.px(24.0))
+        .max_w(260.0)
+        .shrink()
+        .px(8.0)
+        .gap(6.0)
+        .items_center()
+        .radius(6.0)
+        .fill(p.chip)
+        .child(icon(&icons::FILE_TEXT, 12.0).color(p.text_secondary))
+        .child(
+            text(paper.title.clone())
+                .font(look.ty(12.0, 400.0))
+                .color(p.text)
+                .truncate()
+                .shrink(),
+        )
+        .child(text(detail).font(look.small()).color(ink));
+    // What the model was given it can't be made to forget.
+    if !given {
+        chip = chip.child(
+            el().key(format!("chat-paper-remove-{id}"))
+                .role("button")
+                .label(tf!("Remove {name}", name = paper.title))
+                .size(14.0, 14.0)
+                .center()
+                .radius(7.0)
+                .hover(p.hover)
+                .on_press(move |s: &mut Trellis| s.remove_from_chat(id))
+                .child(icon(&icons::X, 10.0).color(p.text_secondary)),
+        );
+    }
+    Some(chip)
+}
+
+fn composer(s: &Trellis, look: &Look) -> El {
+    let p = look.p;
+    let a = &s.assistant;
+    let mut papers = row().w_full().flex_wrap().gap(4.0).children(
+        a.chat
+            .papers
+            .iter()
+            .filter_map(|id| paper_chip(s, look, *id)),
+    );
+    // The paper in front of the user is one click away.
+    let offered = s
+        .papers_at_hand()
+        .first()
+        .copied()
+        .and_then(|id| s.store.lib.paper(id));
+    if let Some(paper) = offered {
+        let id = paper.id;
+        papers = papers.child(
+            row()
+                .key("assistant-offer")
+                .role("button")
+                .label(tf!("Add {name}", name = paper.title))
+                .help(tf!("Add {name}", name = paper.title))
+                .focusable(true)
+                .h(look.px(24.0))
+                .max_w(260.0)
+                .shrink()
+                .px(8.0)
+                .gap(6.0)
+                .items_center()
+                .radius(6.0)
+                .border(1.0, p.separator)
+                .hover(p.hover)
+                .on_press(move |s: &mut Trellis| s.add_to_chat(&[id]))
+                .child(icon(&icons::PLUS, 12.0).color(p.accent_text))
+                .child(
+                    text(paper.title.clone())
+                        .font(look.ty(12.0, 400.0))
+                        .color(p.text_secondary)
+                        .truncate()
+                        .shrink()
+                        .a11y_hidden(),
+                ),
+        );
+    }
+    let draft = text_input(&a.draft, look.body())
+        .key(DRAFT)
+        .label(t!("Ask about your papers"))
+        .placeholder(t!("Ask about your papers"), p.text_tertiary)
+        .wrap()
+        .color(p.text)
+        .w_full()
+        .min_h(look.px(40.0))
+        .max_h(look.px(160.0))
+        .on_edit(|s: &mut Trellis| &mut s.assistant.draft)
+        .on_submit(|s: &mut Trellis, tx: &mut Tx| s.send(tx));
+    let model = a
+        .model(&s.store.settings.assistant.model)
+        .map(|m| m.name.clone())
+        .unwrap_or_else(|| match a.status {
+            Status::Failed(_) => t!("Not connected").to_string(),
+            _ => t!("Connecting…").to_string(),
+        });
+    let running = a.run.is_some();
+    let ready = running || s.can_send();
+    let send = el()
+        .key("assistant-send")
+        .role("button")
+        .label(if running { t!("Stop") } else { t!("Send") })
+        .help(if running { t!("Stop") } else { t!("Send") })
+        .focusable(true)
+        .size(look.px(26.0), look.px(26.0))
+        .center()
+        .radius(look.px(13.0))
+        .fill(if ready { p.accent } else { p.chip })
+        .on_press(|s: &mut Trellis, tx: &mut Tx| {
+            if s.assistant.run.is_some() {
+                s.stop_answer();
+            } else {
+                s.send(tx);
+            }
+        })
+        .child(
+            icon(
+                if running {
+                    &icons::SQUARE
+                } else {
+                    &icons::ARROW_UP
+                },
+                if running { 11.0 } else { 15.0 },
+            )
+            .color(if ready { Color::WHITE } else { p.text_tertiary }),
+        );
+    let tools = row()
+        .w_full()
+        .gap(4.0)
+        .items_center()
+        .child(icon_button(
+            look,
+            "assistant-add",
+            &icons::PAPERCLIP,
+            t!("Add papers"),
+            |s, tx| add_menu(s, tx),
+        ))
+        .child(
+            row()
+                .key("assistant-model")
+                .role("button")
+                .label(model.clone())
+                .help(t!("Model"))
+                .focusable(true)
+                .h(look.px(26.0))
+                .px(8.0)
+                .gap(4.0)
+                .shrink()
+                .items_center()
+                .radius(7.0)
+                .hover(p.hover)
+                .on_press(|s: &mut Trellis, tx: &mut Tx| model_menu(s, tx))
+                .child(
+                    text(model)
+                        .font(look.ty(12.0, 400.0))
+                        .color(p.text_secondary)
+                        .truncate()
+                        .shrink()
+                        .a11y_hidden(),
+                )
+                .child(icon(&icons::CHEVRON_DOWN, 12.0).color(p.text_tertiary)),
+        )
+        .child(spacer())
+        .child(send);
+    let mut c = col()
+        .key("assistant-composer")
+        .w_full()
+        .px(12.0)
+        .pb(12.0)
+        .gap(8.0);
+    if offered.is_some() || !a.chat.papers.is_empty() {
+        c = c.child(papers);
+    }
+    c.child(
+        col()
+            .w_full()
+            .gap(4.0)
+            .padding(8.0)
+            .radius(10.0)
+            .fill(p.window)
+            .border(1.0, p.separator)
+            .child(draft)
+            .child(tools),
+    )
+}
+
+impl AssistantState {
+    /// Why the chat shown has no answer.
+    fn error_here(&self) -> Option<&Error> {
+        self.error
+            .as_ref()
+            .filter(|(chat, _)| *chat == self.chat.id)
+            .map(|(_, e)| e)
+    }
+}

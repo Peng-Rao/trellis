@@ -143,9 +143,18 @@ impl Trellis {
 const BUTTON: f32 = 26.0;
 const MARGIN: f32 = 8.0;
 
-/// The room the sync button takes at the title bar's right end.
+/// Between it and the assistant's button beside it.
+const GAP: f32 = 4.0;
+
+/// The room the two buttons take at the title bar's right end.
 pub fn button_room(look: &Look) -> f32 {
-    look.px(BUTTON) + 2.0 * MARGIN
+    2.0 * look.px(BUTTON) + GAP + 2.0 * MARGIN
+}
+
+/// The assistant's button, beside this one.
+pub fn assistant_button(s: &Trellis, look: &Look) -> El {
+    let size = look.px(BUTTON);
+    crate::assistant::toggle_button(s, look, MARGIN + size + GAP, size)
 }
 
 /// The button at the title bar's right end, over the library and PDFs alike:

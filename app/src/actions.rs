@@ -109,6 +109,9 @@ pub fn commands() -> Vec<Command> {
         cmd(view, "Toggle Inspector", Some("mod+alt+i"), |s, _| {
             s.toggle_inspector()
         }),
+        cmd(view, "Toggle Assistant", Some("mod+alt+a"), |s, tx| {
+            s.toggle_assistant(tx)
+        }),
         sep(cmd(view, "Show Library", Some("mod+1"), |s, _| {
             s.activate_reader(None)
         })),

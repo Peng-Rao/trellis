@@ -5,6 +5,7 @@
 pub mod ai;
 pub mod backup;
 pub mod bibtex;
+pub mod chat;
 pub mod citekey;
 pub mod db;
 pub mod export;
@@ -15,6 +16,7 @@ pub mod journals;
 pub mod library;
 pub mod metadata;
 pub mod model;
+pub mod opencode;
 pub mod ris;
 pub mod settings;
 pub mod store;

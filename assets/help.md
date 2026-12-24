@@ -56,4 +56,6 @@ trellis read vaswani:2017 --from 3            # a PDF's text, 10 pages at a time
 
 In Shortcuts, use *Run Shell Script* with one of these commands and pass the output to Obsidian, Bear, Notion or the clipboard. `trellis://paper/<id>` links (the `trellisurl` template variable) open a paper in Trellis.
 
+The assistant panel (⌥⌘A, or the button at the top right) answers questions about the papers you add to it, with your OpenCode Go subscription. It needs the `opencode` command-line tool, signed in with `opencode auth login`; Settings → AI shows whether it is connected.
+
 AI agents such as Claude Code and Codex use the same tool. In Settings → AI, **Install Skill** teaches them the commands, or **Copy Prompt** gives you a message that has any other agent install the skill.

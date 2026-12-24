@@ -5,6 +5,7 @@
 #[macro_use]
 mod i18n;
 mod actions;
+mod assistant;
 mod dialogs;
 mod icons;
 mod inspector;
@@ -97,6 +98,26 @@ fn main() {
             ("annotations", |s| {
                 snap_select(s);
                 s.inspector.tab = 1;
+            }),
+            ("assistant", |s| {
+                snap_select(s);
+                let paper = snap_paper(s);
+                s.assistant.sample(paper);
+            }),
+            ("assistant-history", |s| {
+                s.assistant.sample(None);
+                s.assistant.show_history();
+            }),
+            ("assistant-reader", |s| {
+                if let Some(id) = snap_paper(s) {
+                    s.open_reader(id);
+                    s.assistant.sample(Some(id));
+                }
+            }),
+            // Not connected yet, or as TRELLIS_DATA_DIR has it.
+            ("assistant-empty", |s| {
+                snap_select(s);
+                s.assistant.pane.set_open(true);
             }),
             // `TRELLIS_SAMPLE_PDF=paper.pdf TrellisApp --snap … --scene reader`
             ("reader", |s| {
@@ -316,6 +337,7 @@ impl Trellis {
     }
 
     pub fn open_settings(&mut self, tx: &mut Tx) {
+        self.show_settings_section(self.settings.section);
         tx.open_shared_window(
             SharedWindowSpec::new("settings", t!("Trellis Settings"), (820.0, 640.0), view)
                 .min_size((680.0, 480.0))
@@ -396,9 +418,10 @@ fn main_view(s: &Trellis, look: &Look, cx: &mut Cx<Trellis>) -> El {
     let p = look.p;
     let inset = cx.titlebar_inset();
     let strip = reader::tab_strip(s, look, inset);
+    let titlebar = strip.is_none();
     let body = match s.active_reader_tab() {
         Some(tab) => reader::view(look, tab),
-        None => library_view(s, look, inset, strip.is_none()),
+        None => library_view(s, look, inset, titlebar),
     };
     let mut root = col()
         .key("root")
@@ -411,7 +434,21 @@ fn main_view(s: &Trellis, look: &Look, cx: &mut Cx<Trellis>) -> El {
     if let Some(strip) = strip {
         root = root.child(strip);
     }
+    let body = SplitView::new(body)
+        .key("assistant-shell")
+        .titlebar(false)
+        .flat_main(true)
+        .pane_keys("", "assistant-main", "assistant-pane")
+        .grip_keys("", "assistant-grip")
+        .region_labels("", t!("Assistant"))
+        .inspector(
+            &s.assistant.pane,
+            |s: &mut Trellis| &mut s.assistant.pane,
+            assistant::view(s, look, titlebar),
+        )
+        .build(&look.kit);
     root = root.child(el().key("body").w_full().grow(1.0).min_h(0.0).child(body));
+    root = root.child(sync::assistant_button(s, look));
     root = root.child(sync::button(s, look));
     if let Some(n) = dialogs::notices_view(s, look) {
         root = root.child(n);
@@ -499,7 +536,12 @@ fn library_view(s: &Trellis, look: &Look, inset: f32, titlebar: bool) -> El {
     if !s.pdf_reads.is_empty() {
         center = center.child(jobs::pdf_reads_view(s, look));
     }
-    SplitView::new(center)
+    let mut shell = SplitView::new(center);
+    if s.assistant.pane.is_open() {
+        // In a narrow window the inspector makes way for the assistant.
+        shell = shell.main_min_width(assistant::MAIN_MIN);
+    }
+    shell
         .sidebar(
             &s.sidebar,
             |s: &mut Trellis| &mut s.sidebar,

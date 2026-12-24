@@ -183,10 +183,12 @@ pub struct Interface {
     pub selected: String,
     pub sidebar_visible: bool,
     pub inspector_visible: bool,
+    pub assistant_visible: bool,
     /// The main window as it was last left.
     pub window: Option<WindowState>,
     pub sidebar_width: Option<f32>,
     pub inspector_width: Option<f32>,
+    pub assistant_width: Option<f32>,
     /// How the last PDF was zoomed; new PDF tabs open the same way.
     pub pdf_fit: PdfFit,
     /// The zoom when `pdf_fit` is `None`; 1.0 is 100%.
@@ -237,9 +239,11 @@ impl Default for Interface {
             selected: "all".into(),
             sidebar_visible: true,
             inspector_visible: true,
+            assistant_visible: false,
             window: None,
             sidebar_width: None,
             inspector_width: None,
+            assistant_width: None,
             pdf_fit: PdfFit::None,
             pdf_zoom: 1.0,
         }
@@ -254,6 +258,17 @@ pub struct Settings {
     pub citation: Citation,
     pub interface: Interface,
     pub sync: Sync,
+    pub assistant: Assistant,
+}
+
+/// The assistant panel, which asks through the `opencode` tool.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Assistant {
+    /// The id of the model to ask; empty for OpenCode's own default.
+    pub model: String,
+    /// Where `opencode` is; `None` looks where its installers put it.
+    pub cli: Option<PathBuf>,
 }
 
 /// Syncing the library between computers through a shared folder.
