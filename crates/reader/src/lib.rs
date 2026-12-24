@@ -271,6 +271,19 @@ struct Find {
     current: usize,
 }
 
+/// A piece of text to go to.
+struct Spot {
+    page: usize,
+    quote: String,
+    occurrence: usize,
+    /// How far down the view it goes, as a share of the view's height.
+    lead: f32,
+    /// Found on its page, once that has its text.
+    rects: Vec<NormRect>,
+    /// Still to be scrolled to.
+    pending: bool,
+}
+
 pub struct PdfReader {
     pub path: PathBuf,
     key: String,
@@ -304,6 +317,8 @@ pub struct PdfReader {
     focused: Option<i64>,
     /// Scroll to this highlight once its page has its text.
     reveal: Option<i64>,
+    /// The text last gone to, drawn outlined.
+    spot: Option<Spot>,
     events: Vec<ReaderEvent>,
     jobs: Vec<Job>,
     /// Scroll to this page on the next frame.
@@ -362,6 +377,7 @@ impl PdfReader {
             hovered: None,
             focused: None,
             reveal: None,
+            spot: None,
             events: Vec::new(),
             jobs: vec![Job::Load {
                 path: path.clone(),
@@ -526,6 +542,7 @@ impl PdfReader {
                 self.layers
                     .insert(page, Rc::new(Layer { text, positioned }));
                 self.locate_marks(Some(page));
+                self.locate_spot();
                 self.refind();
             }
         }
@@ -649,6 +666,7 @@ impl PdfReader {
 
     pub fn go_to_page(&mut self, page: usize) {
         self.reveal = None;
+        self.spot = None;
         if self.dims.is_empty() {
             self.resume = Some(page);
             return;
@@ -657,6 +675,38 @@ impl PdfReader {
         self.go_to = Some(page);
         self.anchor = Some(page);
         self.visible = std::iter::once(page).collect();
+    }
+
+    /// Scrolls to the `occurrence`-th match of `quote` on a page and outlines
+    /// it; to the page, if it isn't there. `lead` is how far down the view it
+    /// goes, as a share of the view's height.
+    pub fn go_to_text(&mut self, page: usize, quote: &str, occurrence: usize, lead: f32) {
+        self.go_to_page(page);
+        self.focused = None;
+        self.spot = Some(Spot {
+            page,
+            quote: quote.to_string(),
+            occurrence,
+            lead,
+            rects: Vec::new(),
+            pending: true,
+        });
+        self.locate_spot();
+    }
+
+    fn locate_spot(&mut self) {
+        if let Some(spot) = &mut self.spot
+            && let Some(layer) = self.layers.get(&spot.page)
+        {
+            spot.rects = layer.text.locate(&spot.quote, spot.occurrence);
+            if spot.rects.is_empty() {
+                spot.rects = layer.text.locate(&spot.quote, 0);
+            }
+        }
+    }
+
+    fn spot_key(&self) -> String {
+        format!("{}/spot-0", self.key)
     }
 
     pub fn next_page(&mut self) {
@@ -700,6 +750,15 @@ impl PdfReader {
         {
             self.reveal = None;
             tx.scroll_key_to(self.mark_key(id), 96.0);
+        }
+        let key = self.spot_key();
+        if let Some(spot) = &mut self.spot
+            && spot.pending
+            && self.go_to.is_none()
+            && !spot.rects.is_empty()
+        {
+            spot.pending = false;
+            tx.scroll_key_to(key, self.viewport.1 * spot.lead);
         }
     }
 
@@ -1578,6 +1637,19 @@ fn page_view<S: 'static>(
                 }),
         );
     }
+    if let Some(spot) = r.spot.as_ref().filter(|s| s.page == i) {
+        let accent = Color::srgb(0x2F7CF6);
+        // Around the words, clear of their letters.
+        let pad = 3.0;
+        page = page.children(spot.rects.iter().enumerate().map(|(j, n)| {
+            el().key(format!("{}/spot-{j}", r.key))
+                .pin(Some(n.x * w - pad), Some(n.y * h - pad), None, None)
+                .size(n.w * w + 2.0 * pad, n.h * h + 2.0 * pad)
+                .radius(3.0)
+                .fill(accent.alpha(0.18))
+                .border(1.0, accent)
+        }));
+    }
     if let Some(layer) = r.layers.get(&i) {
         let marks: Vec<(i64, Vec<NormRect>)> = r
             .mark_rects
@@ -1613,6 +1685,7 @@ fn page_view<S: 'static>(
                 let Some(r) = press_access(s) else { return };
                 r.picked = None;
                 r.focused = None;
+                r.spot = None;
                 let Some(at) = at else { return };
                 let (x, y) = (at.x / at.w.max(1.0), at.y / at.h.max(1.0));
                 if let Some(id) = hit(&press_marks, x, y) {

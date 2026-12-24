@@ -6,7 +6,9 @@
 //! and goes on in a session of OpenCode's. A paper's text goes along with the
 //! first question after it was added; the session remembers it from there.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,6 +22,7 @@ use rune_kit::shell::PaneState;
 use trellis_core::chat::{self, Chat, ChatId, Message, Source};
 use trellis_core::model::PaperId;
 use trellis_core::opencode::{Catalogue, Error, Event, Model, Question, Tool};
+use trellis_core::places::{self, Kind, Places};
 use trellis_core::store::Store;
 
 use crate::icons;
@@ -51,7 +54,12 @@ struct PaperText {
 
 enum TextState {
     Reading,
-    Ready { pages: Pages, tokens: u64 },
+    Ready {
+        pages: Pages,
+        tokens: u64,
+        /// Where the tables and the like are that answers name.
+        places: Places,
+    },
     Failed(String),
 }
 
@@ -86,6 +94,8 @@ pub struct AssistantState {
     messages: Vec<Message>,
     draft: TextEdit,
     texts: HashMap<PaperId, PaperText>,
+    /// The answers shown, with their links, by what they were made from.
+    linked: RefCell<HashMap<u64, String>>,
     history: bool,
     run: Option<Run>,
     next_run: u64,
@@ -114,6 +124,7 @@ impl AssistantState {
             messages: Vec::new(),
             draft: TextEdit::new(""),
             texts: HashMap::new(),
+            linked: RefCell::default(),
             history: false,
             run: None,
             next_run: 0,
@@ -132,6 +143,43 @@ impl AssistantState {
                 .get(id)
                 .is_none_or(|t| matches!(t.state, TextState::Reading))
         })
+    }
+
+    fn places(&self, id: PaperId) -> Option<&Places> {
+        match &self.texts.get(&id)?.state {
+            TextState::Ready { places, .. } => Some(places),
+            _ => None,
+        }
+    }
+
+    /// A finished answer with its links, made once and kept.
+    fn linked(&self, text: &str, sources: &[places::Source]) -> String {
+        let mut h = DefaultHasher::new();
+        text.hash(&mut h);
+        for s in sources {
+            s.paper.hash(&mut h);
+        }
+        let mut kept = self.linked.borrow_mut();
+        // Those of chats shown before.
+        if kept.len() > 2 * self.messages.len() + 8 {
+            kept.clear();
+        }
+        kept.entry(h.finish())
+            .or_insert_with(|| places::link(text, sources))
+            .clone()
+    }
+
+    /// The papers of the chat shown that answers can link into.
+    fn sources(&self) -> Vec<places::Source<'_>> {
+        let papers = self.chat.papers.iter();
+        papers
+            .filter_map(|id| {
+                Some(places::Source {
+                    paper: *id,
+                    places: self.places(*id)?,
+                })
+            })
+            .collect()
     }
 
     fn models(&self) -> &[Model] {
@@ -395,6 +443,7 @@ impl Trellis {
                 None => TextState::Ready {
                     pages: Arc::default(),
                     tokens: 0,
+                    places: Places::default(),
                 },
             };
             a.texts.insert(*id, PaperText { of, state });
@@ -405,19 +454,22 @@ impl Trellis {
                 move || {
                     trellis_pdf::text(&path, 0, usize::MAX).map(|t| {
                         let pages: Vec<(String, String)> =
-                            t.pages.into_iter().map(|p| (p.label, p.text)).collect();
+                            t.pages.into_iter().map(|p| (p.name(), p.text)).collect();
                         let tokens = pages.iter().map(|(_, t)| chat::tokens(t)).sum();
-                        (pages, tokens)
+                        let places = Places::new(&pages);
+                        (pages, tokens, places)
                     })
                 },
                 move |s, read, _| {
                     let Some(t) = s.assistant.texts.get_mut(&id).filter(|t| t.of == of) else {
                         return;
                     };
+                    s.assistant.linked.get_mut().clear();
                     t.state = match read {
-                        Ok((pages, tokens)) => TextState::Ready {
+                        Ok((pages, tokens, places)) => TextState::Ready {
                             pages: Arc::new(pages),
                             tokens,
+                            places,
                         },
                         Err(e) => TextState::Failed(e),
                     };
@@ -426,6 +478,24 @@ impl Trellis {
         }
         if matches!(self.assistant.status, Status::Unknown) {
             self.check_opencode();
+        }
+    }
+
+    /// Opens a paper's PDF where an answer points.
+    fn open_place(&mut self, paper: PaperId, place: Option<(Kind, &str)>) {
+        let found = place.and_then(|(kind, number)| {
+            let place = self.assistant.places(paper)?.find(kind, number)?;
+            Some((kind, place.clone()))
+        });
+        self.open_reader(paper);
+        if let Some((kind, place)) = found {
+            self.with_active_reader(|r| {
+                if place.quote.is_empty() {
+                    r.go_to_page(place.page);
+                } else {
+                    r.go_to_text(place.page, &place.quote, place.occurrence, kind.lead());
+                }
+            });
         }
     }
 
@@ -1005,11 +1075,12 @@ fn conversation(s: &Trellis, look: &Look) -> El {
             .w_full(),
         );
     }
+    let sources = a.sources();
     for (i, m) in a.messages.iter().enumerate() {
         list = list.child(if m.mine {
             question(look, i, &m.text)
         } else {
-            answer(look, i, &m.text, &m.model, false)
+            answer(look, i, &a.linked(&m.text, &sources), Some(m))
         });
     }
     if let Some(r) = run {
@@ -1019,7 +1090,7 @@ fn conversation(s: &Trellis, look: &Look) -> El {
                 .font(look.body())
                 .color(p.text_tertiary)
         } else {
-            answer(look, a.messages.len(), &r.text, &r.model, true)
+            answer(look, a.messages.len(), &r.text, None)
         });
     } else if a.messages.last().is_some_and(|m| m.mine) || a.error_here().is_some() {
         // The question has no answer, or only part of one.
@@ -1072,30 +1143,33 @@ fn question(look: &Look, i: usize, body: &str) -> El {
     )
 }
 
-fn answer(look: &Look, i: usize, body: &str, model: &str, arriving: bool) -> El {
+/// An answer as Markdown, and the message it is once it has all arrived.
+fn answer(look: &Look, i: usize, body: &str, message: Option<&Message>) -> El {
     let p = look.p;
     let markdown = rune_kit::Markdown::new(body.to_string())
         .key(format!("message-{i}"))
         .selectable(true)
-        .streaming(arriving)
+        .streaming(message.is_none())
         .streaming_motion(false)
         .wrap_anywhere(true)
-        .on_link_tx(|_: &mut Trellis, url: &str, tx: &mut Tx| {
+        .on_link_tx(|s: &mut Trellis, url: &str, tx: &mut Tx| {
             if url.starts_with("https://") || url.starts_with("http://") {
                 let _ = tx.open_url(url);
+            } else if let Some((paper, place)) = places::read_link(url) {
+                s.open_place(paper, place);
             }
         })
         .build(&look.kit);
     let mut c = col().w_full().gap(4.0).child(markdown);
-    if !arriving {
-        let copied = body.to_string();
+    if let Some(m) = message {
+        let copied = places::unlinked(&m.text);
         c = c.child(
             row()
                 .w_full()
                 .gap(4.0)
                 .items_center()
                 .child(
-                    text(model.to_string())
+                    text(m.model.clone())
                         .font(look.small())
                         .color(p.text_tertiary),
                 )
@@ -1129,7 +1203,7 @@ fn paper_chip(s: &Trellis, look: &Look, id: PaperId) -> Option<El> {
                     .to_string(),
             )
         }
-        Some(TextState::Ready { pages, tokens }) => (
+        Some(TextState::Ready { pages, tokens, .. }) => (
             tf!("{n} pages", n = pages.len()),
             tf!("About {n} tokens", n = tokens),
         ),

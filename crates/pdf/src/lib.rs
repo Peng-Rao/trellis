@@ -48,6 +48,17 @@ pub struct PageText {
     pub text: String,
 }
 
+impl PageText {
+    /// What the page is called: its label, or else its number.
+    pub fn name(&self) -> String {
+        if self.label.trim().is_empty() {
+            (self.index + 1).to_string()
+        } else {
+            self.label.clone()
+        }
+    }
+}
+
 /// The text of pages `first..first + count` (0-based; clamped to the document).
 pub fn text(path: &Path, first: usize, count: usize) -> Result<PdfText, String> {
     guarded(path, || backend::text(path, first, count))
@@ -206,6 +217,17 @@ mod tests {
     type Probe = fn(&Path, usize) -> Result<PdfProbe, String>;
     type Read = fn(&Path, &mut dyn FnMut(usize, usize)) -> Result<Vec<Annotation>, String>;
     type Text = fn(&Path, usize, usize) -> Result<super::PdfText, String>;
+
+    #[test]
+    fn pages_without_a_label_go_by_number() {
+        let page = |label: &str| super::PageText {
+            index: 3,
+            label: label.into(),
+            ..Default::default()
+        };
+        assert_eq!(page("").name(), "4");
+        assert_eq!(page("iv").name(), "iv");
+    }
 
     fn check(probe: Probe, read: Read, text: Text) {
         let dir = tempfile::tempdir().unwrap();

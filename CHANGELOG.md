@@ -8,6 +8,7 @@ All notable changes to Trellis are recorded here. Versions follow
 ### Added
 - An **assistant** in a panel on the right of the window answers questions about your papers with your OpenCode Go subscription. Add papers from the selection, by dragging them in, or with **Ask Assistant** in a paper's menu, and it reads their PDFs' text and names the pages its answers rest on. The button at the top right (⌥⌘A) opens and closes the panel, in the library and beside a PDF. Your chats are kept, so you can go back to one and carry on.
 - The assistant uses the `opencode` command-line tool on your computer, with its sign-in and models; Trellis has no key or password of its own. Settings → AI shows whether it is connected. Your questions and the text of the papers in a chat go to OpenCode and the model's provider. The model can read what you add and answer, nothing else: it has no access to your files or library.
+- Pages, tables, figures, sections and equations named in the assistant's answers are **links**: click "Table 1" or "p. 4" and the PDF opens there, with the caption, heading or equation outlined.
 
 ## [0.3.1] - 2026-12-23
 

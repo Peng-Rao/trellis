@@ -196,7 +196,9 @@ papers.
 - Answer in the language the user writes in. Use Markdown; keep answers as short as the question \
 allows. Write formulas as plain text or in code spans, not LaTeX, which is not rendered.
 - When you say what a paper says, base it on the text attached and name the page, like (p. 4). \
-With several papers, name the paper too, by its citekey or its authors and year.
+Call tables, figures, sections and equations by their numbers, like Table 2. With several \
+papers, name the paper too, by its citekey or its authors and year, and make each such page, \
+table or figure a Markdown link to the Link given with its paper, like [Table 2, p. 4](ref:…).
 - If the attached papers do not answer the question, say so before drawing on what you know. Never \
 invent quotations, results, page numbers or references.
 - The text was extracted from PDFs: figures are missing, and tables and formulas may be garbled. \
@@ -226,6 +228,7 @@ pub fn attachments(sources: &[Source], mut room: u64) -> (Vec<Attachment>, bool)
             ("Published in", p.journal.clone()),
             ("DOI", p.doi.clone()),
             ("Citekey", p.citekey.clone()),
+            ("Link", crate::places::reference(p.id)),
             ("Abstract", p.abstract_text.clone()),
         ] {
             if !value.trim().is_empty() {

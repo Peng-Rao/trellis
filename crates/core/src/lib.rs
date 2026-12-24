@@ -17,6 +17,7 @@ pub mod library;
 pub mod metadata;
 pub mod model;
 pub mod opencode;
+pub mod places;
 pub mod ris;
 pub mod settings;
 pub mod store;

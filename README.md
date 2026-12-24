@@ -293,6 +293,7 @@ The panel on the right of the window asks a model from your [OpenCode Go](https:
 1. Install [OpenCode](https://opencode.ai) and sign in with `opencode auth login`.
 2. Open the panel with the button at the top right (⌥⌘A). **Settings → AI** shows whether it is connected, and lets you choose the tool if Trellis doesn't find it.
 3. Add papers with the suggestion or paperclip in the panel, by dragging them in from the table, or with **Ask Assistant** in a paper's menu. Then ask.
+4. Click a page, table, figure, section or equation named in an answer, like "Table 1" or "p. 4", to open the PDF there.
 
 A paper's details and the text of its PDF go along with your next question; scanned PDFs without text send only the details. Very long papers may lose their last pages, and Trellis says so. Chats are kept in your library, and are not synced; each one continues as a session of OpenCode's, and deleting a chat deletes that session too.
 
