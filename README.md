@@ -352,7 +352,7 @@ skills/trellis               The Trellis skill (the app puts it in the prompt it
 - The interface is built with [Rune](https://github.com/anomalyco/rune), a GPU-rendered Rust UI framework, and its rune-kit components. Rune is pre-release, so it is pinned to one git revision.
 - Network and PDF work runs on Rune's task pool and never blocks the interface.
 - PDFs are read in pure Rust by hayro (pinned exactly, as it is pre-1.0). The reader draws pages with CoreGraphics on macOS and hayro elsewhere, keeps only the pages near the view, and lays a selectable text layer from hayro over each.
-- The binaries have fonts built in: Inter and the KaTeX fonts through Rune, and PDFium's Foxit fonts through hayro. Their licences are in [`assets/THIRD_PARTY_NOTICES.txt`](assets/THIRD_PARTY_NOTICES.txt), which every package includes. Check it when you update Rune or hayro.
+- The binaries have third-party parts built in: fonts, icons, the data hayro and Rune carry, and about 160 Rust crates. Their licences are in [`assets/THIRD_PARTY_NOTICES.txt`](assets/THIRD_PARTY_NOTICES.txt), which every package includes. Run [`script/notices.py`](script/notices.py) after `Cargo.lock` changes to bring its list of crates up to date. The sections above that list are written by hand: check them when you update Rune, hayro or the icons.
 - Each change is written to SQLite, and the in-memory library is then rebuilt from the database.
 - All of Trellis’s own Rust code is written in Safe Rust. Every workspace crate and the app’s build script enforce `#![forbid(unsafe_code)]`. Third-party dependencies may use `unsafe`.
 - The app executable is `TrellisApp` rather than `Trellis`. macOS file systems are case-insensitive, so `Trellis` and the `trellis` CLI can't sit in the same folder.

@@ -46,8 +46,8 @@ stage=dist/Trellis
 rm -rf "$stage"
 mkdir -p "$stage"
 cp "target/release/TrellisApp$exe" "target/release/trellis$exe" "$stage/"
-# The licences of the fonts in the binaries, which have to go with them. The
-# archives, the .deb and the Windows installer all take the whole folder.
+# The licences of the third-party parts in the binaries, which have to go with
+# them. The archives, the .deb and the Windows installer all take the whole folder.
 cp assets/THIRD_PARTY_NOTICES.txt "$stage/"
 
 if [[ $os == linux ]]; then

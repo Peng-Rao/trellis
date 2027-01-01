@@ -338,7 +338,7 @@ skills/trellis               Trellis 技能（应用会把它放进提供给你�
 - 界面基于 GPU 渲染的 Rust 界面框架 [Rune](https://github.com/anomalyco/rune) 及其 rune-kit 组件构建。Rune 尚未正式发布，因此固定在一个 git 修订版本。
 - 网络和 PDF 相关工作都在 Rune 的任务池中运行，不会阻塞界面。
 - PDF 由 hayro 以纯 Rust 读取（hayro 尚未到 1.0，因此固定到确切版本）。阅读器在 macOS 上用 CoreGraphics、在其他平台上用 hayro 绘制页面，只保留视图附近的页面，并在每页上覆盖由 hayro 生成的可选中文本层。
-- 可执行文件中内置了一些字体：Inter 和 KaTeX 字体来自 Rune，PDFium 的 Foxit 字体来自 hayro。它们的许可证收录在 [`assets/THIRD_PARTY_NOTICES.txt`](assets/THIRD_PARTY_NOTICES.txt) 中，每个发布包都附带这个文件。更新 Rune 或 hayro 时，请检查它是否需要修改。
+- 可执行文件中内置了一些第三方内容：字体、图标、hayro 和 Rune 附带的数据，以及约 160 个 Rust crate。它们的许可证收录在 [`assets/THIRD_PARTY_NOTICES.txt`](assets/THIRD_PARTY_NOTICES.txt) 中，每个发布包都附带这个文件。`Cargo.lock` 变动后，请运行 [`script/notices.py`](script/notices.py) 更新其中的 crate 列表。列表之前的各节由人工维护：更新 Rune、hayro 或图标时，请检查它们是否需要修改。
 - 每次修改都先写入 SQLite，然后从数据库重建内存中的文献库。
 - Trellis 自有的 Rust 代码全部使用 Safe Rust。工作区中的每个 crate 和应用构建脚本都启用了 `#![forbid(unsafe_code)]`。第三方依赖可能使用 `unsafe`。
 - 应用的可执行文件名为 `TrellisApp` 而不是 `Trellis`：macOS 文件系统不区分大小写，`Trellis` 和命令行工具 `trellis` 无法放在同一个文件夹中。

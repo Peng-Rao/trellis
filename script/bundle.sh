@@ -19,7 +19,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "target/$profile/TrellisApp" "$app/Contents/MacOS/TrellisApp"
 cp "target/$profile/trellis" "$app/Contents/MacOS/trellis"
 [[ -f assets/AppIcon.icns ]] && cp assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
-# The licences of the fonts in the binaries, which have to go with them.
+# The licences of the third-party parts in the binaries, which have to go with them.
 cp assets/THIRD_PARTY_NOTICES.txt "$app/Contents/Resources/"
 
 sed "s/@VERSION@/$version/g" assets/Info.plist > "$app/Contents/Info.plist"
