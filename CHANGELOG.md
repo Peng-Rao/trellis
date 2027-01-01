@@ -13,7 +13,7 @@ All notable changes to Trellis are recorded here. Versions follow
 - The assistant can **highlight passages and add notes** in the PDFs you add to a chat, and **make a table of contents** for a PDF that lacks a good one. Just ask: "highlight the main claims" or "make an outline". Its answer says what it added and what it couldn't find in the PDF, ⌘Z takes all of it back in one step, and it can't change or delete the highlights you have.
 - A table of contents made this way shows in the reader in place of the PDF's own; the ✕ above it brings the PDF's own back. Like highlights, it is kept in your library and syncs, and the PDF file is never changed.
 - `trellis highlight` and `trellis outline` do the same from the command line, and the Trellis skill teaches them to Claude Code, Codex and other agents. If you installed the skill before, press **Update Skill** in Settings → AI.
-- The licences of the fonts, icons and open-source code built into Trellis come with it, in `THIRD_PARTY_NOTICES.txt`: beside the program on Linux and Windows, and in `Contents/Resources` inside Trellis.app on macOS.
+- Trellis's own licence, MIT, and those of the fonts, icons and open-source code built into it come with every package, in `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt`: beside the program on Linux and Windows, and in `Contents/Resources` inside Trellis.app on macOS.
 
 ### Changed
 - Trellis now **keeps a copy of every PDF in its own folder**, `PDFs` in the library folder, however you add it: dropped on the window, chosen, moved from Zotero, synced from another Mac, or imported with `trellis import`. Moving or deleting the file you added no longer leaves the paper without its PDF.

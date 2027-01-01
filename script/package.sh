@@ -46,8 +46,10 @@ stage=dist/Trellis
 rm -rf "$stage"
 mkdir -p "$stage"
 cp "target/release/TrellisApp$exe" "target/release/trellis$exe" "$stage/"
-# The licences of the third-party parts in the binaries, which have to go with
-# them. The archives, the .deb and the Windows installer all take the whole folder.
+# Trellis's own licence, and those of the third-party parts in the binaries,
+# which have to go with them. The archives, the .deb and the Windows installer
+# all take the whole folder.
+cp LICENSE "$stage/LICENSE.txt"
 cp assets/THIRD_PARTY_NOTICES.txt "$stage/"
 
 if [[ $os == linux ]]; then
@@ -74,9 +76,9 @@ Priority: optional
 Depends: libc6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libxcb1, libx11-xcb1, libfontconfig1, libfreetype6, libvulkan1
 Installed-Size: $(du -sk "$root/opt" | cut -f1)
 Description: Lightweight reference manager
- Trellis keeps your PDFs where they already are, fills in their metadata,
- opens papers in tabs with your reading progress, and turns highlights and
- notes into Markdown through templates.
+ Trellis keeps a copy of your PDFs in its own folder, fills in their
+ metadata, opens papers in tabs with your reading progress, and turns
+ highlights and notes into Markdown through templates.
 EOF
     deb="dist/trellis_${version}_${deb_arch}.deb"
     # xz rather than the newer zstd default, so older Debian releases install it.

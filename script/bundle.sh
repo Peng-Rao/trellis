@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds dist/Trellis.app: the GPUI app, the `trellis` CLI beside it, and an
+# Builds dist/Trellis.app: the app, the `trellis` CLI beside it, and an
 # Info.plist registering the trellis:// scheme and PDF/BibTeX/RIS documents.
 #   script/bundle.sh            release build
 #   script/bundle.sh --debug    debug build (faster)
@@ -19,7 +19,9 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "target/$profile/TrellisApp" "$app/Contents/MacOS/TrellisApp"
 cp "target/$profile/trellis" "$app/Contents/MacOS/trellis"
 [[ -f assets/AppIcon.icns ]] && cp assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
-# The licences of the third-party parts in the binaries, which have to go with them.
+# Trellis's own licence, and those of the third-party parts in the binaries, which
+# have to go with them.
+cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 cp assets/THIRD_PARTY_NOTICES.txt "$app/Contents/Resources/"
 
 sed "s/@VERSION@/$version/g" assets/Info.plist > "$app/Contents/Info.plist"
