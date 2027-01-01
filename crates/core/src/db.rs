@@ -7,8 +7,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use uuid::Uuid;
 
 use crate::model::{
-    Annotation, AnnotationKind, Author, Collection, CollectionId, Highlight, Paper, PaperId,
-    PaperType, ReadingPosition, Tag, TagId,
+    Annotation, AnnotationKind, Author, Collection, CollectionId, Highlight, OutlineEntry, Paper,
+    PaperId, PaperType, ReadingPosition, Tag, TagId,
 };
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -135,6 +135,14 @@ CREATE TABLE IF NOT EXISTS highlights (
     uid TEXT
 );
 CREATE INDEX IF NOT EXISTS highlights_paper ON highlights(paper_id, page_index);
+
+-- Outlines given to papers in Trellis, shown in place of their PDF's own: a
+-- JSON list of `OutlineEntry`.
+CREATE TABLE IF NOT EXISTS outlines (
+    paper_id TEXT PRIMARY KEY REFERENCES papers(id) ON DELETE CASCADE,
+    items TEXT NOT NULL,
+    created INTEGER NOT NULL
+);
 
 -- Journal impact looked up from OpenAlex (see journals.rs). A cache on each
 -- computer: not synced, and not part of the schema version.
@@ -705,6 +713,61 @@ impl Database {
     pub fn delete_highlight(&self, id: i64) -> Result<()> {
         self.conn
             .execute("DELETE FROM highlights WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// The outline a paper was given in Trellis; empty when it has none.
+    pub fn outline(&self, paper: PaperId) -> Result<Vec<OutlineEntry>> {
+        Ok(self
+            .read_outlines("WHERE paper_id = ?1", &[&paper.to_string()])?
+            .pop()
+            .map(|(_, items)| items)
+            .unwrap_or_default())
+    }
+
+    pub fn all_outlines(&self) -> Result<Vec<(PaperId, Vec<OutlineEntry>)>> {
+        self.read_outlines("", &[])
+    }
+
+    fn read_outlines(
+        &self,
+        filter: &str,
+        values: &[&dyn rusqlite::ToSql],
+    ) -> Result<Vec<(PaperId, Vec<OutlineEntry>)>> {
+        // The read-only CLI may see a library from before there were any.
+        let Ok(mut stmt) = self
+            .conn
+            .prepare(&format!("SELECT paper_id, items FROM outlines {filter}"))
+        else {
+            return Ok(Vec::new());
+        };
+        let rows = stmt.query_map(values, |r| Ok((uuid_col(r, 0)?, r.get::<_, String>(1)?)))?;
+        rows.map(|row| {
+            let (id, items) = row?;
+            Ok((id, serde_json::from_str(&items)?))
+        })
+        .collect()
+    }
+
+    /// Gives a paper an outline in place of the one it has; an empty one
+    /// takes it away.
+    pub fn set_outline(&self, paper: PaperId, items: &[OutlineEntry]) -> Result<()> {
+        if items.is_empty() {
+            self.conn.execute(
+                "DELETE FROM outlines WHERE paper_id = ?1",
+                params![paper.to_string()],
+            )?;
+            return Ok(());
+        }
+        self.conn.execute(
+            "INSERT INTO outlines (paper_id, items, created) VALUES (?1, ?2, ?3)
+             ON CONFLICT(paper_id) DO UPDATE SET items = excluded.items, created = excluded.created",
+            params![
+                paper.to_string(),
+                serde_json::to_string(items)?,
+                chrono::Utc::now().timestamp()
+            ],
+        )?;
         Ok(())
     }
 

@@ -8,6 +8,7 @@ pub mod bibtex;
 pub mod chat;
 pub mod citekey;
 pub mod db;
+pub mod edits;
 pub mod export;
 pub mod files;
 pub mod identifiers;

@@ -52,10 +52,14 @@ trellis pick --annotations      # choose a paper in a picker window
 trellis bibtex --citekey vaswani:2017
 trellis import paper.pdf --collection Inbox   # add PDFs, .bib/.ris files or DOIs
 trellis read vaswani:2017 --from 3            # a PDF's text, 10 pages at a time
+trellis highlight vaswani:2017 --page 2 "words from the PDF"
+trellis outline vaswani:2017                  # a PDF's table of contents
 ```
 
 In Shortcuts, use *Run Shell Script* with one of these commands and pass the output to Obsidian, Bear, Notion or the clipboard. `trellis://paper/<id>` links (the `trellisurl` template variable) open a paper in Trellis.
 
 The assistant panel (⌥⌘A, or the button at the top right) answers questions about the papers you add to it, with your OpenCode Go subscription. It needs the `opencode` command-line tool, signed in with `opencode auth login`; Settings → AI shows whether it is connected. Click a page, table, figure, section or equation in an answer to open the PDF there.
+
+The assistant can change things too. Ask it to highlight passages, add notes or make a table of contents, and its answer says what it added; ⌘Z takes it back. A table of contents it made shows in place of the PDF’s own, and the ✕ above it brings that one back. The PDF file itself is never changed. The globe under the question turns web search on and off.
 
 AI agents such as Claude Code and Codex use the same tool. In Settings → AI, **Install Skill** teaches them the commands, or **Copy Prompt** gives you a message that has any other agent install the skill.

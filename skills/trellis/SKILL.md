@@ -1,6 +1,6 @@
 ---
 name: trellis
-description: Work with the user's Trellis reference library — find, read, cite, annotate and organize the papers they have saved. Use when the user mentions their papers, library, references, reading list, citekeys or Trellis; asks to cite, summarize, compare or review papers they have; wants a literature review, related-work section or bibliography from their own collection; or asks to tag, file or add papers.
+description: Work with the user's Trellis reference library — find, read, cite, annotate and organize the papers they have saved. Use when the user mentions their papers, library, references, reading list, citekeys or Trellis; asks to cite, summarize, compare or review papers they have; wants passages of a PDF highlighted or annotated, or a table of contents made for it; wants a literature review, related-work section or bibliography from their own collection; or asks to tag, file or add papers.
 ---
 
 # Trellis
@@ -28,6 +28,9 @@ couple of seconds.
 | `trellis bibtex REF...`, `trellis ris REF...` | Citations with the user's citekeys. |
 | `trellis render REF --annotations` | A Markdown note from the user's template, highlights included. |
 | `trellis note REF "TEXT"` | Add to a paper's note (Markdown). `--replace` overwrites it; pass `-` to read long text from stdin. |
+| `trellis highlight REF --page N [--color NAME] [--note "TEXT"] "PASSAGE"` | Highlight a passage in the paper's PDF, with a comment if you like. Colours: yellow (default), red, green, blue, purple, magenta, orange, gray. Pass `-` to read the passage from stdin. |
+| `trellis outline REF [--json]` | The PDF's table of contents: each title and its page. |
+| `trellis outline REF --set -` | Give the PDF a table of contents, from JSON on stdin. |
 | `trellis tag REF... --add NAME --remove NAME` | Tag papers; repeat the flags for more tags. Missing tags are created. |
 | `trellis file REF... --collection PATH` | File papers in a collection (`"Physics/Quantum"`); missing collections are created. |
 | `trellis import ID_OR_FILE... [--collection PATH] [--tag NAME]` | Add papers by DOI, arXiv id or ISBN (looked up online), or from PDFs, .bib and .ris files. Papers already in the library are skipped. |
@@ -89,6 +92,32 @@ is fair.
 **Reading notes.** With `trellis note`, add to the note, starting with a dated
 heading such as `## Summary (2026-03-14)`. Keep it in Markdown. Replace the
 note only when the user asks.
+
+**Highlighting and annotating.** Read the pages first, then pass the passage
+to `trellis highlight` exactly as `trellis read` prints it, with the page from
+its `=== Page n ===` line. Line breaks, spaces and hyphens may differ; the
+words may not. Keep it to the sentence or phrase that matters, within one
+page. Put your comment in `--note`. Be selective: a handful of passages helps
+more than a coloured page. Look at the user's highlights with
+`trellis show REF --json` first, and follow their use of colours. If a passage
+isn't found, read the page again rather than guessing. You can't change or
+remove highlights; the user does that in the app.
+
+**Making a table of contents.** Look at `trellis outline REF` first: if the
+PDF has a good one, say so. Otherwise read the whole PDF for its headings and
+set the full list at once; `--set` replaces any made before:
+
+```sh
+trellis outline vaswani:2017 --set - <<'JSON'
+[{"title": "1 Introduction", "page": 2, "level": 1},
+ {"title": "3 Model Architecture", "page": 2, "level": 1},
+ {"title": "3.1 Encoder and Decoder Stacks", "page": 3, "level": 2}]
+JSON
+```
+
+Pages are the numbers in `=== Page n ===`, not the ones printed on the page.
+Highlights and tables of contents are kept in Trellis and shown on the PDF;
+the PDF file is never changed.
 
 **Organizing.** Show the user what you plan to change before tagging or
 filing more than a handful of papers. Reuse existing tags and collections

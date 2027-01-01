@@ -372,6 +372,44 @@ impl Annotation {
     }
 }
 
+/// The highlight colours, as Zotero offers them: `(#RRGGBB, name)`.
+pub const HIGHLIGHT_COLORS: [(&str, &str); 8] = [
+    ("#ffd400", "Yellow"),
+    ("#ff6666", "Red"),
+    ("#5fb236", "Green"),
+    ("#2ea8e5", "Blue"),
+    ("#a28ae5", "Purple"),
+    ("#e56eee", "Magenta"),
+    ("#f19837", "Orange"),
+    ("#aaaaaa", "Gray"),
+];
+
+/// The highlight colour called `name`, in English, or written as its `#RRGGBB`.
+pub fn highlight_color(name: &str) -> Option<&'static str> {
+    let name = name.trim();
+    let name = if name.eq_ignore_ascii_case("grey") {
+        "gray"
+    } else {
+        name
+    };
+    HIGHLIGHT_COLORS
+        .iter()
+        .find(|(hex, n)| n.eq_ignore_ascii_case(name) || hex.eq_ignore_ascii_case(name))
+        .map(|(hex, _)| *hex)
+}
+
+/// An entry of the outline (table of contents) a paper was given in Trellis.
+/// Like highlights, outlines live in the library, never in the PDF.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutlineEntry {
+    pub title: String,
+    /// 0 for the top level.
+    #[serde(default)]
+    pub level: u32,
+    /// The 0-based page it opens.
+    pub page: u32,
+}
+
 /// A highlight made in Trellis's PDF viewer, with an optional note. It lives in
 /// the library, never in the PDF; the viewer finds it again by its quote.
 #[derive(Clone, Debug, PartialEq, Eq)]

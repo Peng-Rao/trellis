@@ -40,6 +40,7 @@ pub const UI_STRINGS: &[&str] = &[
     "Copy",
     "{n} pages",
     "Table of contents",
+    "Remove this table of contents",
     "Previous page",
     "Next page",
     "Zoom out",
@@ -134,6 +135,8 @@ pub enum ReaderEvent {
     HighlightClicked(i64),
     Copy(String),
     OpenUrl(String),
+    /// The user took away the outline given with [`PdfReader::set_outline`].
+    RemoveOutline,
     /// The user opened or closed the outline, or the notes.
     OutlineShown(bool),
     NotesShown(bool),
@@ -293,7 +296,9 @@ pub struct PdfReader {
     state: State,
     doc: Option<Arc<Document>>,
     dims: Vec<(f32, f32)>,
+    /// The PDF's own outline, and the one shown in its place when not empty.
     outline: Vec<OutlineItem>,
+    given_outline: Vec<OutlineItem>,
     links: Vec<Vec<PdfLink>>,
     layers: HashMap<usize, Rc<Layer>>,
     text_asked: HashSet<usize>,
@@ -359,6 +364,7 @@ impl PdfReader {
             doc: None,
             dims: Vec::new(),
             outline: Vec::new(),
+            given_outline: Vec::new(),
             links: Vec::new(),
             layers: HashMap::new(),
             text_asked: HashSet::new(),
@@ -473,7 +479,27 @@ impl PdfReader {
     }
 
     pub fn has_outline(&self) -> bool {
-        !self.outline.is_empty()
+        !self.contents().is_empty()
+    }
+
+    /// The outline shown: the one given, or else the PDF's own.
+    fn contents(&self) -> &[OutlineItem] {
+        if self.given_outline.is_empty() {
+            &self.outline
+        } else {
+            &self.given_outline
+        }
+    }
+
+    /// Shows `items` in place of the PDF's own outline; none brings that back.
+    pub fn set_outline(&mut self, items: Vec<OutlineItem>) {
+        self.given_outline = items;
+    }
+
+    /// Opens the outline beside the pages.
+    pub fn open_outline(&mut self) {
+        self.want_outline = true;
+        self.show_outline = true;
     }
 
     pub fn zoom(&self) -> f32 {
@@ -504,7 +530,7 @@ impl PdfReader {
                 self.links = l.links;
                 self.doc = Some(l.doc);
                 self.state = State::Ready;
-                self.show_outline = self.want_outline && !self.outline.is_empty();
+                self.show_outline = self.want_outline && self.has_outline();
                 let n = self.dims.len();
                 let start = self.resume.take().unwrap_or(0).min(n.saturating_sub(1));
                 // Something shows at once, before the pages report in.
@@ -1425,11 +1451,11 @@ fn outline_view<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> El
     // The section in view: the first that starts on the page at the top, or
     // else the last one that started before it.
     let here_at = r.current_page().and_then(|page| {
-        r.outline
+        r.contents()
             .iter()
             .position(|item| item.page == Some(page))
             .or_else(|| {
-                r.outline
+                r.contents()
                     .iter()
                     .rposition(|item| item.page.is_some_and(|p| p < page))
             })
@@ -1439,7 +1465,26 @@ fn outline_view<S: 'static>(r: &PdfReader, st: &Style, access: &Access<S>) -> El
         .w_full()
         .py(8.0)
         .px(6.0);
-    for (i, item) in r.outline.iter().enumerate() {
+    if !r.given_outline.is_empty() {
+        list = list.child(
+            row()
+                .w_full()
+                .pl(8.0)
+                .pb(4.0)
+                .items_center()
+                .child(text(tr("Table of contents")).font(st.body).color(st.text))
+                .child(spacer())
+                .child(tool(
+                    st,
+                    format!("{k}/outline-remove"),
+                    "Remove this table of contents",
+                    &icons::X,
+                    false,
+                    with(access, |r, _| r.events.push(ReaderEvent::RemoveOutline)),
+                )),
+        );
+    }
+    for (i, item) in r.contents().iter().enumerate() {
         let target = item.page;
         let here = here_at == Some(i);
         list = list.child(

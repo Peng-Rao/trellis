@@ -280,13 +280,25 @@ pub struct Settings {
 }
 
 /// The assistant panel, which asks through the `opencode` tool.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Assistant {
     /// The id of the model to ask; empty for OpenCode's own default.
     pub model: String,
     /// Where `opencode` is; `None` looks where its installers put it.
     pub cli: Option<PathBuf>,
+    /// Whether the model may search the web.
+    pub web_search: bool,
+}
+
+impl Default for Assistant {
+    fn default() -> Self {
+        Self {
+            model: String::new(),
+            cli: None,
+            web_search: true,
+        }
+    }
 }
 
 /// Syncing the library between computers through a shared folder.

@@ -28,8 +28,8 @@ Trellis keeps your PDFs where they already are and fills in their metadata. Pape
 - **A reader built in.** PDFs open in tabs, remember your page and show how far you've read.
 - **Highlights and notes.** Select text to highlight it in one of eight colours or attach a note. Annotations from Preview, Acrobat, Zotero or any other reader are read too.
 - **Notes the way you want them.** Templates turn a paper and its annotations into Markdown or a TextBundle. BibTeX, RIS and a command-line tool cover the rest.
-- **Ask about your papers.** An assistant beside the library and the reader answers from the PDFs you add to the chat, with your OpenCode Go subscription.
-- **Works with your AI agent.** A Trellis skill teaches Claude Code, Codex and other agents to search, read, cite and organize your library through the `trellis` command-line tool.
+- **Ask about your papers.** An assistant beside the library and the reader answers from the PDFs you add to the chat and from the web, and highlights and outlines them when you ask, with your OpenCode Go subscription.
+- **Works with your AI agent.** A Trellis skill teaches Claude Code, Codex and other agents to search, read, highlight, cite and organize your library through the `trellis` command-line tool.
 - **In your language.** English, 简体中文, 繁體中文, 日本語, Deutsch, Français and Español, following your system's language or the one you pick.
 - **Small and fast.** A native Rust app with no web view and no background service, and a single SQLite file for the library.
 
@@ -95,7 +95,8 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 - Select text, or double-click a word, and a bar floats over it with eight colours to highlight it, **Add Note** to highlight it and write a note, and **Copy**.
 - A highlight lights up under the pointer; click it to change its colour, edit its note or delete it.
 - The **Notes** panel beside the pages lists your highlights and notes in reading order. Click one to jump to it, or its pencil to edit it. It opens by itself when a paper has highlights; the toolbar's notes button shows or hides it.
-- Highlights are kept in your library, never written into the PDF, so the file stays exactly as it was.
+- The assistant or your own agent can highlight passages, add notes and make a table of contents for you; one it made shows in place of the PDF's own until you remove it. See [AI assistants](#ai-assistants).
+- All of this is kept in your library, never written into the PDF, so the file stays exactly as it was.
 
 ### 6. Annotations from any reader
 
@@ -125,14 +126,14 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 ### 10. Automation and backup
 
-- The `trellis` command-line tool searches, shows, reads, renders and exports papers, imports, tags and files them, writes their notes, and opens them in the app.
+- The `trellis` command-line tool searches, shows, reads, renders and exports papers, imports, tags and files them, writes their notes, highlights and outlines their PDFs, and opens them in the app.
 - `trellis://paper/<id>` links lead back to a paper, and a paper picker works with Apple Shortcuts.
 - Back up the whole library to a zip file and restore it.
 
 ### 11. AI assistants
 
-- The assistant panel (the button at the top right, or ⌥⌘A) answers questions about the papers you add to a chat, from their PDFs' text and with page numbers. It uses your OpenCode Go subscription, and your chats are kept. See [The assistant panel](#the-assistant-panel).
-- A Trellis skill teaches your agent to answer from your library, cite with your citekeys and give page numbers. The agent works through the `trellis` command-line tool: it can search, read PDFs, cite, write notes, tag and file papers and add new ones, and never delete anything.
+- The assistant panel (the button at the top right, or ⌥⌘A) answers questions about the papers you add to a chat, from their PDFs' text and with page numbers. It can search the web, and highlight passages or make a table of contents when you ask. It uses your OpenCode Go subscription, and your chats are kept. See [The assistant panel](#the-assistant-panel).
+- A Trellis skill teaches your agent to answer from your library, cite with your citekeys and give page numbers. The agent works through the `trellis` command-line tool: it can search, read, highlight and outline PDFs, cite, write notes, tag and file papers and add new ones, and never delete anything.
 - Settings → AI installs the skill for Claude Code and Codex in one click, and gives you a prompt that has any other agent install it. See [AI assistants](#ai-assistants).
 
 ### 12. Languages
@@ -144,7 +145,7 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 ### 13. Sync across your Macs
 
-- Turn on Settings → Sync and the library stays the same on every Mac that does: papers, notes, tags, collections, highlights and reading positions, through iCloud Drive. No account or server beyond iCloud.
+- Turn on Settings → Sync and the library stays the same on every Mac that does: papers, notes, tags, collections, highlights, tables of contents made in Trellis and reading positions, through iCloud Drive. No account or server beyond iCloud.
 - Changes sync by themselves within seconds. The button at the top right of the window syncs right away.
 - PDFs are copied into the sync folder, so a paper you add on one Mac opens on the others. PDFs you keep elsewhere stay where they are.
 - When the same paper is edited on two Macs, the later change wins. Any folder a sync service mirrors (Dropbox, Syncthing, a network share) works instead of iCloud Drive. See [Sync](#sync).
@@ -259,7 +260,7 @@ On Linux and Windows, use <kbd>Ctrl</kbd> where macOS uses <kbd>⌘</kbd>.
 
 ## Command line
 
-The `trellis` tool sits beside the app: inside the bundle at `Trellis.app/Contents/MacOS/trellis` on macOS, and next to `TrellisApp` on Linux and Windows. It reads the library without locking the app out, so it is safe to run while the app is open. Only `import`, `note`, `tag` and `file` write, and nothing deletes; the open app shows their changes within a couple of seconds.
+The `trellis` tool sits beside the app: inside the bundle at `Trellis.app/Contents/MacOS/trellis` on macOS, and next to `TrellisApp` on Linux and Windows. It reads the library without locking the app out, so it is safe to run while the app is open. Only `import`, `note`, `tag`, `file`, `highlight` and `outline --set` write, and nothing deletes; the open app shows their changes within a couple of seconds.
 
 ```sh
 trellis search attention                    # citekey, year, authors, title
@@ -275,12 +276,18 @@ trellis import ~/Downloads/paper.pdf refs.bib 10.1038/nature14539 \
 trellis note vaswani:2017 "Read for the related work."   # adds to the note
 trellis tag vaswani:2017 devlin:2018 --add transformers
 trellis file vaswani:2017 --collection "Thesis/Background"
+trellis highlight vaswani:2017 --page 2 --color green --note "Key claim" \
+    "the words as they are in the PDF"
+trellis outline vaswani:2017                # the PDF's table of contents
+trellis outline vaswani:2017 --set < outline.json        # give it another
 trellis collections                         # and trellis tags
 trellis open vaswani:2017                   # show it in Trellis
 trellis pick --annotations                  # choose a paper in a window, print it
 ```
 
 `trellis import` takes PDFs, folders of PDFs, .bib and .ris files, and DOIs, arXiv ids or ISBNs, and adds them as the app's Import does: PDFs are looked up online (`--offline` skips that) and their annotations read, papers already in the library are skipped (`--replace` updates them), and PDFs are organized or renamed if Settings say so. It prints one line per paper, or JSON with `--json`.
+
+`trellis highlight` finds the passage in the PDF's text, whatever its line breaks and hyphens, and highlights it in yellow or the `--color` you name. `trellis outline --set` takes a JSON list such as `[{"title": "1 Introduction", "page": 1, "level": 1}]`, where pages count from 1 and level 2 sits under level 1. Both keep what they make in your library; the PDF is not changed.
 
 `trellis copy` uses `pbcopy` on macOS, `clip` on Windows, and `wl-copy` or `xclip` on Linux. On macOS, add a *Run Shell Script* action that runs `trellis pick --annotations` in **Shortcuts**, then send its output to Obsidian, Bear, Notion or the clipboard. The `trellisurl` template variable links back to the paper in Trellis.
 
@@ -294,10 +301,15 @@ The panel on the right of the window asks a model from your [OpenCode Go](https:
 2. Open the panel with the button at the top right (⌥⌘A). **Settings → AI** shows whether it is connected, and lets you choose the tool if Trellis doesn't find it.
 3. Add papers with the suggestion or paperclip in the panel, by dragging them in from the table, or with **Ask Assistant** in a paper's menu. Then ask.
 4. Click a page, table, figure, section or equation named in an answer, like "Table 1" or "p. 4", to open the PDF there.
+5. Ask for changes too: "highlight the main claims in green", "note the limitations", "make a table of contents". The answer says what was added and what couldn't be found, and <kbd>⌘Z</kbd> takes it back.
+
+The globe under the question lets the model search the web, and is on until you turn it off. It looks things up when you ask, or when the papers don't hold the answer, and links the pages it used.
 
 A paper's details and the text of its PDF go along with your next question; scanned PDFs without text send only the details. Very long papers may lose their last pages, and Trellis says so. Chats are kept in your library, and are not synced; each one continues as a session of OpenCode's, and deleting a chat deletes that session too.
 
-Your questions and the papers' text are sent to OpenCode and the provider of the model you pick. Trellis doesn't list the models marked as contributor models, whose providers train on what they are sent. The model has no tools: it can't read files, run commands or change your library.
+Your questions and the papers' text are sent to OpenCode and the provider of the model you pick. Trellis doesn't list the models marked as contributor models, whose providers train on what they are sent. When it searches the web, its searches go to the search service OpenCode uses; if you haven't chosen one in OpenCode, OpenCode picks one.
+
+Web search is the model's only tool: it can't read files, run commands or open web addresses. Highlights and tables of contents are written in its answer, and Trellis checks them against the text of the papers in the chat before adding them to your library. The model can't change or delete the highlights you have.
 
 ### Your own agent
 
@@ -308,7 +320,7 @@ Claude Code, Codex and other AI agents that can run commands work with your libr
 - **Install Skill** next to Claude Code or Codex saves the skill to `~/.claude/skills/trellis/SKILL.md` or `~/.codex/skills/trellis/SKILL.md`, with the path of this computer's `trellis` tool filled in. Press it again after updating Trellis to update the skill.
 - For any other agent, **Copy Prompt** copies a message with the skill inside it. Send it to the agent, and it saves the skill where it keeps skills.
 
-An agent can search, read PDFs and cite, write paper notes, tag and file papers, and add papers by DOI, arXiv id or ISBN. Nothing it runs can delete anything.
+An agent can search, read, highlight and outline PDFs, cite, write paper notes, tag and file papers, and add papers by DOI, arXiv id or ISBN. Nothing it runs can delete anything.
 
 ## Configuration
 

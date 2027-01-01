@@ -5,6 +5,10 @@
 //! Each chat is kept in the library's database with the papers added to it,
 //! and goes on in a session of OpenCode's. A paper's text goes along with the
 //! first question after it was added; the session remembers it from there.
+//!
+//! The model can search the web when the user lets it. What it is asked to
+//! highlight or outline comes at the end of its answer, and Trellis makes the
+//! changes (see `trellis_core::edits`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -20,8 +24,9 @@ use rune::{
 };
 use rune_kit::shell::PaneState;
 use trellis_core::chat::{self, Chat, ChatId, Message, Source};
+use trellis_core::edits::{self, Plan};
 use trellis_core::model::PaperId;
-use trellis_core::opencode::{Catalogue, Error, Event, Model, Question, Tool};
+use trellis_core::opencode::{Attachment, Catalogue, Error, Event, Model, Question, Tool};
 use trellis_core::places::{self, Kind, Places};
 use trellis_core::store::Store;
 
@@ -71,6 +76,8 @@ struct Run {
     papers: Vec<PaperId>,
     model: String,
     text: String,
+    /// What the model is searching the web for.
+    search: Option<String>,
     stop: Arc<AtomicBool>,
 }
 
@@ -101,6 +108,9 @@ pub struct AssistantState {
     next_run: u64,
     /// Why a chat's last question has no answer.
     error: Option<(ChatId, Error)>,
+    /// Changes a chat's last answer asked for that could not be made, for the
+    /// model to know with the next question.
+    unmade: Option<(ChatId, String)>,
 }
 
 impl AssistantState {
@@ -129,6 +139,7 @@ impl AssistantState {
             run: None,
             next_run: 0,
             error: None,
+            unmade: None,
         }
     }
 
@@ -618,11 +629,19 @@ impl Trellis {
             .papers
             .iter()
             .partition(|id| a.chat.given.contains(id));
+        let pages: Vec<edits::Source> = a
+            .chat
+            .papers
+            .iter()
+            .filter_map(source)
+            .map(|s| (s.paper.id, s.pages))
+            .collect();
         let given: Vec<Source> = given.iter().filter_map(source).collect();
         let new: Vec<Source> = new.iter().filter_map(source).collect();
         let mut q = Question {
             session: a.chat.session.clone(),
             model: model.id,
+            web: self.store.settings.assistant.web_search,
             text: question.text.clone(),
             ..Default::default()
         };
@@ -632,12 +651,14 @@ impl Trellis {
         let id = a.next_run;
         a.next_run += 1;
         a.error = None;
+        let unmade = a.unmade.take_if(|(c, _)| *c == chat);
         a.run = Some(Run {
             id,
             chat,
             papers: a.chat.papers.clone(),
             model: model.name,
             text: String::new(),
+            search: None,
             stop: stop.clone(),
         });
         let Some(handle) = self.handle.clone() else {
@@ -651,17 +672,32 @@ impl Trellis {
                 let (new, cut) = chat::attachments(&new, chat::ROOM.saturating_sub(taken));
                 q.new = new;
                 q.before.extend(chat::transcript(&said));
+                q.new.extend(unmade.map(|(_, text)| Attachment {
+                    uri: "trellis://changes".into(),
+                    text,
+                }));
+                let mut answer = String::new();
                 let mut waiting = String::new();
                 let mut last: Option<Instant> = None;
                 let flush = |piece: String| {
                     handle.update(move |s: &mut Trellis, _: &mut Tx| {
                         if let Some(r) = s.assistant.run.as_mut().filter(|r| r.id == id) {
                             r.text.push_str(&piece);
+                            r.search = None;
                         }
                     });
                 };
                 let result = tool.ask(&q, &stop, |event| match event {
+                    Event::Search(query) => {
+                        let query = query.to_string();
+                        handle.update(move |s: &mut Trellis, _: &mut Tx| {
+                            if let Some(r) = s.assistant.run.as_mut().filter(|r| r.id == id) {
+                                r.search = Some(query);
+                            }
+                        });
+                    }
                     Event::Text(t) => {
+                        answer.push_str(t);
                         waiting.push_str(t);
                         if last.is_none_or(|at| at.elapsed() >= FLUSH) {
                             last = Some(Instant::now());
@@ -687,17 +723,23 @@ impl Trellis {
                 if !waiting.is_empty() {
                     flush(waiting);
                 }
-                (result, cut)
+                // Changes are made only once the whole answer is there.
+                let plan = result.is_ok().then(|| edits::plan(&answer, &pages));
+                (result, plan, cut)
             },
-            move |s, (result, cut), _| s.answered(id, result, cut),
+            move |s, (result, plan, cut), _| s.answered(id, result, plan, cut),
         );
     }
 
-    fn answered(&mut self, id: u64, result: Result<(), Error>, cut: bool) {
-        let Some(run) = self.assistant.run.take_if(|r| r.id == id) else {
+    fn answered(&mut self, id: u64, result: Result<(), Error>, plan: Option<Plan>, cut: bool) {
+        let Some(mut run) = self.assistant.run.take_if(|r| r.id == id) else {
             // Stopped, and saved then.
             return;
         };
+        if let Some(plan) = plan {
+            let report = self.make_changes(run.chat, &plan);
+            run.text = [plan.text, report].join("\n\n");
+        }
         let empty = run.text.trim().is_empty();
         let chat = run.chat;
         self.keep_answer(run);
@@ -716,9 +758,65 @@ impl Trellis {
         }
     }
 
+    /// Makes the changes to papers that an answer asked for, as one step to
+    /// undo, and says in Markdown what came of them.
+    fn make_changes(&mut self, chat: ChatId, plan: &Plan) -> String {
+        let mut report = Vec::new();
+        if !plan.highlights.is_empty() || !plan.outlines.is_empty() {
+            // A failure has been reported as it happened.
+            let Some(done) = self.change(|s| s.carry_out(plan)) else {
+                return String::new();
+            };
+            let name = |id: PaperId| {
+                let paper = self.store.lib.paper(id);
+                let title = paper.map(|p| chat::title_from(&p.title));
+                // As the model links to papers.
+                let title = title.unwrap_or_default().replace(['[', ']'], "");
+                format!("[{title}]({})", places::reference(id))
+            };
+            for (id, n) in &done.highlights {
+                report.push(tf!(
+                    "Highlights added to {title}: {n}",
+                    title = name(*id),
+                    n = n
+                ));
+            }
+            for id in &done.outlines {
+                report.push(tf!("Table of contents made for {title}", title = name(*id)));
+            }
+            if done.already > 0 {
+                report.push(tf!("Highlighted before: {n}", n = done.already));
+            }
+            for (id, _) in &done.highlights {
+                self.show_made(*id, true, false);
+            }
+            for id in &done.outlines {
+                self.show_made(*id, false, true);
+            }
+        }
+        let mut unmade = Vec::new();
+        for quote in &plan.missing {
+            let quote = chat::title_from(quote);
+            unmade.push(tf!("Not found in the PDF: “{quote}”", quote = quote));
+        }
+        if plan.broken {
+            unmade.push(t!("Some of the changes could not be made.").into());
+        }
+        if !unmade.is_empty() {
+            let text = format!(
+                "What Trellis could not change for your last answer:\n{}\n",
+                unmade.join("\n")
+            );
+            self.assistant.unmade = Some((chat, text));
+        }
+        report.extend(unmade);
+        report.iter().map(|line| format!("- {line}\n")).collect()
+    }
+
     /// Saves what has arrived of an answer.
     fn keep_answer(&mut self, run: Run) {
-        let text = run.text.trim();
+        let (text, _) = edits::shown(&run.text);
+        let text = text.trim();
         if text.is_empty() {
             return;
         }
@@ -1083,14 +1181,27 @@ fn conversation(s: &Trellis, look: &Look) -> El {
         });
     }
     if let Some(r) = run {
-        list = list.child(if r.text.is_empty() {
-            text(t!("Thinking…"))
-                .key("assistant-thinking")
-                .font(look.body())
-                .color(p.text_tertiary)
+        let (body, changes) = edits::shown(&r.text);
+        let doing = if let Some(query) = &r.search {
+            Some(tf!("Searching the web: {query}", query = query))
+        } else if changes {
+            Some(t!("Marking the PDF…").to_string())
         } else {
-            answer(look, a.messages.len(), &r.text, None)
-        });
+            body.is_empty().then(|| t!("Thinking…").to_string())
+        };
+        if !body.is_empty() {
+            list = list.child(answer(look, a.messages.len(), &body, None));
+        }
+        if let Some(doing) = doing {
+            list = list.child(
+                text(doing)
+                    .key("assistant-thinking")
+                    .font(look.body())
+                    .color(p.text_tertiary)
+                    .wrap()
+                    .w_full(),
+            );
+        }
     } else if a.messages.last().is_some_and(|m| m.mine) || a.error_here().is_some() {
         // The question has no answer, or only part of one.
         let why = match (&a.status, a.error_here()) {
@@ -1254,6 +1365,34 @@ fn paper_chip(s: &Trellis, look: &Look, id: PaperId) -> Option<El> {
     Some(chip)
 }
 
+/// Whether the model may search the web, for the questions from here on.
+fn web_button(s: &Trellis, look: &Look) -> El {
+    let p = look.p;
+    let on = s.store.settings.assistant.web_search;
+    let mut b = el()
+        .key("assistant-web")
+        .role("switch")
+        .label(t!("Search the web"))
+        .help(t!("Search the web"))
+        .checked(on)
+        .focusable(true)
+        .size(look.px(26.0), look.px(26.0))
+        .center()
+        .radius(13.0)
+        .on_press(|s: &mut Trellis| {
+            let web = &mut s.store.settings.assistant.web_search;
+            *web = !*web;
+            s.save_settings();
+        })
+        .child(icon(&icons::GLOBE, 15.0).color(if on { p.accent } else { p.text_secondary }));
+    b = if on {
+        b.fill(p.sidebar_item_active)
+    } else {
+        b.hover(p.hover)
+    };
+    b
+}
+
 fn composer(s: &Trellis, look: &Look) -> El {
     let p = look.p;
     let a = &s.assistant;
@@ -1358,6 +1497,7 @@ fn composer(s: &Trellis, look: &Look) -> El {
             t!("Add papers"),
             |s, tx| add_menu(s, tx),
         ))
+        .child(web_button(s, look))
         .child(
             row()
                 .key("assistant-model")

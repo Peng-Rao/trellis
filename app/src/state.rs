@@ -424,10 +424,7 @@ impl Trellis {
 
     /// Open PDFs show their highlights as they are now; a paper gone closes.
     fn after_undo(&mut self) {
-        let open: Vec<PaperId> = self.tabs.iter().map(|t| t.id).collect();
-        for id in open {
-            self.sync_highlights(id);
-        }
+        self.sync_readers();
         self.close_stale_readers();
         self.selection
             .retain(|id| self.store.lib.paper(*id).is_some());
@@ -449,6 +446,8 @@ impl Trellis {
         }
         self.seen_version = version;
         self.mutate(|s| s.reload());
+        // An agent may have highlighted something, or another computer.
+        self.sync_readers();
         true
     }
 

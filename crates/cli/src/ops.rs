@@ -1,18 +1,24 @@
 //! What the commands that look into papers and organize them do, apart from
 //! parsing arguments: finding papers by id, citekey or DOI, reading their
-//! PDFs' text, and writing notes, tags and collections. Nothing here deletes.
+//! PDFs' text, and writing notes, tags, collections, highlights and outlines.
+//! Nothing here deletes, and nothing writes into a PDF.
 //!
 //! The Trellis skill teaches AI agents these commands, so their messages say
 //! what to do next.
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use serde_json::{Value, json};
 use trellis_core::db::Database;
+use trellis_core::edits::{self, Heading, Passage};
 use trellis_core::export;
 use trellis_core::identifiers::normalize_doi;
 use trellis_core::library::{Filter, Library, Sort, SortKey};
-use trellis_core::model::{CollectionId, Paper, PaperId, TagId};
+use trellis_core::model::{
+    CollectionId, HIGHLIGHT_COLORS, OutlineEntry, Paper, PaperId, TagId, highlight_color,
+};
+use trellis_core::places;
 use trellis_core::store::Store;
 
 /// Pages `trellis read` prints by default, and at most.
@@ -222,12 +228,11 @@ pub fn details(db: &Database, lib: &Library, p: &Paper) -> Result<Value, String>
     Ok(v)
 }
 
-/// The text of `pages` pages of a paper's PDF from page `from` (counting from
-/// 1), each under a `=== Page n ===` line, and where to go on.
-pub fn read(p: &Paper, from: usize, pages: usize) -> Result<String, String> {
+/// Where a paper's PDF is, if it is there.
+fn pdf_of(p: &Paper) -> Result<&Path, String> {
     let path = p
         .pdf_path
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| format!("“{}” has no PDF in Trellis", p.title))?;
     if !path.exists() {
         return Err(format!(
@@ -236,6 +241,13 @@ pub fn read(p: &Paper, from: usize, pages: usize) -> Result<String, String> {
             path.display()
         ));
     }
+    Ok(path)
+}
+
+/// The text of `pages` pages of a paper's PDF from page `from` (counting from
+/// 1), each under a `=== Page n ===` line, and where to go on.
+pub fn read(p: &Paper, from: usize, pages: usize) -> Result<String, String> {
+    let path = pdf_of(p)?;
     let first = from.max(1) - 1;
     let count = pages.clamp(1, PAGES_MAX);
     let doc = trellis_pdf::text(path, first, count)?;
@@ -339,6 +351,119 @@ pub fn set_note(
         "{} the note on “{}”.",
         if replace { "Replaced" } else { "Added to" },
         p.title
+    ))
+}
+
+/// Highlights the passage of a paper's PDF that reads `quote`, on page `page`
+/// (counting from 1) or wherever it is first.
+pub fn highlight(
+    store: &mut Store,
+    reference: &str,
+    quote: &str,
+    page: Option<usize>,
+    color: Option<&str>,
+    note: &str,
+) -> Result<String, String> {
+    let p = resolve(&store.lib, reference)?.clone();
+    let color = match color {
+        Some(name) => highlight_color(name).ok_or_else(|| {
+            let names = HIGHLIGHT_COLORS.map(|(_, n)| n.to_lowercase());
+            format!("no highlight colour “{name}”: use {}", names.join(", "))
+        })?,
+        None => HIGHLIGHT_COLORS[0].0,
+    };
+    let path = pdf_of(&p)?;
+    let find = |first: usize, count: usize, near: Option<usize>| {
+        let pages: Vec<(String, String)> = trellis_pdf::text(path, first, count)?
+            .pages
+            .into_iter()
+            .map(|p| (p.name(), p.text))
+            .collect();
+        let found = places::find_quote(&pages, near, quote);
+        Ok::<_, String>(found.map(|mut place| {
+            place.page += first;
+            place
+        }))
+    };
+    let near = page.map(|n| n.max(1) - 1);
+    // Most often it is where it was said to be.
+    let mut place = match near {
+        Some(at) => find(at, 1, None)?,
+        None => None,
+    };
+    if place.is_none() {
+        place = find(0, usize::MAX, near)?;
+    }
+    let place = place.ok_or_else(|| {
+        format!(
+            "“{quote}” is not in the PDF of “{}”; copy the words exactly from one page of \
+             trellis read {}",
+            p.title, p.citekey
+        )
+    })?;
+    let at = place.page + 1;
+    let new = store
+        .highlight(&Passage {
+            paper: p.id,
+            place,
+            color,
+            note: note.trim().to_string(),
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(if new {
+        format!("Highlighted on page {at} of “{}”.", p.title)
+    } else {
+        format!(
+            "That was highlighted already, on page {at} of “{}”.",
+            p.title
+        )
+    })
+}
+
+/// A paper's outline, and whether it was made in Trellis: that one, or else
+/// the PDF's own.
+pub fn outline(db: &Database, p: &Paper) -> Result<(Vec<OutlineEntry>, bool), String> {
+    let made = db.outline(p.id).map_err(|e| e.to_string())?;
+    if !made.is_empty() {
+        return Ok((made, true));
+    }
+    Ok((trellis_pdf::outline(pdf_of(p)?)?, false))
+}
+
+/// An outline as `trellis outline --set` takes it.
+pub fn outline_json(items: &[OutlineEntry]) -> Value {
+    items
+        .iter()
+        .map(|i| json!({"title": i.title, "page": i.page + 1, "level": i.level + 1}))
+        .collect()
+}
+
+/// Gives a paper an outline, which Trellis shows in place of the PDF's own:
+/// a JSON list of titles, pages and levels, both counting from 1.
+pub fn set_outline(store: &mut Store, reference: &str, outline: &str) -> Result<String, String> {
+    let p = resolve(&store.lib, reference)?.clone();
+    let headings: Vec<Heading> = serde_json::from_str(outline).map_err(|e| {
+        format!(
+            "the outline is not a JSON list like \
+             [{{\"title\": \"1 Introduction\", \"page\": 1, \"level\": 1}}]: {e}"
+        )
+    })?;
+    let count = trellis_pdf::text(pdf_of(&p)?, 0, 0)?.page_count;
+    let (items, left) = edits::outline(&headings, |page| {
+        let index = page.trim().parse::<usize>().ok()?.checked_sub(1)?;
+        (index < count).then_some(index as u32)
+    });
+    if left > 0 || items.is_empty() {
+        return Err(format!(
+            "nothing was changed: {left} of {} entries have no title or no page from 1 to {count}",
+            headings.len()
+        ));
+    }
+    store.set_outline(p.id, &items).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "“{}” has an outline of {} entries.",
+        p.title,
+        items.len()
     ))
 }
 
@@ -457,6 +582,60 @@ mod tests {
         assert!(resolve(&store.lib, "vaswani:2017").is_ok());
         assert!(resolve(&store.lib, "https://doi.org/10.48550/ARXIV.1706.03762").is_ok());
         assert!(resolve(&store.lib, "nobody:1900").is_err());
+    }
+
+    #[test]
+    fn highlights_and_outlines() {
+        let (dir, mut store) = library();
+        let id = store.lib.papers[0].id;
+        let refer = "vaswani:2017";
+        let mark = |s: &mut Store, quote: &str, page, color| {
+            highlight(s, refer, quote, page, color, " Key ")
+        };
+        assert!(mark(&mut store, "doi", None, None).is_err(), "no PDF yet");
+        let pdf = dir.path().join("paper.pdf");
+        trellis_pdf::write_test_pdf(&pdf).unwrap();
+        store.set_pdf(id, Some(pdf)).unwrap();
+
+        // Said to be on a page there isn't, and with a space too many.
+        let said = mark(
+            &mut store,
+            "public- key Cryptosystems",
+            Some(7),
+            Some("green"),
+        )
+        .unwrap();
+        assert!(said.contains("page 1"), "{said}");
+        let marks = store.highlights(id);
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].quote, "public-key cryptosystems");
+        assert_eq!(
+            (marks[0].color.as_str(), marks[0].note.as_str()),
+            ("#5fb236", "Key")
+        );
+        mark(&mut store, "public-key cryptosystems", None, None).unwrap();
+        assert_eq!(store.highlights(id).len(), 1, "the same passage once");
+        assert!(mark(&mut store, "private keys", None, None).is_err());
+        assert!(mark(&mut store, "doi", None, Some("teal")).is_err());
+
+        let paper = store.lib.papers[0].clone();
+        assert_eq!(outline(store.db(), &paper).unwrap(), (vec![], false));
+        let json = r#"[{"title": "1 Signatures", "page": 1, "level": 1}]"#;
+        set_outline(&mut store, refer, json).unwrap();
+        let (items, made) = outline(store.db(), &paper).unwrap();
+        assert!(made);
+        assert_eq!(
+            outline_json(&items),
+            serde_json::from_str::<Value>(json).unwrap()
+        );
+        for bad in [
+            r#"[{"title": "Past the end", "page": 2}]"#,
+            "[]",
+            "1 Signatures",
+        ] {
+            assert!(set_outline(&mut store, refer, bad).is_err(), "{bad}");
+        }
+        assert_eq!(store.outline(id), items, "a bad outline changes nothing");
     }
 
     #[test]

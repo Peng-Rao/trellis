@@ -193,6 +193,73 @@ fn names(line: &str) -> Option<(Kind, &str, bool)> {
     formula.then_some((Kind::Equation, c.get(2)?.as_str(), !body.is_empty()))
 }
 
+/// Where `quote` is in a PDF's pages, each a label and its text: on `page`
+/// (0-based), or else on the page nearest to it that has it. Spaces, case and
+/// hyphens don't count, nor whether ligatures and quotation marks are typed
+/// plainly, as models do. The place's quote is the page's own text, which the
+/// reader finds again.
+pub fn find_quote(pages: &[(String, String)], page: Option<usize>, quote: &str) -> Option<Place> {
+    let quote = quote
+        .trim()
+        .trim_matches(|c| matches!(c, '"' | '“' | '”' | '…'));
+    let (wanted, _) = loose(quote);
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..pages.len()).collect();
+    if let Some(page) = page {
+        order.sort_by_key(|p| p.abs_diff(page));
+    }
+    order.into_iter().find_map(|page| {
+        let text = &pages[page].1;
+        let (all, from) = loose(text);
+        let at = all.find(&wanted)?;
+        let range = from[at].start..from[at + wanted.len() - 1].end;
+        let words: Vec<&str> = text[range.clone()].split_whitespace().collect();
+        let quote = words.join(" ");
+        Some(Place {
+            page,
+            occurrence: occurrence(text, range.start, &key(&quote)),
+            quote,
+        })
+    })
+}
+
+/// The 0-based page that `name` is: its label, or else its number.
+pub fn find_page(pages: &[(String, String)], name: &str) -> Option<usize> {
+    let name = name.trim();
+    pages
+        .iter()
+        .position(|(label, _)| label.trim() == name)
+        .or_else(|| name.parse::<usize>().ok()?.checked_sub(1))
+        .filter(|p| *p < pages.len())
+}
+
+/// `s` as [`find_quote`] compares it, and for each byte of that, the
+/// character of `s` it came from.
+fn loose(s: &str) -> (String, Vec<std::ops::Range<usize>>) {
+    let mut out = String::with_capacity(s.len());
+    let mut from = Vec::with_capacity(s.len());
+    for (i, c) in s.char_indices() {
+        match c {
+            c if c.is_whitespace() => {}
+            '-' | '\u{ad}' | '\u{2010}'..='\u{2015}' | '\u{2212}' => {}
+            '‘' | '’' | '‚' | '′' => out.push('\''),
+            '“' | '”' | '„' | '″' => out.push('"'),
+            '…' => out.push_str("..."),
+            'ﬀ' => out.push_str("ff"),
+            'ﬁ' => out.push_str("fi"),
+            'ﬂ' => out.push_str("fl"),
+            'ﬃ' => out.push_str("ffi"),
+            'ﬄ' => out.push_str("ffl"),
+            'ﬅ' | 'ﬆ' => out.push_str("st"),
+            c => out.extend(c.to_lowercase()),
+        }
+        from.resize(out.len(), i..i + c.len_utf8());
+    }
+    (out, from)
+}
+
 /// As the reader matches text: without spaces and case.
 fn key(s: &str) -> String {
     s.chars()
@@ -201,24 +268,34 @@ fn key(s: &str) -> String {
         .collect()
 }
 
+/// Whether the reader takes two quotes for the same.
+pub(crate) fn same_text(a: &str, b: &str) -> bool {
+    key(a) == key(b)
+}
+
 fn place(page: usize, text: &str, at: usize, line: &str) -> Place {
     let quote: String = line.chars().take(120).collect();
-    let (needle, before) = (key(&quote), key(&text[..at]).len());
+    Place {
+        page,
+        quote: quote.trim_end().to_string(),
+        occurrence: occurrence(text, at, &key(&quote)),
+    }
+}
+
+/// How many times `needle`, a [`key`], is in `text` before byte `at`.
+fn occurrence(text: &str, at: usize, needle: &str) -> usize {
+    let before = key(&text[..at]).len();
     let all = key(text);
     let mut occurrence = 0;
     let mut from = 0;
-    while let Some(rel) = all[from..].find(&needle) {
+    while let Some(rel) = all[from..].find(needle) {
         if from + rel >= before {
             break;
         }
         occurrence += 1;
         from += rel + needle.chars().next().map_or(1, char::len_utf8);
     }
-    Place {
-        page,
-        quote: quote.trim_end().to_string(),
-        occurrence,
-    }
+    occurrence
 }
 
 /// A paper in a chat, and where things are in it.
@@ -575,6 +652,36 @@ mod tests {
             rest = &after[end..];
         }
         found
+    }
+
+    #[test]
+    fn finds_a_quote_as_a_model_copies_it() {
+        let page = |label: &str, text: &str| (label.to_string(), text.to_string());
+        let pages = [
+            page("1", "The model wins."),
+            page(
+                "2",
+                "A the model wins.\nWe call it “self-at-\ntention”, the ﬁrst.",
+            ),
+            page("3", "Nothing\nhere. The model wins."),
+        ];
+        let found = find_quote(&pages, Some(1), "\"Self-attention\", the first").unwrap();
+        assert_eq!(found.page, 1);
+        assert_eq!(found.quote, "self-at- tention”, the ﬁrst");
+        // The page named first, then the nearest.
+        let on = |page| find_quote(&pages, page, "the model wins").unwrap().page;
+        assert_eq!((on(Some(2)), on(Some(1)), on(None)), (2, 1, 0));
+        assert_eq!(find_quote(&pages, Some(1), "the model loses"), None);
+        assert_eq!(find_quote(&pages, None, " - "), None);
+
+        assert_eq!(find_page(&pages, " 3 "), Some(2));
+        let front = [page("i", ""), page("1", "")];
+        assert_eq!(find_page(&front, "1"), Some(1));
+        assert_eq!(find_page(&front, "2"), Some(1));
+        assert_eq!(
+            (find_page(&front, "0"), find_page(&front, "9")),
+            (None, None)
+        );
     }
 
     #[test]

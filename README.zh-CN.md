@@ -28,8 +28,8 @@ Trellis 让 PDF 留在它们原本所在的位置，并自动补全元数据。�
 - **内置阅读器。** PDF 在标签页中打开，记住你读到的页码，并显示阅读进度。
 - **高亮与笔记。** 选中文字后可以用八种颜色之一高亮，或附上一条笔记。在预览、Acrobat、Zotero 或其他阅读器里做的标注也会被读取。
 - **笔记由你决定格式。** 模板把论文及其标注转成 Markdown 或 TextBundle；BibTeX、RIS 和命令行工具负责其余的事。
-- **就论文提问。** 文献库和阅读器旁的助手会根据你添加到对话中的 PDF 回答问题，使用你的 OpenCode Go 订阅。
-- **与你的 AI 智能体协作。** Trellis 技能教 Claude Code、Codex 等智能体通过 `trellis` 命令行工具搜索、阅读、引用和整理你的文献库。
+- **就论文提问。** 文献库和阅读器旁的助手会根据你添加到对话中的 PDF 和网页回答问题，并在你要求时为 PDF 添加高亮和目录，使用你的 OpenCode Go 订阅。
+- **与你的 AI 智能体协作。** Trellis 技能教 Claude Code、Codex 等智能体通过 `trellis` 命令行工具搜索、阅读、高亮、引用和整理你的文献库。
 - **使用你的语言。** 支持 English、简体中文、繁體中文、日本語、Deutsch、Français 和 Español，默认跟随系统语言，也可以自行选择。
 - **小而快。** 原生 Rust 应用，没有网页视图，没有后台服务，整个文献库就是一个 SQLite 文件。
 
@@ -95,7 +95,8 @@ Trellis 专注于日常的阅读和引用，舍弃了大多数人从不使用的
 - 选中文字或双击一个单词，文字上方会浮现一个工具条，提供八种高亮颜色、**添加笔记**（高亮并撰写笔记）和**复制**。
 - 指针移到高亮上时它会变亮；点击它可以更改颜色、编辑笔记或删除它。
 - 页面旁的**笔记**面板按阅读顺序列出你的高亮和笔记。点击一条即可跳到它，点击铅笔可以编辑。论文有高亮时面板会自动打开；工具栏上的笔记按钮可以显示或隐藏它。
-- 高亮保存在你的文献库中，从不写入 PDF，文件本身保持原样。
+- 助手或你自己的智能体可以替你高亮段落、添加笔记和制作目录；它制作的目录会取代 PDF 自带的目录显示，直到你移除它。详见 [AI 助手](#ai-助手)。
+- 这些内容都保存在你的文献库中，从不写入 PDF，文件本身保持原样。
 
 ### 6. 读取任何阅读器的标注
 
@@ -125,14 +126,14 @@ Trellis 专注于日常的阅读和引用，舍弃了大多数人从不使用的
 
 ### 10. 自动化与备份
 
-- `trellis` 命令行工具可以搜索、查看、阅读、渲染和导出论文，导入论文、加标签、归类、写笔记，并在应用中打开它们。
+- `trellis` 命令行工具可以搜索、查看、阅读、渲染和导出论文，导入论文、加标签、归类、写笔记，为 PDF 添加高亮和目录，并在应用中打开它们。
 - `trellis://paper/<id>` 链接可以跳回某篇论文；论文选择器可以配合苹果的“快捷指令”使用。
 - 把整个文献库备份为 zip 文件，并可从中恢复。
 
 ### 11. AI 助手
 
-- 助手面板（右上角的按钮，或 ⌥⌘A）根据 PDF 文本回答有关对话中论文的问题，并给出页码。它使用你的 OpenCode Go 订阅，对话会保留下来。详见[助手面板](#助手面板)。
-- Trellis 技能教你的智能体依据你的文献库回答问题，使用你的引用键，并给出页码。智能体通过 `trellis` 命令行工具工作：可以搜索、阅读 PDF、引用、写笔记、加标签、归类和添加新论文，但永远无法删除任何内容。
+- 助手面板（右上角的按钮，或 ⌥⌘A）根据 PDF 文本回答有关对话中论文的问题，并给出页码。它可以搜索网页，也可以在你要求时高亮段落或制作目录。它使用你的 OpenCode Go 订阅，对话会保留下来。详见[助手面板](#助手面板)。
+- Trellis 技能教你的智能体依据你的文献库回答问题，使用你的引用键，并给出页码。智能体通过 `trellis` 命令行工具工作：可以搜索、阅读 PDF 并添加高亮和目录、引用、写笔记、加标签、归类和添加新论文，但永远无法删除任何内容。
 - 设置 → AI 可以一键为 Claude Code 和 Codex 安装技能，并为其他智能体提供一条提示词，发给它即可完成安装。详见 [AI 助手](#ai-助手)。
 
 ### 12. 多语言
@@ -144,7 +145,7 @@ Trellis 专注于日常的阅读和引用，舍弃了大多数人从不使用的
 
 ### 13. 在多台 Mac 之间同步
 
-- 打开 设置 → 同步，开启同步的每台 Mac 上的文献库都会保持一致：论文、笔记、标签、分类、高亮和阅读位置都通过 iCloud 云盘同步，除了 iCloud 不需要任何账户或服务器。
+- 打开 设置 → 同步，开启同步的每台 Mac 上的文献库都会保持一致：论文、笔记、标签、分类、高亮、在 Trellis 中制作的目录和阅读位置都通过 iCloud 云盘同步，除了 iCloud 不需要任何账户或服务器。
 - 修改会在几秒内自动同步。点击窗口右上角的按钮可以立即同步。
 - PDF 会复制到同步文件夹，在一台 Mac 上添加的论文，在其他 Mac 上也能打开。存放在其他位置的 PDF 保持原位不动。
 - 同一篇论文在两台 Mac 上都被修改时，以较晚的修改为准。也可以不用 iCloud 云盘，改用任何由同步服务镜像的文件夹（Dropbox、Syncthing、网络共享）。
@@ -246,7 +247,7 @@ cargo run -p trellis-app
 
 ## 命令行
 
-`trellis` 工具与应用放在一起：在 macOS 上位于应用包内的 `Trellis.app/Contents/MacOS/trellis`，在 Linux 和 Windows 上与 `TrellisApp` 位于同一文件夹。它读取文献库时不会锁住应用，因此可以在应用运行时放心使用。只有 `import`、`note`、`tag` 和 `file` 会写入，且任何命令都不会删除内容；打开的应用会在几秒内显示这些修改。
+`trellis` 工具与应用放在一起：在 macOS 上位于应用包内的 `Trellis.app/Contents/MacOS/trellis`，在 Linux 和 Windows 上与 `TrellisApp` 位于同一文件夹。它读取文献库时不会锁住应用，因此可以在应用运行时放心使用。只有 `import`、`note`、`tag`、`file`、`highlight` 和 `outline --set` 会写入，且任何命令都不会删除内容；打开的应用会在几秒内显示这些修改。
 
 ```sh
 trellis search attention                    # 引用键、年份、作者、标题
@@ -262,12 +263,18 @@ trellis import ~/Downloads/paper.pdf refs.bib 10.1038/nature14539 \
 trellis note vaswani:2017 "Read for the related work."   # 追加到笔记
 trellis tag vaswani:2017 devlin:2018 --add transformers
 trellis file vaswani:2017 --collection "Thesis/Background"
+trellis highlight vaswani:2017 --page 2 --color green --note "Key claim" \
+    "the words as they are in the PDF"
+trellis outline vaswani:2017                # PDF 的目录
+trellis outline vaswani:2017 --set < outline.json        # 换一份目录
 trellis collections                         # 以及 trellis tags
 trellis open vaswani:2017                   # 在 Trellis 中显示
 trellis pick --annotations                  # 在窗口中选择一篇论文并输出
 ```
 
 `trellis import` 接受 PDF、包含 PDF 的文件夹、.bib 和 .ris 文件，以及 DOI、arXiv 编号或 ISBN，并像应用中的“导入”一样添加：在线查找 PDF 的元数据（`--offline` 跳过）并读取其中的批注，已在文献库中的论文会被跳过（`--replace` 则更新它们），若设置中开启了整理或重命名，PDF 也会照此处理。每篇论文输出一行，加 `--json` 则输出 JSON。
+
+`trellis highlight` 在 PDF 的文字中查找这段话（不受换行和连字符影响），并用黄色或 `--color` 指定的颜色高亮。`trellis outline --set` 接受 JSON 列表，例如 `[{"title": "1 Introduction", "page": 1, "level": 1}]`，其中页码从 1 开始，第 2 级位于第 1 级之下。两者的结果都保存在你的文献库中，不会改动 PDF。
 
 `trellis copy` 在 macOS 上使用 `pbcopy`，在 Windows 上使用 `clip`，在 Linux 上使用 `wl-copy` 或 `xclip`。在 macOS 的**快捷指令**中，添加一个运行 `trellis pick --annotations` 的“运行 Shell 脚本”操作，再把输出发送到 Obsidian、Bear、Notion 或剪贴板。模板变量 `trellisurl` 会链接回 Trellis 中的这篇论文。
 
@@ -281,10 +288,15 @@ trellis pick --annotations                  # 在窗口中选择一篇论文并�
 2. 点击右上角的按钮（⌥⌘A）打开面板。**设置 → AI** 会显示是否已连接；如果 Trellis 没有找到该工具，可以在那里选择它的位置。
 3. 用面板中的建议或回形针添加论文，或从表格中拖入，也可以在论文的菜单中选择**询问助手**，然后提问。
 4. 点击回答中提到的页码、表、图、章节或公式（例如“表 1”或“第 4 页”），即可打开 PDF 并跳到该处。
+5. 也可以让它做修改：“用绿色高亮主要论点”“为局限性加上笔记”“制作目录”。回答会说明添加了什么、哪些内容没有找到，按 <kbd>⌘Z</kbd> 即可撤销。
+
+问题下方的地球按钮允许模型搜索网页，默认开启，可以随时关闭。在你要求时，或论文中没有答案时，它会上网查找，并附上所用网页的链接。
 
 论文的详细信息和 PDF 文本会随你的下一个问题一起发送；没有文本的扫描版 PDF 只发送详细信息。很长的论文可能会省略最后的页面，Trellis 会告诉你。对话保存在你的文献库中，不会同步；每个对话都是 OpenCode 中的一个会话，删除对话也会删除该会话。
 
-你的问题和论文文本会发送给 OpenCode 以及所选模型的提供商。Trellis 不会列出标为 contributor 的模型，因为其提供商会用收到的内容进行训练。模型没有任何工具：不能读取文件、运行命令或更改你的文献库。
+你的问题和论文文本会发送给 OpenCode 以及所选模型的提供商。Trellis 不会列出标为 contributor 的模型，因为其提供商会用收到的内容进行训练。搜索网页时，模型的搜索内容会发送给 OpenCode 使用的搜索服务；如果你没有在 OpenCode 中选择，则由 OpenCode 选定。
+
+网页搜索是模型唯一的工具：它不能读取文件、运行命令或打开网址。高亮和目录写在它的回答里，Trellis 会先与对话中论文的文本核对，再添加到你的文献库。模型不能更改或删除你已有的高亮。
 
 ### 你自己的智能体
 
@@ -295,7 +307,7 @@ trellis pick --annotations                  # 在窗口中选择一篇论文并�
 - 点击 Claude Code 或 Codex 旁的**安装技能**，会把技能保存到 `~/.claude/skills/trellis/SKILL.md` 或 `~/.codex/skills/trellis/SKILL.md`，并填好这台电脑上 `trellis` 工具的路径。更新 Trellis 后再点一次即可更新技能。
 - 对于其他智能体，**复制提示词**会复制一条内含技能的消息。把它发给智能体，它会把技能保存到存放技能的位置。
 
-智能体可以搜索、阅读 PDF 和引用，写论文笔记、加标签和归类，以及通过 DOI、arXiv 编号或 ISBN 添加论文。它运行的任何命令都无法删除内容。
+智能体可以搜索、阅读 PDF 并添加高亮和目录、引用，写论文笔记、加标签和归类，以及通过 DOI、arXiv 编号或 ISBN 添加论文。它运行的任何命令都无法删除内容。
 
 ## 配置
 

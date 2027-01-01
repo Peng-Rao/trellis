@@ -14,7 +14,7 @@ use std::hash::Hash;
 
 use crate::db::Result;
 use crate::model::{
-    Collection, CollectionId, Highlight, Paper, PaperId, ReadingPosition, Tag, TagId,
+    Collection, CollectionId, Highlight, OutlineEntry, Paper, PaperId, ReadingPosition, Tag, TagId,
 };
 use crate::store::Store;
 
@@ -28,6 +28,7 @@ pub struct Snapshot {
     in_tags: HashSet<(PaperId, TagId)>,
     /// By `uid`.
     highlights: HashMap<String, Highlight>,
+    outlines: HashMap<PaperId, Vec<OutlineEntry>>,
     positions: HashMap<PaperId, ReadingPosition>,
 }
 
@@ -46,6 +47,7 @@ impl Snapshot {
             in_collections: pairs(&lib.paper_collections),
             in_tags: pairs(&lib.paper_tags),
             highlights: store.db().all_highlights()?.into_iter().collect(),
+            outlines: store.db().all_outlines()?.into_iter().collect(),
             positions: lib.reading_positions.clone(),
         })
     }
@@ -66,6 +68,7 @@ struct Side {
     in_collections: Members<(PaperId, CollectionId)>,
     in_tags: Members<(PaperId, TagId)>,
     highlights: Records<String, Highlight>,
+    outlines: Records<PaperId, Vec<OutlineEntry>>,
     positions: Records<PaperId, ReadingPosition>,
 }
 
@@ -117,6 +120,7 @@ impl Step {
         let (bic, aic) = members(&before.in_collections, &after.in_collections);
         let (bit, ait) = members(&before.in_tags, &after.in_tags);
         let (bh, ah) = sides(&before.highlights, &after.highlights);
+        let (bo, ao) = sides(&before.outlines, &after.outlines);
         let (bpos, apos) = sides(&before.positions, &after.positions);
         let step = Step {
             before: Side {
@@ -126,6 +130,7 @@ impl Step {
                 in_collections: bic,
                 in_tags: bit,
                 highlights: bh,
+                outlines: bo,
                 positions: bpos,
             },
             after: Side {
@@ -135,6 +140,7 @@ impl Step {
                 in_collections: aic,
                 in_tags: ait,
                 highlights: ah,
+                outlines: ao,
                 positions: apos,
             },
         };
@@ -240,6 +246,12 @@ impl Store {
                     }
                     Some(h) => db.restore_highlight(uid, h)?,
                     None => {}
+                }
+            }
+            for (id, items) in &side.outlines {
+                match items {
+                    Some(items) => db.set_outline(*id, items)?,
+                    None => db.set_outline(*id, &[])?,
                 }
             }
             for (id, pos) in &side.positions {
@@ -351,6 +363,12 @@ mod tests {
         s.add_tag(&[id], t).unwrap();
         s.save_reading_position(id, ReadingPosition { page: 3, total: 9 })
             .unwrap();
+        let outline = vec![OutlineEntry {
+            title: "1 Introduction".into(),
+            level: 0,
+            page: 0,
+        }];
+        s.set_outline(id, &outline).unwrap();
         let h = s
             .add_highlight(Highlight {
                 id: 0,
@@ -374,6 +392,7 @@ mod tests {
         assert_eq!(s.lib.paper_tags[&id], vec![t]);
         assert_eq!(s.lib.reading_positions[&id].page, 3);
         assert_eq!(s.highlights(id), vec![h]);
+        assert_eq!(s.outline(id), outline);
         s.redo(&step).unwrap();
         assert!(s.lib.paper(id).is_none());
     }

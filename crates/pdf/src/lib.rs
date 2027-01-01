@@ -9,7 +9,7 @@ use std::path::Path;
 
 use trellis_core::import::{self, PdfProbe};
 use trellis_core::metadata;
-use trellis_core::model::{Annotation, Paper};
+use trellis_core::model::{Annotation, OutlineEntry, Paper};
 
 use read as backend;
 
@@ -62,6 +62,11 @@ impl PageText {
 /// The text of pages `first..first + count` (0-based; clamped to the document).
 pub fn text(path: &Path, first: usize, count: usize) -> Result<PdfText, String> {
     guarded(path, || backend::text(path, first, count))
+}
+
+/// The PDF's own outline (bookmarks), without the entries that open no page.
+pub fn outline(path: &Path) -> Result<Vec<OutlineEntry>, String> {
+    guarded(path, || backend::outline(path))
 }
 
 /// Every supported annotation in the document, in reading order. Square and

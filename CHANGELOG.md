@@ -7,6 +7,10 @@ All notable changes to Trellis are recorded here. Versions follow
 
 ### Added
 - Trellis reopens with the PDF tabs you had open, each at the page where you stopped.
+- The assistant can **search the web**. It looks things up when you ask or when the papers don't hold the answer, and links the pages it used. The globe under the question turns this off and on. Searches go through OpenCode to the search service it uses.
+- The assistant can **highlight passages and add notes** in the PDFs you add to a chat, and **make a table of contents** for a PDF that lacks a good one. Just ask: "highlight the main claims" or "make an outline". Its answer says what it added and what it couldn't find in the PDF, ⌘Z takes all of it back in one step, and it can't change or delete the highlights you have.
+- A table of contents made this way shows in the reader in place of the PDF's own; the ✕ above it brings the PDF's own back. Like highlights, it is kept in your library and syncs, and the PDF file is never changed.
+- `trellis highlight` and `trellis outline` do the same from the command line, and the Trellis skill teaches them to Claude Code, Codex and other agents. If you installed the skill before, press **Update Skill** in Settings → AI.
 
 ## [0.4.0] - 2026-12-24
 

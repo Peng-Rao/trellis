@@ -5,8 +5,9 @@
 //! `opencode acp` speaks the Agent Client Protocol: JSON-RPC, a message a
 //! line, over its standard input and output. Each question starts one, which
 //! picks up the chat's session and ends with the answer. It runs in a folder
-//! of Trellis's own, whose `opencode.json` defines an agent with no tools: it
-//! can read what it is sent and answer, nothing else.
+//! of Trellis's own, whose `opencode.json` defines two agents. One has no
+//! tools: it can read what it is sent and answer, nothing else. The other can
+//! also search the web, through the search service set up in OpenCode.
 //! See <https://agentclientprotocol.com>.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -27,6 +28,9 @@ pub const SIGN_IN: &str = "opencode auth login";
 /// The provider whose models the Go subscription pays for.
 const PROVIDER: &str = "opencode-go/";
 const AGENT: &str = "trellis";
+/// The agent that can search the web, and its only tool.
+const WEB_AGENT: &str = "trellis-web";
+const SEARCH: &str = "websearch";
 /// How long the tool may take over anything but an answer.
 const PATIENCE: Duration = Duration::from_secs(60);
 /// How long an answer may go without a sign of life.
@@ -86,6 +90,8 @@ pub enum Event<'a> {
     Session(&'a str),
     /// The name the session was given.
     Title(&'a str),
+    /// The model searches the web for this.
+    Search(&'a str),
     /// More of the answer.
     Text(&'a str),
 }
@@ -103,6 +109,8 @@ pub struct Question {
     /// The session to continue; `None` starts one.
     pub session: Option<String>,
     pub model: String,
+    /// Whether the model may search the web.
+    pub web: bool,
     pub text: String,
     /// What the session has not been given yet.
     pub new: Vec<Attachment>,
@@ -215,17 +223,42 @@ impl Tool {
     }
 }
 
-/// The agent the assistant's sessions run as: no tools at all.
+/// The agents the assistant's sessions run as: no tools at all, or web
+/// search alone. Opening pages stays out: an address can carry a paper's text
+/// to whoever wrote the page that asked for it.
 fn config() -> Value {
+    let deny = json!({ "action": "*", "resource": "*", "effect": "deny" });
+    let search = json!({ "action": SEARCH, "resource": "*", "effect": "allow" });
+    let agent = |description: &str, web: bool, permissions: Value| {
+        json!({
+            "description": description,
+            "mode": "primary",
+            "system": crate::chat::instructions(web),
+            "permissions": permissions,
+        })
+    };
     json!({
         "$schema": "https://opencode.ai/config.json",
-        "agents": { AGENT: {
-            "description": "Answers questions about the papers in Trellis",
-            "mode": "primary",
-            "system": crate::chat::INSTRUCTIONS,
-            "permissions": [{ "action": "*", "resource": "*", "effect": "deny" }],
-        }},
+        "agents": {
+            AGENT: agent("Answers questions about the papers in Trellis", false, json!([deny])),
+            WEB_AGENT: agent(
+                "Answers questions about the papers in Trellis, and searches the web",
+                true,
+                // The last rule that matches counts.
+                json!([deny, search]),
+            ),
+        },
     })
+}
+
+/// The answer to what OpenCode asks the user before its first web search:
+/// whether it may. Turning on search in Trellis said so. It then picks a
+/// service itself; one the user chose in OpenCode is never asked about.
+fn consent(params: &Value) -> Option<Value> {
+    let choices = params["requestedSchema"]["properties"]["choice"]["oneOf"].as_array()?;
+    let search = params["message"] == "Web Search";
+    (search && choices.iter().any(|c| c["const"] == "allow"))
+        .then(|| json!({ "action": "accept", "content": { "choice": "allow" } }))
 }
 
 /// The folders `opencode` may be in, `PATH` first.
@@ -331,6 +364,8 @@ struct Link {
     out: Box<dyn Write + Send>,
     inbox: Receiver<String>,
     next: u64,
+    /// Whether the question being asked may search the web.
+    web: bool,
     /// The last thing the tool printed as an error.
     complaint: Arc<Mutex<String>>,
 }
@@ -347,6 +382,7 @@ impl Link {
             out,
             inbox,
             next: 1,
+            web: false,
             complaint: Arc::default(),
         }
     }
@@ -377,8 +413,9 @@ impl Link {
         Ok(id)
     }
 
-    /// The next message. What the tool asks of Trellis is turned down here:
-    /// the assistant has no permissions to give and no files to lend.
+    /// The next message. What the tool asks of Trellis is turned down here,
+    /// but for searching the web when the question may: the assistant has no
+    /// permissions to give and no files to lend.
     fn receive(&mut self) -> Result<Incoming, Error> {
         let line = match self.inbox.recv_timeout(Duration::from_millis(100)) {
             Ok(line) => line,
@@ -395,6 +432,10 @@ impl Link {
             let id = &v["id"];
             let answer = if method == "session/request_permission" {
                 json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "cancelled" } } })
+            } else if method == "elicitation/create" {
+                let answer = consent(&v["params"]).filter(|_| self.web);
+                json!({ "jsonrpc": "2.0", "id": id,
+                    "result": answer.unwrap_or_else(|| json!({ "action": "cancel" })) })
             } else {
                 json!({ "jsonrpc": "2.0", "id": id,
                     "error": { "code": -32601, "message": "Method not found" } })
@@ -426,6 +467,8 @@ impl Link {
                 "clientCapabilities": {
                     "fs": { "readTextFile": false, "writeTextFile": false },
                     "terminal": false,
+                    // Asked before the first web search; see `consent`.
+                    "elicitation": { "form": {} },
                 },
                 "clientInfo": {
                     "name": "trellis", "title": "Trellis", "version": env!("CARGO_PKG_VERSION"),
@@ -483,7 +526,9 @@ impl Link {
             }
         };
         // Without the agent the session would have tools: no answer then.
-        for (option, value) in [("mode", AGENT), ("model", q.model.as_str())] {
+        let agent = if q.web { WEB_AGENT } else { AGENT };
+        self.web = q.web;
+        for (option, value) in [("mode", agent), ("model", q.model.as_str())] {
             self.call(
                 "session/set_config_option",
                 json!({ "sessionId": session, "configId": option, "value": value }),
@@ -506,6 +551,8 @@ impl Link {
         )?;
         let mut heard = Instant::now();
         let mut stopping: Option<Instant> = None;
+        // Whether there is text before the tool call that interrupted it.
+        let (mut said, mut interrupted) = (false, false);
         loop {
             if stopping.is_none() && stop.load(Ordering::Relaxed) {
                 self.send(&json!({ "jsonrpc": "2.0", "method": "session/cancel",
@@ -536,7 +583,20 @@ impl Link {
             match update["sessionUpdate"].as_str() {
                 Some("agent_message_chunk") if stopping.is_none() => {
                     if let Some(text) = update["content"]["text"].as_str() {
+                        if std::mem::take(&mut interrupted) && said {
+                            on(Event::Text("\n\n"));
+                        }
+                        said = true;
                         on(Event::Text(text));
+                    }
+                }
+                Some("tool_call") => interrupted = true,
+                Some("tool_call_update") if update["title"] == SEARCH && stopping.is_none() => {
+                    if let (Some("in_progress"), Some(query)) = (
+                        update["status"].as_str(),
+                        update["rawInput"]["query"].as_str(),
+                    ) {
+                        on(Event::Search(query));
                     }
                 }
                 Some("session_info_update") => {
@@ -665,6 +725,7 @@ mod tests {
         Question {
             session: session.map(str::to_string),
             model: "opencode-go/glm".into(),
+            web: false,
             text: "Why?".into(),
             new: vec![attachment("new")],
             before: vec![attachment("before")],
@@ -688,6 +749,7 @@ mod tests {
             seen.push(match e {
                 Event::Session(s) => format!("session {s}"),
                 Event::Title(t) => format!("title {t}"),
+                Event::Search(q) => format!("search {q}"),
                 Event::Text(t) => t.to_string(),
             })
         });
@@ -731,6 +793,58 @@ mod tests {
             sent.iter()
                 .any(|v| v["id"] == 7 && v["result"]["outcome"]["outcome"] == "cancelled")
         );
+    }
+
+    #[test]
+    fn a_question_that_may_searches_the_web() {
+        let form = |id: u64, message: &str| {
+            json!({ "jsonrpc": "2.0", "id": id, "method": "elicitation/create", "params": {
+                "mode": "form", "sessionId": "ses_1", "message": message,
+                "requestedSchema": { "properties": { "choice": {
+                    "oneOf": [{ "const": "allow" }, { "const": "disable" }] } } } } })
+        };
+        let ask = |web: bool| {
+            let (mut link, sent) = link(move |v| match v["method"].as_str() {
+                Some("session/prompt") => vec![
+                    chunk("ses_1", "agent_message_chunk", "Let me look."),
+                    update(
+                        "ses_1",
+                        json!({ "sessionUpdate": "tool_call", "title": "websearch" }),
+                    ),
+                    form(7, "Web Search"),
+                    form(8, "Something else"),
+                    update(
+                        "ses_1",
+                        json!({ "sessionUpdate": "tool_call_update", "title": "websearch",
+                            "status": "in_progress", "rawInput": { "query": "later work" } }),
+                    ),
+                    chunk("ses_1", "agent_message_chunk", "Found"),
+                    chunk("ses_1", "agent_message_chunk", " it."),
+                    ok(v, json!({ "stopReason": "end_turn" })),
+                ],
+                Some(_) => vec![ok(v, json!({}))],
+                None => vec![],
+            });
+            let mut q = question(Some("ses_1"));
+            q.web = web;
+            let (result, seen) = collect(&mut link, &q);
+            assert_eq!(result, Ok(()));
+            let sent = sent.lock().unwrap();
+            let find = |f: &dyn Fn(&&Value) -> bool| sent.iter().find(f).cloned().unwrap();
+            let mode = find(&|v| v["params"]["configId"] == "mode")["params"]["value"].clone();
+            let answers = [7, 8].map(|id| find(&|v| v["id"] == id)["result"]["action"].clone());
+            (seen, mode, answers)
+        };
+        let (seen, mode, answers) = ask(true);
+        assert_eq!(
+            seen,
+            ["Let me look.", "search later work", "\n\n", "Found", " it."]
+        );
+        assert_eq!(mode, WEB_AGENT);
+        assert_eq!(answers, ["accept", "cancel"]);
+        let (_, mode, answers) = ask(false);
+        assert_eq!(mode, AGENT);
+        assert_eq!(answers, ["cancel", "cancel"]);
     }
 
     #[test]
@@ -873,12 +987,16 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_may_do_nothing_but_answer() {
-        let agent = &config()["agents"][AGENT];
-        assert_eq!(
-            agent["permissions"],
-            json!([{ "action": "*", "resource": "*", "effect": "deny" }])
+    fn the_agents_may_do_nothing_but_answer_and_search() {
+        let agents = &config()["agents"];
+        let deny = json!({ "action": "*", "resource": "*", "effect": "deny" });
+        let search = json!({ "action": "websearch", "resource": "*", "effect": "allow" });
+        assert_eq!(agents[AGENT]["permissions"], json!([deny]));
+        assert_eq!(agents[WEB_AGENT]["permissions"], json!([deny, search]));
+        let system = |agent: &str| agents[agent]["system"].as_str().unwrap().to_string();
+        assert!(system(AGENT).contains("```trellis") && !system(AGENT).contains("websearch"));
+        assert!(
+            system(WEB_AGENT).contains("```trellis") && system(WEB_AGENT).contains("websearch")
         );
-        assert!(agent["system"].as_str().unwrap().contains("Trellis"));
     }
 }

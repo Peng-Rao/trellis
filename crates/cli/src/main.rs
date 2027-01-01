@@ -2,8 +2,9 @@
 //! skill teaches agents these commands).
 //!
 //! Reading commands open the database without locking the app out. `import`,
-//! `note`, `tag`, `file` and `seed-demo` (for development) change it as the
-//! app does, and an open app picks the changes up. Nothing here deletes.
+//! `note`, `tag`, `file`, `highlight`, `outline --set` and `seed-demo` (for
+//! development) change it as the app does, and an open app picks the changes
+//! up. Nothing here deletes.
 #![forbid(unsafe_code)]
 
 mod ops;
@@ -36,6 +37,11 @@ USAGE:
     trellis note REF [--replace] [TEXT]    Add TEXT (or stdin) to the paper's note
     trellis tag REF... [--add NAME]... [--remove NAME]...
     trellis file REF... --collection PATH [--no-create]   File papers in a collection
+    trellis highlight REF [--page N] [--color NAME] [--note NOTE] [TEXT]
+                                           Highlight TEXT (or stdin) in the paper's PDF
+    trellis outline REF [--json]           The PDF's table of contents
+    trellis outline REF --set [JSON]       Give it another: JSON (or stdin) like
+                                           [{\"title\": \"1 Introduction\", \"page\": 1, \"level\": 1}]
     trellis open REF                       Show the paper in Trellis
     trellis pick [--annotations]           Choose a paper in a window; prints it
     trellis seed-demo                      Fill an empty library with sample papers
@@ -395,18 +401,65 @@ fn run(args: Vec<String>) -> Result<(), String> {
         "note" => {
             let words = positional(rest, &[]);
             let (r, text) = words.split_first().ok_or("note needs a REF")?;
-            let text = if text.is_empty() || text == ["-"] {
-                let mut s = String::new();
-                std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)
-                    .map_err(|e| format!("cannot read the note from stdin: {e}"))?;
-                s
-            } else {
-                text.join(" ")
-            };
+            let text = text_or_stdin(text)?;
             let mut store = writer()?;
             println!(
                 "{}",
                 ops::set_note(&mut store, r, &text, flag(rest, "--replace"))?
+            );
+        }
+        "highlight" => {
+            let words = positional(rest, &["--page", "--color", "--note"]);
+            let (r, text) = words.split_first().ok_or("highlight needs a REF")?;
+            let page = match value(rest, "--page") {
+                Some(v) => Some(
+                    v.parse()
+                        .map_err(|_| format!("--page needs a number, not “{v}”"))?,
+                ),
+                None => None,
+            };
+            let text = text_or_stdin(text)?;
+            let mut store = writer()?;
+            println!(
+                "{}",
+                ops::highlight(
+                    &mut store,
+                    r,
+                    &text,
+                    page,
+                    value(rest, "--color").as_deref(),
+                    &value(rest, "--note").unwrap_or_default(),
+                )?
+            );
+        }
+        "outline" => {
+            let words = positional(rest, &[]);
+            let (r, text) = words.split_first().ok_or("outline needs a REF")?;
+            if flag(rest, "--set") {
+                let text = text_or_stdin(text)?;
+                let mut store = writer()?;
+                println!("{}", ops::set_outline(&mut store, r, &text)?);
+                return Ok(());
+            }
+            let ctx = open()?;
+            let p = ops::resolve(&ctx.lib, r)?;
+            let (items, made) = ops::outline(&ctx.db, p)?;
+            if flag(rest, "--json") {
+                let v = ops::outline_json(&items);
+                println!("{}", serde_json::to_string_pretty(&v).unwrap());
+            } else {
+                for i in &items {
+                    let indent = "  ".repeat(i.level as usize);
+                    println!("{indent}{}\t{}", i.title, i.page + 1);
+                }
+            }
+            eprintln!(
+                "{}",
+                match (items.is_empty(), made) {
+                    (true, _) => "The PDF has no outline; give it one with --set.",
+                    (_, true) => "Made in Trellis.",
+                    (_, false) => "The PDF's own.",
+                }
             );
         }
         "tag" => {
@@ -440,6 +493,17 @@ fn run(args: Vec<String>) -> Result<(), String> {
         other => return Err(format!("unknown command “{other}”\n\n{USAGE}")),
     }
     Ok(())
+}
+
+/// The words given, or all of stdin for none or `-`.
+fn text_or_stdin(words: &[String]) -> Result<String, String> {
+    if !words.is_empty() && words != ["-"] {
+        return Ok(words.join(" "));
+    }
+    let mut s = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)
+        .map_err(|e| format!("cannot read from stdin: {e}"))?;
+    Ok(s)
 }
 
 /// Every value given for a flag that may repeat.

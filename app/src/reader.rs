@@ -2,15 +2,17 @@
 //!
 //! Highlights and notes made in a PDF are kept in the library, never written
 //! into the PDF, and appear beside the PDF's own annotations in the inspector
-//! and in exported notes.
+//! and in exported notes. So are the outlines the assistant and agents make,
+//! which show in place of the PDF's own.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use rune::{Color, El, TextEdit, Tx, col, el, icon, row, spacer, text, text_input};
+pub use trellis_core::model::HIGHLIGHT_COLORS as COLORS;
 use trellis_core::model::{Highlight, PaperId, ReadingPosition};
 use trellis_core::settings::PdfFit;
-use trellis_reader::{Fit, Mark, PdfReader, ReaderEvent};
+use trellis_reader::{Fit, Mark, OutlineItem, PdfReader, ReaderEvent};
 
 use crate::icons;
 use crate::state::{Modal, Trellis};
@@ -19,18 +21,6 @@ use crate::util::button;
 
 /// The title bar's height; on macOS the traffic lights sit centred in it.
 pub const TITLE_BAR_H: f32 = 48.0;
-
-/// The highlight colours, as Zotero offers them: `(#RRGGBB, name)`.
-pub const COLORS: [(&str, &str); 8] = [
-    ("#ffd400", "Yellow"),
-    ("#ff6666", "Red"),
-    ("#5fb236", "Green"),
-    ("#2ea8e5", "Blue"),
-    ("#a28ae5", "Purple"),
-    ("#e56eee", "Magenta"),
-    ("#f19837", "Orange"),
-    ("#aaaaaa", "Gray"),
-];
 
 pub struct ReaderTab {
     pub id: PaperId,
@@ -107,7 +97,7 @@ impl Trellis {
             reader,
             position: saved,
         });
-        self.sync_highlights(id);
+        self.sync_reader(id);
         // Open beside the notes when there are any to show.
         let i = &self.store.settings.interface;
         let outline = i.reader_outline;
@@ -133,8 +123,13 @@ impl Trellis {
         self.activate_reader(active);
     }
 
-    /// Shows the paper's highlights in its tab, if it has one open.
-    pub fn sync_highlights(&mut self, paper: PaperId) {
+    /// Shows the paper's highlights and outline in its tab, if it has one
+    /// open.
+    pub fn sync_reader(&mut self, paper: PaperId) {
+        if !self.tabs.iter().any(|t| t.id == paper) {
+            return;
+        }
+        let outline = self.store.outline(paper);
         let marks: Vec<Mark> = self
             .store
             .highlights(paper)
@@ -150,6 +145,35 @@ impl Trellis {
             .collect();
         if let Some(tab) = self.tab_mut(paper) {
             tab.reader.set_highlights(marks);
+            tab.reader.set_outline(
+                outline
+                    .into_iter()
+                    .map(|e| OutlineItem {
+                        title: e.title,
+                        level: e.level as usize,
+                        page: Some(e.page as usize),
+                    })
+                    .collect(),
+            );
+        }
+    }
+
+    /// [`Self::sync_reader`] for every open tab.
+    pub fn sync_readers(&mut self) {
+        let open: Vec<PaperId> = self.tabs.iter().map(|t| t.id).collect();
+        for id in open {
+            self.sync_reader(id);
+        }
+    }
+
+    /// Shows what the assistant made in a paper's tab, if it has one open.
+    pub fn show_made(&mut self, paper: PaperId, highlights: bool, outline: bool) {
+        self.sync_reader(paper);
+        if let Some(tab) = self.tab_mut(paper) {
+            tab.reader.show_notes |= highlights;
+            if outline {
+                tab.reader.open_outline();
+            }
         }
     }
 
@@ -333,12 +357,16 @@ impl Trellis {
                 let Some(saved) = self.change(|s| s.add_highlight(highlight)) else {
                     return;
                 };
-                self.sync_highlights(paper);
+                self.sync_reader(paper);
                 if note {
                     self.edit_highlight(paper, saved.id, true);
                 }
             }
             ReaderEvent::HighlightClicked(id) => self.edit_highlight(paper, id, false),
+            ReaderEvent::RemoveOutline => {
+                self.change(|s| s.set_outline(paper, &[]));
+                self.sync_reader(paper);
+            }
             ReaderEvent::Copy(text) => tx.copy(text),
             // The next PDF opens the same way.
             ReaderEvent::OutlineShown(shown) => {
@@ -383,13 +411,13 @@ impl Trellis {
         h.note = edit.note.text.trim_end().to_string();
         let paper = h.paper_id;
         self.change(|s| s.update_highlight(&h));
-        self.sync_highlights(paper);
+        self.sync_reader(paper);
     }
 
     pub fn delete_highlight(&mut self, h: &Highlight) {
         let paper = h.paper_id;
         self.change(|s| s.delete_highlight(h));
-        self.sync_highlights(paper);
+        self.sync_reader(paper);
     }
 }
 

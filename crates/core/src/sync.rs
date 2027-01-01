@@ -14,8 +14,8 @@
 //! files/<paper>.pdf                            the PDFs
 //! ```
 //!
-//! A record is one paper, collection, tag, highlight, reading position, or
-//! membership of a paper in a collection or tag. Triggers keep `sync_meta`:
+//! A record is one paper, collection, tag, highlight, outline, reading position,
+//! or membership of a paper in a collection or tag. Triggers keep `sync_meta`:
 //! for each record, when it last changed, on which computer, whether it was
 //! deleted, and a local change number. A record changed on two computers keeps
 //! the later change.
@@ -52,7 +52,7 @@ struct Kind {
     watched: &'static [&'static str],
 }
 
-const KINDS: [Kind; 7] = [
+const KINDS: [Kind; 8] = [
     Kind {
         name: "tag",
         table: "tags",
@@ -120,6 +120,13 @@ const KINDS: [Kind; 7] = [
         keys: &["uid"],
         local: &["id"],
         watched: &["page_index", "quote", "occurrence", "color", "note"],
+    },
+    Kind {
+        name: "outline",
+        table: "outlines",
+        keys: &["paper_id"],
+        local: &[],
+        watched: &["items"],
     },
 ];
 
@@ -552,7 +559,7 @@ fn apply(conn: &Connection, cols: &mut Columns, rec: &Record) -> Result<Outcome>
     // What the record needs to exist first.
     let mut needs: Vec<(&str, &str, String)> = Vec::new();
     let paper_id = match k.name {
-        "position" | "paper_collection" | "paper_tag" => Some(parts[0].clone()),
+        "position" | "outline" | "paper_collection" | "paper_tag" => Some(parts[0].clone()),
         "highlight" => data
             .get("paper_id")
             .and_then(Json::as_str)
@@ -1226,6 +1233,12 @@ mod tests {
         .unwrap();
         a.save_reading_position(id, ReadingPosition { page: 4, total: 11 })
             .unwrap();
+        let outline = vec![crate::model::OutlineEntry {
+            title: "1 Introduction".into(),
+            level: 0,
+            page: 1,
+        }];
+        a.set_outline(id, &outline).unwrap();
 
         assert!(sync(&mut a, &folder).sent > 0);
         assert!(sync(&mut b, &folder).received > 0);
@@ -1246,11 +1259,18 @@ mod tests {
         assert_eq!(h.len(), 1);
         assert_eq!(h[0].note, "key idea");
         assert_eq!(b.db().reading_positions().unwrap()[&id].page, 4);
+        assert_eq!(b.outline(id), outline);
 
         // Nothing new: nothing written, nothing applied.
         assert_eq!(sync(&mut a, &folder).received, 0);
         let again = sync(&mut b, &folder);
         assert_eq!(again.received, 0);
+
+        // An outline taken away goes from the other computer too.
+        b.set_outline(id, &[]).unwrap();
+        sync(&mut b, &folder);
+        sync(&mut a, &folder);
+        assert!(a.outline(id).is_empty());
     }
 
     #[test]

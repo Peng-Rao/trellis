@@ -977,7 +977,7 @@ fn opencode_group(s: &Trellis, look: &Look) -> El {
         .child(note(
             look,
             t!(
-                "The assistant panel answers questions about your papers with your OpenCode Go subscription, through the opencode tool on this computer. Your questions and the text of the papers you add to a chat go to OpenCode and the model's provider."
+                "The assistant panel answers questions about your papers with your OpenCode Go subscription, through the opencode tool on this computer. Your questions and the text of the papers you add to a chat go to OpenCode and the model's provider. When web search is on, the model's searches go to the search service OpenCode uses."
             ),
         ))
         .child(setting_row(
@@ -1085,7 +1085,7 @@ fn ai_section(s: &Trellis, look: &Look) -> El {
         .child(note(
             look,
             t!(
-                "The agent works through the trellis command-line tool, so it needs to be able to run commands. It can read, cite, write notes, tag and file papers and add new ones; it can never delete anything."
+                "The agent works through the trellis command-line tool, so it needs to be able to run commands. It can read, cite, highlight PDFs and give them a table of contents, write notes, tag and file papers and add new ones; it can never delete anything."
             ),
         ));
     for (i, (agent, folder)) in ai::AGENTS.iter().enumerate() {

@@ -14,8 +14,8 @@ use crate::db::{Database, Error, Result};
 use crate::import::{Incoming, find_duplicate};
 use crate::library::Library;
 use crate::model::{
-    Annotation, Collection, CollectionId, Highlight, MAX_COLLECTION_DEPTH, Paper, PaperId,
-    ReadingPosition, Tag, TagId,
+    Annotation, Collection, CollectionId, Highlight, MAX_COLLECTION_DEPTH, OutlineEntry, Paper,
+    PaperId, ReadingPosition, Tag, TagId,
 };
 use crate::settings::{Settings, database_path};
 
@@ -324,6 +324,17 @@ impl Store {
         }
         self.lib.highlights_revision += 1;
         Ok(())
+    }
+
+    /// The outline a paper was given in Trellis; empty when it has none.
+    pub fn outline(&self, id: PaperId) -> Vec<OutlineEntry> {
+        self.db.outline(id).unwrap_or_default()
+    }
+
+    /// Gives a paper an outline in place of the one it has; an empty one
+    /// takes it away. The PDF's own stays in the PDF.
+    pub fn set_outline(&mut self, id: PaperId, items: &[OutlineEntry]) -> Result<()> {
+        self.db.set_outline(id, items)
     }
 
     pub fn set_annotations(

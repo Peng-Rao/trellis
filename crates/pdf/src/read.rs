@@ -6,7 +6,7 @@ use std::path::Path;
 
 use image::{ImageFormat, RgbaImage};
 use trellis_core::import::PdfProbe;
-use trellis_core::model::{Annotation, AnnotationKind};
+use trellis_core::model::{Annotation, AnnotationKind, OutlineEntry};
 use trellis_core::text_clean::clean_annotation_text;
 use trellis_pdfdoc::{Document, OpenError, RawAnnotation, Rect};
 
@@ -47,6 +47,19 @@ pub fn text(path: &Path, first: usize, count: usize) -> Result<crate::PdfText, S
         })
         .collect();
     Ok(crate::PdfText { page_count, pages })
+}
+
+pub fn outline(path: &Path) -> Result<Vec<OutlineEntry>, String> {
+    let items = open(path)?.outline(10_000, 32).into_iter();
+    Ok(items
+        .filter_map(|i| {
+            Some(OutlineEntry {
+                title: i.title,
+                level: i.level as u32,
+                page: i.page? as u32,
+            })
+        })
+        .collect())
 }
 
 fn kind_of(subtype: &str) -> Option<AnnotationKind> {
