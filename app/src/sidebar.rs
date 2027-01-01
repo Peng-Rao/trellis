@@ -480,7 +480,8 @@ pub fn view(s: &Trellis, look: &Look) -> El {
                 .scroll(ScrollSpec::default())
                 .child(list),
         );
-    if let Some(prog) = &s.progress {
+    let copying = s.copy_progress();
+    if let Some(prog) = s.progress.as_ref().or(copying.as_ref()) {
         let fraction = if prog.total == 0 {
             0.
         } else {

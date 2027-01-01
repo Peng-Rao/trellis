@@ -129,6 +129,7 @@ impl Trellis {
                         s.sync.error = Some(e.to_string());
                     }
                 }
+                s.copy_synced_pdfs();
                 if s.sync.again {
                     s.start_sync();
                 } else {

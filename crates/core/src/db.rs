@@ -1,5 +1,5 @@
 //! The library's SQLite store. Everything Trellis knows about a paper lives
-//! here; PDFs are only linked by path.
+//! here; its PDF is a file, known by its path (see `files.rs`).
 
 use std::path::{Path, PathBuf};
 
@@ -236,6 +236,20 @@ impl Database {
         }
     }
 
+    /// Runs `f` with the database locked for writing, by the app and the
+    /// `trellis` tool alike. What `f` finds out stays true until it is done.
+    pub fn exclusively<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let out = f().and_then(|v| {
+            self.conn.execute_batch("COMMIT")?;
+            Ok(v)
+        });
+        if out.is_err() {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        out
+    }
+
     // Papers
 
     /// The schema version on disk. The read-only CLI can open a library the
@@ -371,12 +385,13 @@ impl Database {
         Ok(())
     }
 
+    /// Writes a paper's fields, all but where its PDF is: `p` may have been
+    /// read a while ago, and the file copied or renamed since.
     pub fn update_paper(&self, p: &Paper) -> Result<()> {
         self.conn.execute(
             "UPDATE papers SET title=?2, authors=?3, year=?4, journal=?5, doi=?6, volume=?7, \
              issue=?8, pages=?9, abstract=?10, isbn=?11, url=?12, arxiv_id=?13, publisher=?14, \
-             paper_type=?15, citekey=?16, rating=?17, note=?18, pdf_path=?19, pdf_mtime=?20, \
-             date_modified=?21 WHERE id=?1",
+             paper_type=?15, citekey=?16, rating=?17, note=?18, date_modified=?19 WHERE id=?1",
             params![
                 p.id.to_string(),
                 p.title,
@@ -396,14 +411,51 @@ impl Database {
                 p.citekey,
                 p.rating,
                 p.note,
-                p.pdf_path
-                    .as_ref()
-                    .map(|p| p.to_string_lossy().into_owned()),
-                p.pdf_mtime,
                 chrono::Utc::now().timestamp(),
             ],
         )?;
         Ok(())
+    }
+
+    /// Gives a paper another PDF, or none.
+    pub fn set_pdf(&self, id: PaperId, path: Option<&Path>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE papers SET pdf_path = ?1, pdf_mtime = NULL, date_modified = ?2 WHERE id = ?3",
+            params![
+                path.map(Path::to_string_lossy),
+                chrono::Utc::now().timestamp(),
+                id.to_string()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Points a paper at a copy of its PDF, unless it has another PDF than
+    /// `from` by now. The same PDF elsewhere is not an edit: the paper's
+    /// modification date and what was read from the file stay.
+    pub fn repoint_pdf(&self, id: PaperId, from: &Path, to: &Path) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE papers SET pdf_path = ?3 WHERE id = ?1 AND pdf_path = ?2",
+            params![id.to_string(), from.to_string_lossy(), to.to_string_lossy()],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Follows a PDF that was renamed, for every paper that has it.
+    pub fn move_pdf(&self, from: &Path, to: &Path) -> Result<()> {
+        self.conn.execute(
+            "UPDATE papers SET pdf_path = ?2 WHERE pdf_path = ?1",
+            params![from.to_string_lossy(), to.to_string_lossy()],
+        )?;
+        Ok(())
+    }
+
+    /// Whether any paper has this PDF.
+    pub fn pdf_in_use(&self, path: &Path) -> Result<bool> {
+        Ok(self
+            .conn
+            .prepare("SELECT 1 FROM papers WHERE pdf_path = ?1")?
+            .exists(params![path.to_string_lossy()])?)
     }
 
     pub fn delete_papers(&self, ids: &[PaperId]) -> Result<()> {

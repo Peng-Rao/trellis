@@ -1,6 +1,6 @@
 //! The right-hand inspector: editable metadata and extracted annotations.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rune::{
     Color, El, Pixels, PopupAnchor, PopupItem, PopupMenu, ScrollSpec, TextEdit, TextStyle, Tx, col,
@@ -118,6 +118,15 @@ struct Preview {
     of: (PathBuf, Option<i64>),
     /// `None` while it is being drawn, or when it could not be.
     page: Option<(Pixels, f32)>,
+}
+
+impl InspectorState {
+    /// Keeps the preview of a PDF that moved.
+    pub fn pdf_moved(&mut self, from: &Path, to: &Path) {
+        if let Some(preview) = &mut self.preview {
+            crate::pdf_copies::follow(&mut preview.of, from, to);
+        }
+    }
 }
 
 /// The preview's longer edge in pixels: sharp at 2x in a wide inspector.

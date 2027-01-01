@@ -111,10 +111,29 @@ fn members<K: Eq + Hash + Copy>(a: &HashSet<K>, b: &HashSet<K>) -> (Members<K>, 
         .unzip()
 }
 
+/// Whether all that differs is where the PDF is and when it was last read:
+/// Trellis copies and reads PDFs in the background, which is no change of the
+/// user's to take back.
+fn same_but_for_pdf(a: &Option<Paper>, b: &Option<Paper>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return false;
+    };
+    let mut a = a.clone();
+    a.pdf_path = b.pdf_path.clone();
+    a.pdf_mtime = b.pdf_mtime;
+    a == *b
+}
+
 impl Step {
     /// What changed from `before` to `after`; `None` when nothing did.
     pub fn between(before: &Snapshot, after: &Snapshot) -> Option<Step> {
-        let (bp, ap) = sides(&before.papers, &after.papers);
+        let (bp, ap): (Records<_, _>, Records<_, _>) = {
+            let (b, a) = sides(&before.papers, &after.papers);
+            b.into_iter()
+                .zip(a)
+                .filter(|((_, b), (_, a))| !same_but_for_pdf(b, a))
+                .unzip()
+        };
         let (bc, ac) = sides(&before.collections, &after.collections);
         let (bt, at) = sides(&before.tags, &after.tags);
         let (bic, aic) = members(&before.in_collections, &after.in_collections);
@@ -212,15 +231,9 @@ impl Store {
             }
             for (id, p) in &side.papers {
                 match p {
-                    // Where its PDF is now stays: renaming and organizing
-                    // move files, which undo does not.
-                    Some(p) if has_paper.contains(id) => {
-                        let mut p = p.clone();
-                        if let Some(now) = s.lib.paper(*id) {
-                            p.pdf_path = now.pdf_path.clone();
-                        }
-                        db.update_paper(&p)?
-                    }
+                    // Where its PDF is now stays: copying, renaming and
+                    // organizing change files, which undo does not.
+                    Some(p) if has_paper.contains(id) => db.update_paper(p)?,
                     Some(p) => db.insert_paper(p)?,
                     None => {}
                 }
@@ -438,6 +451,33 @@ mod tests {
         });
         s.undo(&edit).unwrap();
         assert_eq!(s.highlights(id)[0].note, "");
+    }
+
+    #[test]
+    fn copying_a_pdf_in_is_not_undone() {
+        let (dir, mut s) = store();
+        let id = paper(&mut s, "Copied");
+        let pdf = dir.path().join("original.pdf");
+        std::fs::write(&pdf, b"content").unwrap();
+        s.set_pdf(id, Some(pdf)).unwrap();
+        let store_pdf = |s: &mut Store| {
+            crate::files::store_outside(s.db(), &s.lib, &s.dir, &s.settings, &[id], |_| {});
+            s.reload().unwrap();
+            s.lib.paper(id).unwrap().pdf_path.clone().unwrap()
+        };
+        let before = Snapshot::take(&s).unwrap();
+        let mut stored = None;
+        let step = change(&mut s, |s| {
+            s.set_rating(&[id], 4).unwrap();
+            // Meanwhile, in the background.
+            stored = Some(store_pdf(s));
+        });
+        s.undo(&step).unwrap();
+        let p = s.lib.paper(id).unwrap();
+        assert_eq!((p.rating, p.pdf_path.clone()), (0, stored));
+        let mut only_copied = before.clone();
+        only_copied.papers.get_mut(&id).unwrap().pdf_path = p.pdf_path.clone();
+        assert!(Step::between(&before, &only_copied).is_none());
     }
 
     #[test]

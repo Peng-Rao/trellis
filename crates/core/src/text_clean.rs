@@ -137,12 +137,14 @@ pub fn title_similarity(a: &str, b: &str) -> f64 {
     strsim::normalized_levenshtein(&a, &b)
 }
 
-/// A name safe for a file on macOS: no path separators or colons, trimmed.
+/// A name safe for a file: no path separators or colons, nor on Windows what
+/// else it refuses, trimmed.
 pub fn sanitize_filename(name: &str, max_chars: usize) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| match c {
             '/' | ':' | '\\' | '\0' => '-',
+            '?' | '*' | '"' | '<' | '>' | '|' if cfg!(windows) => '-',
             c if c.is_control() => ' ',
             c => c,
         })

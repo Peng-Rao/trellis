@@ -14,6 +14,7 @@ use std::process::{Command, ExitCode};
 
 use trellis_core::db::Database;
 use trellis_core::export::{self, Images};
+use trellis_core::files;
 use trellis_core::library::{Filter, Library, Sort};
 use trellis_core::model::Paper;
 use trellis_core::settings::{Settings, data_dir, database_path};
@@ -51,7 +52,8 @@ REF is a paper id (UUID), citekey or DOI.
 IMPORT:
     SOURCE is a PDF, a folder (searched for PDFs), a .bib or .ris file, or a
     DOI, arXiv id or ISBN to look up. PDFs are looked up online from the DOI,
-    arXiv id or title they contain, and their annotations are read.
+    arXiv id or title they contain, and their annotations are read. Trellis
+    keeps a copy of each PDF; the file you give stays as it is.
     --collection PATH    File the papers in PATH (\"Physics/Optics\"), made if missing
     --tag NAME           Tag the papers; repeat for more tags
     --replace            Update papers already in the library instead of skipping them
@@ -520,8 +522,9 @@ struct ToAdd {
     annotations: Option<(Vec<trellis_core::model::Annotation>, Option<i64>)>,
 }
 
-/// The papers in one SOURCE argument.
-fn read_source(source: &str, online: bool) -> Result<Vec<ToAdd>, String> {
+/// The papers in one SOURCE argument. A PDF with the content of one of the
+/// `known` ones, in the library, is taken for that one.
+fn read_source(source: &str, online: bool, known: &[PathBuf]) -> Result<Vec<ToAdd>, String> {
     use trellis_core::import::{self, Incoming, Source};
     use trellis_core::metadata::{self, Lookup};
 
@@ -545,7 +548,8 @@ fn read_source(source: &str, online: bool) -> Result<Vec<ToAdd>, String> {
             annotations: None,
         }]);
     }
-    let sources = import::expand(&[path.to_path_buf()]);
+    let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+    let sources = import::expand(std::slice::from_ref(&path));
     if sources.is_empty() {
         return Err(format!(
             "nothing to import in {}: give PDFs, folders of PDFs, .bib or .ris files",
@@ -557,7 +561,10 @@ fn read_source(source: &str, online: bool) -> Result<Vec<ToAdd>, String> {
         match &s {
             Source::Pdf(pdf) => {
                 eprintln!("Reading {}", pdf.display());
-                let paper = trellis_pdf::paper_for_import(pdf, online, || {});
+                let mut paper = trellis_pdf::paper_for_import(pdf, online, || {});
+                if let Some(same) = files::same_pdf(known, pdf) {
+                    paper.pdf_path = Some(same.clone());
+                }
                 let annotations = trellis_pdf::annotations(pdf).unwrap_or_else(|e| {
                     eprintln!("  annotations not read: {e}");
                     Vec::new()
@@ -584,7 +591,7 @@ fn read_source(source: &str, online: bool) -> Result<Vec<ToAdd>, String> {
 }
 
 /// `trellis import`: adds papers the way the app's Import does: the same
-/// duplicate check, annotations, and organizing or renaming of PDFs.
+/// duplicate check, annotations, and copies of the PDFs in Trellis's folder.
 fn import(args: &[String]) -> Result<(), String> {
     use trellis_core::store::{AddOutcome, Duplicate};
 
@@ -613,7 +620,9 @@ fn import(args: &[String]) -> Result<(), String> {
 
     let (mut added, mut replaced, mut skipped, mut failed) = (0, 0, 0, 0);
     for source in &sources {
-        let items = match read_source(source, online) {
+        let papers = store.lib.papers.iter();
+        let known: Vec<PathBuf> = papers.filter_map(|p| p.pdf_path.clone()).collect();
+        let items = match read_source(source, online, &known) {
             Ok(items) => items,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -626,16 +635,15 @@ fn import(args: &[String]) -> Result<(), String> {
                 .add(item.incoming, &collections, &tags, policy)
                 .map_err(|e| e.to_string())?;
             let id = outcome.id();
-            let fresh = matches!(outcome, AddOutcome::Added(_));
             if let Some((anns, mtime)) = &item.annotations
                 && !matches!(outcome, AddOutcome::Skipped(_))
             {
                 store
                     .set_annotations(id, anns, *mtime)
                     .map_err(|e| e.to_string())?;
-                if fresh {
-                    place_pdf(&mut store, id);
-                }
+            }
+            if !matches!(outcome, AddOutcome::Skipped(_)) {
+                store_pdf(&mut store, id)?;
             }
             let status = match outcome {
                 AddOutcome::Added(_) => {
@@ -680,22 +688,23 @@ fn import(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Organizes or renames a newly imported PDF, as the settings say.
-fn place_pdf(store: &mut trellis_core::store::Store, id: trellis_core::model::PaperId) {
-    let general = store.settings.general.clone();
-    let Some(mut p) = store.lib.paper(id).cloned() else {
-        return;
-    };
-    match trellis_core::files::place_imported(&p, &store.lib, &general) {
-        Some(Ok(path)) => {
-            p.pdf_path = Some(path);
-            if let Err(e) = store.update(&p) {
-                eprintln!("  PDF moved, but its new place was not saved: {e}");
-            }
-        }
-        Some(Err(e)) => eprintln!("  the PDF was not organized: {e}"),
-        None => {}
+/// Copies a newly imported paper's PDF into Trellis's folder.
+fn store_pdf(
+    store: &mut trellis_core::store::Store,
+    id: trellis_core::model::PaperId,
+) -> Result<(), String> {
+    let (lib, dir, settings) = (&store.lib, &store.dir, &store.settings);
+    if !files::outside(lib, dir).any(|p| p.id == id) {
+        return Ok(());
     }
+    for f in files::store_outside(store.db(), lib, dir, settings, &[id], |_| {}) {
+        eprintln!(
+            "  the PDF was not copied into Trellis's folder: {}: {}",
+            f.path.display(),
+            f.why
+        );
+    }
+    store.reload().map_err(|e| e.to_string())
 }
 
 fn seed_demo(dir: &Path) -> Result<(), String> {
@@ -1002,7 +1011,7 @@ fn seed_demo(dir: &Path) -> Result<(), String> {
             &[],
         ),
     ];
-    let pdf_dir = dir.join("demo-pdfs");
+    let pdf_dir = files::pdf_dir(dir).join("1978");
     std::fs::create_dir_all(&pdf_dir).map_err(|e| e.to_string())?;
     let demo_pdf = pdf_dir.join("rivest-1978.pdf");
     trellis_pdf::write_test_pdf(&demo_pdf)?;

@@ -1,6 +1,6 @@
 # Trellis Help
 
-Trellis is a lightweight reference manager. It links your PDFs where they already live, fills in metadata from academic services, extracts the annotations you made in any PDF reader, and exports notes through your own templates.
+Trellis is a lightweight reference manager. It keeps a copy of your PDFs in its own folder, fills in metadata from academic services, extracts the annotations you made in any PDF reader, and exports notes through your own templates.
 
 ## The window
 
@@ -32,6 +32,8 @@ Trellis is a lightweight reference manager. It links your PDFs where they alread
 ## Adding papers
 
 Use **+** in the toolbar, or drop PDFs, folders (searched recursively), `.bib` or `.ris` files on the window. Papers added while a collection or tag is selected go into it. Trellis reads the PDF's DOI or arXiv id and asks Crossref, OpenAlex, Semantic Scholar, arXiv and DataCite (Open Library and Google Books for ISBNs) for the rest. When a paper is already in your library you choose **Skip** or **Replace**, optionally for the whole import.
+
+Trellis copies every PDF into the `PDFs` folder in its library folder, and the paper opens that copy. The file you added stays where it is, unchanged, and can be moved or deleted without the paper losing its PDF. Settings → General shows the folder, chooses its subfolders and lists the PDFs that could not be copied, with a button to try them again. Those papers keep referring to the original file.
 
 ## Annotations
 

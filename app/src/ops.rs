@@ -7,6 +7,7 @@ use rune::{FileDialogOptions, Tx};
 use trellis_core::export;
 use trellis_core::library::Filter;
 use trellis_core::model::{CollectionId, PaperId, TagId};
+use trellis_core::store::Store;
 
 use crate::state::Trellis;
 
@@ -111,7 +112,7 @@ impl Trellis {
         }
         let papers = self.papers(&ids);
         let default_delete_pdf = self.store.settings.general.delete_pdf_with_paper;
-        let any_pdf = papers.iter().any(|p| p.pdf_exists());
+        let any_pdf = papers.iter().any(|p| self.store.own_pdf(p, &ids).is_some());
         let title = if ids.len() == 1 {
             let t = papers.first().map(|p| p.title.clone()).unwrap_or_default();
             tf!("Delete “{title}”?", title = t)
@@ -121,7 +122,7 @@ impl Trellis {
         self.confirm(
             title,
             t!(
-                "The papers are removed from your library. Linked PDFs stay on disk unless you choose otherwise."
+                "The papers are removed from your library. Their PDFs stay in Trellis’s folder unless you choose otherwise."
             ),
             t!("Delete"),
             any_pdf.then(|| {
@@ -138,8 +139,8 @@ impl Trellis {
         if delete_pdfs {
             // Trash rather than unlink, so a mistaken delete can be recovered.
             for p in self.papers(&ids) {
-                if let Some(path) = p.pdf_path.filter(|p| p.exists())
-                    && let Err(e) = trash(&path)
+                if let Some(path) = self.store.own_pdf(&p, &ids)
+                    && let Err(e) = trash(path)
                 {
                     self.error(tf!(
                         "Could not trash {file}: {e}",
@@ -308,56 +309,46 @@ impl Trellis {
     }
 
     pub fn rename_pdfs(&mut self, ids: &[PaperId]) {
-        let template = self.store.settings.general.rename_template.clone();
-        let mut updated = Vec::new();
-        let mut errors = Vec::new();
-        for mut p in self.papers(ids) {
-            match trellis_core::files::rename(&p, &template) {
-                Ok(path) => {
-                    p.pdf_path = Some(path);
-                    updated.push(p);
-                }
-                Err(e) => errors.push(format!("{}: {e}", p.title)),
-            }
-        }
-        self.mutate(|s| s.update_many(&updated));
-        if errors.is_empty() {
-            self.notify(if updated.len() == 1 {
+        let renamed = self.move_pdfs(ids, Store::rename_pdf);
+        self.report(renamed.map(|n| {
+            if n == 1 {
                 t!("Renamed 1 PDF").to_string()
             } else {
-                tf!("Renamed {n} PDFs", n = updated.len())
-            });
-        } else {
-            self.error(errors.join("\n"));
-        }
+                tf!("Renamed {n} PDFs", n = n)
+            }
+        }));
     }
 
     pub fn organize_pdfs(&mut self, ids: &[PaperId]) {
-        let general = self.store.settings.general.clone();
-        if general.organize_dir.is_none() {
-            self.error(t!("Choose an organize folder in Settings → General first."));
-            return;
-        }
-        let mut updated = Vec::new();
-        let mut errors = Vec::new();
-        for mut p in self.papers(ids) {
-            match trellis_core::files::organize(&p, &self.store.lib, &general) {
-                Ok(path) => {
-                    p.pdf_path = Some(path);
-                    updated.push(p);
-                }
-                Err(e) => errors.push(format!("{}: {e}", p.title)),
-            }
-        }
-        self.mutate(|s| s.update_many(&updated));
-        if errors.is_empty() {
-            self.notify(if updated.len() == 1 {
+        let organized = self.move_pdfs(ids, Store::organize_pdf);
+        self.report(organized.map(|n| {
+            if n == 1 {
                 t!("Organized 1 PDF").to_string()
             } else {
-                tf!("Organized {n} PDFs", n = updated.len())
-            });
+                tf!("Organized {n} PDFs", n = n)
+            }
+        }));
+    }
+
+    /// Renames PDFs in Trellis's folder with `f`: how many, or what failed.
+    fn move_pdfs(
+        &mut self,
+        ids: &[PaperId],
+        f: fn(&mut Store, PaperId) -> Result<PathBuf, String>,
+    ) -> Result<usize, String> {
+        let mut errors = Vec::new();
+        for p in self.papers(ids) {
+            match (f(&mut self.store, p.id), p.pdf_path) {
+                (Ok(to), Some(from)) => self.pdf_moved(p.id, &from, &to),
+                (Ok(_), None) => {}
+                (Err(e), _) => errors.push(format!("{}: {e}", p.title)),
+            }
+        }
+        self.mutate(|s| s.reload());
+        if errors.is_empty() {
+            Ok(ids.len())
         } else {
-            self.error(errors.join("\n"));
+            Err(errors.join("\n"))
         }
     }
 

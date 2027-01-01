@@ -14,6 +14,9 @@
 //! files/<paper>.pdf                            the PDFs
 //! ```
 //!
+//! Every computer keeps its own copies of the PDFs in its library's folder
+//! (see `files.rs`); those in `files/` carry them from one to another.
+//!
 //! A record is one paper, collection, tag, highlight, outline, reading position,
 //! or membership of a paper in a collection or tag. Triggers keep `sync_meta`:
 //! for each record, when it last changed, on which computer, whether it was
@@ -1041,8 +1044,46 @@ pub fn run(db: &mut Database, folder: &Path) -> Result<Report> {
     Ok(report)
 }
 
-/// Copies PDFs into `files/` and points papers without a PDF here at the
-/// copies other computers put there.
+/// The name of a paper's PDF in `files/`.
+pub(crate) fn pdf_name(id: &str) -> String {
+    format!("{id}.pdf")
+}
+
+/// What tells whether a PDF changed: its size and when it was last written.
+fn stamp(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    let written = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
+    Some(format!("{}:{}", meta.len(), written.ok()?.as_nanos()))
+}
+
+/// Remembers that `path`, in the library's folder, is a copy of the paper's
+/// PDF in `files/`: when that one changes, so does this, unless it was
+/// changed here.
+pub(crate) fn follow(conn: &Connection, id: &str, path: &Path) -> Result<()> {
+    set_state(conn, &format!("pdf:{id}"), &stamp(path).unwrap_or_default())
+}
+
+/// The copies [`follow`] remembers, by paper, as they were then.
+fn followed(conn: &Connection) -> Result<HashMap<String, String>> {
+    let mut stmt =
+        conn.prepare("SELECT substr(key, 5), value FROM sync_state WHERE key LIKE 'pdf:%'")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Whether `path` is among the PDFs of the library's folder, whatever links
+/// lead there. Never write to one that is not: it is the user's.
+fn in_library(conn: &Connection, path: &Path) -> bool {
+    let root = conn
+        .path()
+        .and_then(|db| Path::new(db).parent())
+        .and_then(|dir| crate::files::pdf_dir(dir).canonicalize().ok());
+    root.zip(path.canonicalize().ok())
+        .is_some_and(|(root, path)| path.starts_with(root))
+}
+
+/// Copies PDFs into `files/`, points papers without a PDF here at the copies
+/// other computers put there, and brings copies made from those up to date.
 fn sync_pdfs(conn: &Connection, files_dir: &Path) -> Result<(usize, usize)> {
     let mut have: HashSet<String> = HashSet::new();
     let mut placeholders: HashSet<String> = HashSet::new();
@@ -1061,28 +1102,47 @@ fn sync_pdfs(conn: &Connection, files_dir: &Path) -> Result<(usize, usize)> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     drop(stmt);
+    let followed = followed(conn)?;
     let (mut sent, mut received) = (0, 0);
     for (id, path) in papers {
-        let name = format!("{id}.pdf");
+        let name = pdf_name(&id);
         let dest = files_dir.join(&name);
         let local = path.map(PathBuf::from).filter(|p| p.is_file());
         match local {
             Some(src) if src == dest => {}
             Some(src) => {
-                let newer = || -> Option<bool> {
-                    let (a, b) = (
-                        std::fs::metadata(&src).ok()?,
-                        std::fs::metadata(&dest).ok()?,
-                    );
-                    let later =
-                        a.modified().ok()? > b.modified().ok()? + std::time::Duration::from_secs(2);
-                    Some(a.len() != b.len() && later)
-                };
-                if !have.contains(&name) || (!placeholders.contains(&name) && newer() == Some(true))
-                {
+                // `theirs` is `None` too while it waits to be downloaded.
+                let ours = std::fs::metadata(&src).ok();
+                let theirs = std::fs::metadata(&dest).ok();
+                let both = ours.as_ref().zip(theirs.as_ref());
+                let differ = both.is_some_and(|(a, b)| a.len() != b.len() && b.len() > 0);
+                let written =
+                    both.and_then(|(a, b)| Some((a.modified().ok()?, b.modified().ok()?)));
+                let later = written.is_some_and(|(a, b)| a > b + std::time::Duration::from_secs(2));
+                let newer_there = written.is_some_and(|(a, b)| b > a);
+                let follows = followed.get(&id);
+                let unchanged = follows.is_some() && follows == stamp(&src).as_ref();
+                if differ && newer_there && unchanged && in_library(conn, &src) {
+                    // Another computer changed it, and this one did not.
+                    match crate::files::refresh_copy(&dest, &src) {
+                        Ok(()) => {
+                            received += conn.execute(
+                                "UPDATE papers SET pdf_mtime = NULL WHERE id = ?1",
+                                params![id],
+                            )?;
+                            follow(conn, &id, &src)?;
+                        }
+                        Err(e) => tracing::warn!("sync: cannot update {}: {e}", src.display()),
+                    }
+                } else if !have.contains(&name) || (differ && later) {
                     let tmp = files_dir.join(format!(".{name}.tmp"));
                     match std::fs::copy(&src, &tmp).and_then(|_| std::fs::rename(&tmp, &dest)) {
-                        Ok(()) => sent += 1,
+                        Ok(()) => {
+                            sent += 1;
+                            if follows.is_some() {
+                                follow(conn, &id, &src)?;
+                            }
+                        }
                         Err(e) => {
                             let _ = std::fs::remove_file(&tmp);
                             tracing::warn!("sync: cannot copy {}: {e}", src.display());
@@ -1341,6 +1401,104 @@ mod tests {
         // A's own path is untouched, and B's path change is not a change.
         assert_eq!(sync(&mut a, &folder).received, 0);
         assert_eq!(r.devices.len(), 2);
+    }
+
+    /// Brings the PDFs outside a library's folder into it, as the app does
+    /// after a sync. The path of the paper's own.
+    fn store_pdfs(s: &mut Store, id: crate::model::PaperId) -> PathBuf {
+        s.settings.sync.enabled = true;
+        let failed =
+            crate::files::store_outside(s.db(), &s.lib, &s.dir, &s.settings, &[id], |_| {});
+        assert_eq!(failed, []);
+        s.reload().unwrap();
+        s.lib.paper(id).unwrap().pdf_path.clone().unwrap()
+    }
+
+    #[test]
+    fn each_computer_keeps_a_copy_that_follows_changes() {
+        let (root, mut a, mut b, folder) = pair();
+        let id = add(&mut a, "Shared");
+        let original = root.path().join("original.pdf");
+        std::fs::write(&original, b"one").unwrap();
+        a.set_pdf(id, Some(original.clone())).unwrap();
+        let at_a = store_pdfs(&mut a, id);
+        assert_eq!(sync(&mut a, &folder).pdfs_sent, 1);
+        assert_eq!(sync(&mut b, &folder).pdfs_received, 1);
+        let at_b = store_pdfs(&mut b, id);
+        // Named after the paper, not after the file in the sync folder.
+        assert_eq!(
+            at_b,
+            crate::files::pdf_dir(&b.dir).join("Unknown Year/Unknown_Shared.pdf")
+        );
+        assert_eq!(
+            sync(&mut b, &folder),
+            Report {
+                devices: sync(&mut b, &folder).devices,
+                ..Default::default()
+            }
+        );
+
+        // Written on A, such as with an annotation: B gets it, by itself.
+        let write = |path: &Path, text: &str, later: u64| {
+            std::fs::write(path, text).unwrap();
+            let at = std::time::SystemTime::now() + std::time::Duration::from_secs(later);
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(at).unwrap();
+        };
+        write(&at_a, "one, annotated", 10);
+        assert_eq!(sync(&mut a, &folder).pdfs_sent, 1);
+        assert_eq!(sync(&mut b, &folder).pdfs_received, 1);
+        assert_eq!(std::fs::read(&at_b).unwrap(), b"one, annotated");
+
+        // A file of the user's is never written to, even one just like the
+        // copy; nor is a copy by an older version.
+        let (users, theirs) = (root.path().join("users.pdf"), folder.join("files"));
+        let theirs = theirs.join(pdf_name(&id.to_string()));
+        std::fs::copy(&at_b, &users).unwrap();
+        let same = std::fs::metadata(&at_b).unwrap().modified().unwrap();
+        let file = std::fs::File::options().write(true).open(&users).unwrap();
+        file.set_modified(same).unwrap();
+        let now = std::fs::read(&theirs).unwrap();
+        write(&theirs, "one, annotated, again", 15);
+        b.set_pdf(id, Some(users.clone())).unwrap();
+        assert_eq!(sync(&mut b, &folder).pdfs_received, 0);
+        assert_eq!(std::fs::read(&users).unwrap(), b"one, annotated");
+        b.set_pdf(id, Some(at_b.clone())).unwrap();
+        write(&theirs, "older", 5);
+        assert_eq!(sync(&mut b, &folder).pdfs_received, 0);
+        assert_eq!(std::fs::read(&at_b).unwrap(), b"one, annotated");
+        std::fs::write(&theirs, now).unwrap();
+
+        // Written on both: neither loses its own.
+        write(&at_b, "B's", 20);
+        write(&at_a, "A's own version", 30);
+        assert_eq!(sync(&mut a, &folder).pdfs_sent, 1);
+        sync(&mut b, &folder);
+        sync(&mut a, &folder);
+        assert_eq!(std::fs::read(&at_b).unwrap(), b"B's");
+        assert_eq!(std::fs::read(&at_a).unwrap(), b"A's own version");
+        assert_eq!(std::fs::read(&original).unwrap(), b"one");
+    }
+
+    #[test]
+    fn a_pdf_still_downloading_is_waited_for() {
+        let (root, mut a, mut b, folder) = pair();
+        let id = add(&mut a, "Later");
+        let original = root.path().join("original.pdf");
+        std::fs::write(&original, b"content").unwrap();
+        a.set_pdf(id, Some(original)).unwrap();
+        sync(&mut a, &folder);
+        sync(&mut b, &folder);
+        // As iCloud Drive leaves a file it took off the disk.
+        let (file, away) = (
+            folder.join("files").join(pdf_name(&id.to_string())),
+            folder.join("files").join(format!(".{id}.pdf.icloud")),
+        );
+        std::fs::rename(&file, &away).unwrap();
+        assert_eq!(store_pdfs(&mut b, id), file, "no failure, nothing changed");
+        std::fs::rename(&away, &file).unwrap();
+        let stored = store_pdfs(&mut b, id);
+        assert!(crate::files::is_stored(&b.dir, &stored));
     }
 
     #[test]

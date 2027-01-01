@@ -181,17 +181,17 @@ impl Store {
                 "the paper to replace no longer exists".into(),
             ));
         };
-        let keep_pdf = incoming.pdf_path.is_none();
+        // A reference file may name a PDF that is not on this computer.
+        let pdf = incoming
+            .pdf_path
+            .clone()
+            .filter(|new| old.pdf_path.as_ref() != Some(new))
+            .filter(|new| new.is_file() || !old.pdf_exists());
         let rating = old.rating;
         let note = if incoming.note.is_empty() {
             old.note.clone()
         } else {
             incoming.note.clone()
-        };
-        let pdf = if keep_pdf {
-            old.pdf_path.clone()
-        } else {
-            incoming.pdf_path.clone()
         };
         let citekey = old.citekey.clone();
         let added = old.date_added;
@@ -199,8 +199,6 @@ impl Store {
             id: existing,
             rating,
             note,
-            pdf_path: pdf,
-            pdf_mtime: if keep_pdf { old.pdf_mtime } else { None },
             citekey: if incoming.citekey.is_empty() {
                 citekey
             } else {
@@ -209,21 +207,16 @@ impl Store {
             date_added: added,
             ..incoming
         };
-        self.db.update_paper(&old)
+        self.db.update_paper(&old)?;
+        match pdf {
+            Some(pdf) => self.db.set_pdf(existing, Some(&pdf)),
+            None => Ok(()),
+        }
     }
 
     pub fn update(&mut self, p: &Paper) -> Result<()> {
         self.db.update_paper(p)?;
         self.reload()
-    }
-
-    pub fn update_many(&mut self, papers: &[Paper]) -> Result<()> {
-        self.batch(|s| {
-            for p in papers {
-                s.db.update_paper(p)?;
-            }
-            Ok(())
-        })
     }
 
     pub fn set_rating(&mut self, ids: &[PaperId], rating: u8) -> Result<()> {
@@ -242,12 +235,23 @@ impl Store {
         self.reload()
     }
 
-    /// Deletes papers, and their linked PDFs too when asked.
+    /// The PDF that can go when `p` is deleted with `ids`: one in Trellis's
+    /// folder that no other paper has. Files elsewhere are the user's.
+    pub fn own_pdf<'a>(&self, p: &'a Paper, ids: &[PaperId]) -> Option<&'a Path> {
+        let path = p.pdf_path.as_deref()?;
+        let shared = || {
+            let mut papers = self.lib.papers.iter();
+            papers.any(|q| !ids.contains(&q.id) && q.pdf_path.as_deref() == Some(path))
+        };
+        (crate::files::is_stored(&self.dir, path) && path.is_file() && !shared()).then_some(path)
+    }
+
+    /// Deletes papers, and Trellis's copies of their PDFs too when asked.
     pub fn delete(&mut self, ids: &[PaperId], delete_pdfs: bool) -> Result<Vec<String>> {
         let mut failures = Vec::new();
         if delete_pdfs {
             for p in ids.iter().filter_map(|id| self.lib.paper(*id)) {
-                if let Some(path) = p.pdf_path.as_deref().filter(|p| p.exists())
+                if let Some(path) = self.own_pdf(p, ids)
                     && let Err(e) = std::fs::remove_file(path)
                 {
                     failures.push(format!("{}: {e}", path.display()));
@@ -277,15 +281,18 @@ impl Store {
         self.reload()
     }
 
+    /// Brings the snapshot up to date with a PDF copied or renamed in the
+    /// database, without a reload.
+    pub fn pdf_moved(&mut self, id: PaperId, to: &Path) {
+        if let Some(p) = self.lib.papers.iter_mut().find(|p| p.id == id) {
+            p.pdf_path = Some(to.to_path_buf());
+        }
+    }
+
+    /// Gives a paper a PDF, or takes it away. One outside Trellis's folder is
+    /// for [`crate::files::store_outside`] to copy in.
     pub fn set_pdf(&mut self, id: PaperId, path: Option<PathBuf>) -> Result<()> {
-        self.db.connection().execute(
-            "UPDATE papers SET pdf_path = ?1, pdf_mtime = NULL, date_modified = ?2 WHERE id = ?3",
-            rusqlite::params![
-                path.as_deref().map(|p| p.to_string_lossy()),
-                chrono::Utc::now().timestamp(),
-                id.to_string()
-            ],
-        )?;
+        self.db.set_pdf(id, path.as_deref())?;
         if path.is_none() {
             self.db.replace_annotations(id, &[])?;
         }
@@ -613,6 +620,64 @@ mod tests {
         assert_eq!(saved.note, "New note\n\nMore");
         assert_eq!(saved.rating, 5);
         assert!(saved.pdf_path.is_some());
+    }
+
+    #[test]
+    fn an_edit_from_before_keeps_where_the_pdf_is_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let mut read_before = Paper::new("One");
+        read_before.pdf_path = Some(dir.path().join("original.pdf"));
+        store.db().insert_paper(&read_before).unwrap();
+        let stored = dir.path().join("PDFs/one.pdf");
+        store.set_pdf(read_before.id, Some(stored.clone())).unwrap();
+        read_before.title = "New title".into();
+        store.update(&read_before).unwrap();
+        let p = store.lib.paper(read_before.id).unwrap();
+        assert_eq!(
+            (p.title.as_str(), p.pdf_path.as_ref()),
+            ("New title", Some(&stored))
+        );
+    }
+
+    #[test]
+    fn replacing_a_paper_does_not_swap_its_pdf_for_a_missing_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let (kept, other) = (dir.path().join("kept.pdf"), dir.path().join("other.pdf"));
+        std::fs::write(&kept, b"kept").unwrap();
+        let mut replace = |pdf: &Path| {
+            let mut inc = incoming("A Mathematical Theory of Communication");
+            inc.paper.pdf_path = Some(pdf.to_path_buf());
+            let id = store.add(inc, &[], &[], Duplicate::Replace).unwrap().id();
+            store.lib.paper(id).unwrap().pdf_path.clone().unwrap()
+        };
+        assert_eq!(replace(&kept), kept);
+        assert_eq!(replace(&other), kept);
+        std::fs::write(&other, b"other").unwrap();
+        assert_eq!(replace(&other), other);
+    }
+
+    #[test]
+    fn only_trellis_own_pdfs_go_with_their_papers() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("lib")).unwrap();
+        let stored = crate::files::pdf_dir(&store.dir).join("a.pdf");
+        std::fs::create_dir_all(stored.parent().unwrap()).unwrap();
+        let users = dir.path().join("b.pdf");
+        let ids = [&stored, &stored, &users].map(|pdf| {
+            std::fs::write(pdf, b"content").unwrap();
+            let p = Paper::new("One");
+            store.db().insert_paper(&p).unwrap();
+            store.db().set_pdf(p.id, Some(pdf)).unwrap();
+            p.id
+        });
+        store.reload().unwrap();
+        store.delete(&[ids[0], ids[2]], true).unwrap();
+        assert!(stored.exists(), "another paper has it");
+        assert!(users.exists(), "the user's own file");
+        store.delete(&[ids[1]], true).unwrap();
+        assert!(!stored.exists());
     }
 
     fn incoming(title: &str) -> Incoming {

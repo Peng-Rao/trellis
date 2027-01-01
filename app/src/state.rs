@@ -78,6 +78,8 @@ pub enum Modal {
     },
     /// A highlight in a PDF, open to change its colour or note.
     Highlight(Box<crate::reader::HighlightEdit>),
+    /// PDFs that could not be copied into Trellis's folder.
+    NotCopied(Vec<trellis_core::files::NotStored>),
     About,
 }
 
@@ -121,6 +123,7 @@ pub struct Trellis {
     /// Papers whose annotations are being read from their PDF.
     pub annotations_reading: HashSet<PaperId>,
     pub sync: crate::sync::SyncState,
+    pub copies: crate::pdf_copies::PdfCopies,
     pub assistant: crate::assistant::AssistantState,
     pub journals: crate::journal_impact::JournalLookups,
     pub import: Option<crate::jobs::ImportJob>,
@@ -227,6 +230,7 @@ impl Trellis {
             settings,
             annotations_reading: HashSet::new(),
             sync: Default::default(),
+            copies: Default::default(),
             assistant,
             journals: Default::default(),
             import: None,
@@ -383,6 +387,7 @@ impl Trellis {
         self.rebuild();
         self.sync_soon();
         self.journals_soon();
+        self.copy_pdfs();
         out
     }
 

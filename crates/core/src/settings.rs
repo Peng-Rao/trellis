@@ -36,18 +36,11 @@ pub enum Appearance {
     Dark,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum OrganizeMode {
-    #[default]
-    Copy,
-    Move,
-}
-
+/// The subfolders the library's PDFs are sorted into.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OrganizeScheme {
-    /// Straight into the target folder.
+    /// None: straight into the folder.
     Flat,
     #[default]
     Year,
@@ -91,10 +84,6 @@ pub struct General {
     /// Base interface size in logical pixels, independent of PDF zoom.
     #[serde(deserialize_with = "read_font_size")]
     pub font_size: u8,
-    pub organize_enabled: bool,
-    pub organize_on_import: bool,
-    pub organize_dir: Option<PathBuf>,
-    pub organize_mode: OrganizeMode,
     pub organize_scheme: OrganizeScheme,
     pub rename_on_import: bool,
     pub rename_template: String,
@@ -109,10 +98,6 @@ impl Default for General {
             pdf_reader: None,
             appearance: Appearance::System,
             font_size: DEFAULT_FONT_SIZE,
-            organize_enabled: false,
-            organize_on_import: false,
-            organize_dir: None,
-            organize_mode: OrganizeMode::Copy,
             organize_scheme: OrganizeScheme::Year,
             rename_on_import: false,
             rename_template: "{auth}_{year}_{title}".to_string(),
@@ -188,6 +173,9 @@ pub struct Interface {
     pub inspector_tab: usize,
     /// Collections folded in the sidebar.
     pub collapsed: Vec<crate::model::CollectionId>,
+    /// The papers the user was told have a PDF that could not be copied into
+    /// the library's folder, so that it is not said at every launch.
+    pub told_not_stored: Vec<crate::model::PaperId>,
     /// The papers whose PDFs are open in tabs, and the one shown; `None` is
     /// the library.
     pub open_tabs: Vec<crate::model::PaperId>,
@@ -254,6 +242,7 @@ impl Default for Interface {
             assistant_visible: false,
             inspector_tab: 0,
             collapsed: Vec::new(),
+            told_not_stored: Vec::new(),
             open_tabs: Vec::new(),
             active_tab: None,
             reader_outline: true,
@@ -352,7 +341,8 @@ mod tests {
         assert_eq!(Settings::load(dir.path()), s);
         std::fs::write(
             settings_path(dir.path()),
-            "[general]\nappearance = \"dark\"\n",
+            // With a setting Trellis no longer has.
+            "[general]\nappearance = \"dark\"\norganize_mode = \"move\"\n",
         )
         .unwrap();
         let loaded = Settings::load(dir.path());

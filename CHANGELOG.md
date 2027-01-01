@@ -15,6 +15,17 @@ All notable changes to Trellis are recorded here. Versions follow
 - `trellis highlight` and `trellis outline` do the same from the command line, and the Trellis skill teaches them to Claude Code, Codex and other agents. If you installed the skill before, press **Update Skill** in Settings → AI.
 - The licences of the fonts, icons and open-source code built into Trellis come with it, in `THIRD_PARTY_NOTICES.txt`: beside the program on Linux and Windows, and in `Contents/Resources` inside Trellis.app on macOS.
 
+### Changed
+- Trellis now **keeps a copy of every PDF in its own folder**, `PDFs` in the library folder, however you add it: dropped on the window, chosen, moved from Zotero, synced from another Mac, or imported with `trellis import`. Moving or deleting the file you added no longer leaves the paper without its PDF.
+- The PDFs your library already refers to are **copied in when you first open this version**. The originals stay where they are, unchanged, and highlights, notes, tables of contents and reading positions stay with their papers. If a file is missing or can't be copied, its paper is left as it was; Trellis tells you which ones and why, and Settings → General lists them with a **Try Again** button. On a Mac, copies on the same disk take almost no extra space.
+- Papers open Trellis's copy from now on, in the built-in reader and in the one you choose. Annotations you add to the original file in another app no longer show in Trellis.
+- Settings → General has a **PDFs** group in place of Organize PDFs, with the folder and how new PDFs are sorted into subfolders. Choosing another folder, moving files instead of copying them, and organizing on import are gone, as every PDF is copied. **Rename PDF** and **Organize PDF** in a paper's menu change Trellis's copy, never your original.
+- Deleting papers together with their PDFs moves only Trellis's copies to the Trash, never your originals, and never a PDF another paper uses.
+- With sync on, each Mac keeps its own copies of the PDFs, so papers open without waiting for iCloud Drive.
+
+### Fixed
+- Replacing a paper you already have with an import whose PDF is missing keeps the PDF the paper had.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added

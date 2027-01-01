@@ -14,7 +14,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -65,6 +65,15 @@ struct PaperText {
     /// The file and its modification time it was read from.
     of: Option<(PathBuf, Option<i64>)>,
     state: TextState,
+}
+
+impl AssistantState {
+    /// Keeps the text read from a PDF that moved.
+    pub fn pdf_moved(&mut self, from: &Path, to: &Path) {
+        for of in self.texts.values_mut().filter_map(|t| t.of.as_mut()) {
+            crate::pdf_copies::follow(of, from, to);
+        }
+    }
 }
 
 enum TextState {

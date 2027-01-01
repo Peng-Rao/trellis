@@ -88,8 +88,14 @@ struct Processed {
     mtime: Option<i64>,
 }
 
-fn process_pdf(path: PathBuf, progress: PdfReporter) -> Processed {
-    let paper = trellis_pdf::paper_for_import(&path, true, || progress.send(PdfStage::Metadata));
+/// Reads a PDF being imported. One of the `known` PDFs in the library with the
+/// same content takes its place, which makes the paper a duplicate.
+fn process_pdf(path: PathBuf, known: &[PathBuf], progress: PdfReporter) -> Processed {
+    let mut paper =
+        trellis_pdf::paper_for_import(&path, true, || progress.send(PdfStage::Metadata));
+    if let Some(same) = trellis_core::files::same_pdf(known, &path) {
+        paper.pdf_path = Some(same.clone());
+    }
     let annotations = read_annotations(&path, &progress).unwrap_or_default();
     Processed {
         incoming: Incoming {
@@ -245,9 +251,11 @@ impl Trellis {
         for (path, colls, tags) in start {
             let progress = self.begin_pdf_read(&path, PdfStage::Opening);
             let read_id = progress.id;
+            let papers = self.store.lib.papers.iter();
+            let known: Vec<PathBuf> = papers.filter_map(|p| p.pdf_path.clone()).collect();
             self.spawn(
                 "import pdf",
-                move || process_pdf(path, progress),
+                move || process_pdf(path, &known, progress),
                 move |s, p, tx| {
                     s.end_pdf_read(read_id);
                     let Some(job) = s.import.as_mut() else { return };
@@ -352,9 +360,6 @@ impl Trellis {
                 && !matches!(outcome, AddOutcome::Skipped(_))
             {
                 self.mutate(|s| s.set_annotations(id, anns, *mtime));
-                if matches!(outcome, AddOutcome::Added(_)) {
-                    self.place_pdf(id);
-                }
             }
         }
         let Some(job) = self.import.as_mut() else {
@@ -538,24 +543,6 @@ impl Trellis {
         policy: Duplicate,
     ) -> Option<AddOutcome> {
         self.mutate(|s| s.add(incoming, colls, tags, policy))
-    }
-
-    /// After a PDF paper is added: organize or rename its file as configured.
-    fn place_pdf(&mut self, id: PaperId) {
-        let general = self.store.settings.general.clone();
-        let Some(mut p) = self.store.lib.paper(id).cloned() else {
-            return;
-        };
-        let Some(moved) = trellis_core::files::place_imported(&p, &self.store.lib, &general) else {
-            return;
-        };
-        match moved {
-            Ok(path) => {
-                p.pdf_path = Some(path);
-                self.mutate(|s| s.update(&p));
-            }
-            Err(e) => tracing::warn!("could not place the imported PDF: {e}"),
-        }
     }
 
     /// Looks an identifier up and adds the paper it names.

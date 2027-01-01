@@ -12,7 +12,7 @@
 
 **A lightweight reference manager for macOS, Linux and Windows, written in Rust on [Rune](https://github.com/anomalyco/rune).**
 
-Trellis keeps your PDFs where they already are and fills in their metadata. Papers open in tabs beside your library, at the page where you stopped. Select text to highlight it or write a note; Trellis also reads the annotations you made in any other PDF reader, and turns papers and annotations into Markdown notes through templates you write.
+Trellis keeps a copy of your PDFs in its own folder and fills in their metadata. Papers open in tabs beside your library, at the page where you stopped. Select text to highlight it or write a note; Trellis also reads the annotations you made in any other PDF reader, and turns papers and annotations into Markdown notes through templates you write.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/library.png">
@@ -23,7 +23,7 @@ Trellis keeps your PDFs where they already are and fills in their metadata. Pape
 
 ## Overview
 
-- **Your files stay where they are.** Trellis links to PDFs in your own folders. It can organize them into one folder for you, but only when you ask.
+- **Your PDFs in one place.** Trellis copies every PDF you add into its own folder, so a paper keeps its PDF when you tidy up your downloads. The files you add are never moved, changed or deleted.
 - **Metadata fills itself in.** From a PDF, a DOI, an arXiv id or an ISBN, Trellis asks seven open services at once and merges what they know.
 - **A reader built in.** PDFs open in tabs, remember your page and show how far you've read.
 - **Highlights and notes.** Select text to highlight it in one of eight colours or attach a note. Annotations from Preview, Acrobat, Zotero or any other reader are read too.
@@ -35,9 +35,9 @@ Trellis keeps your PDFs where they already are and fills in their metadata. Pape
 
 ## Design principles
 
-### 1. Linked, not locked
+### 1. Kept, not locked in
 
-A reference manager shouldn't own your files. Trellis stores a path to each PDF, never a copy. You can rename and move them through Trellis, or keep the folder structure you already have. A missing file shows as missing instead of disappearing.
+A paper's PDF shouldn't vanish because a folder was tidied up. Trellis keeps its own copy of each one, as an ordinary PDF with a readable name, in plain folders you can browse, search and back up. Your originals stay as they were. A PDF that can't be copied is listed with the reason, and its paper keeps referring to the original.
 
 ### 2. Read where you manage
 
@@ -49,7 +49,7 @@ Trellis does the everyday work of reading and citing, and leaves out what most p
 
 ### 4. Open formats
 
-Your library is one SQLite file in a folder you can back up. Notes are plain Markdown from a template you control. BibTeX and RIS go in and out, and the `trellis` tool reads the library from scripts.
+Your library is one SQLite file and a folder of PDFs, side by side in a folder you can back up. Notes are plain Markdown from a template you control. BibTeX and RIS go in and out, and the `trellis` tool reads the library from scripts.
 
 ## Features
 
@@ -122,13 +122,13 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 ### 9. Files on your terms
 
 - Open a PDF in the built-in reader or one you choose, reveal it in Finder or your file manager, or replace it.
-- Optionally, copy or move PDFs into one folder (an iCloud Drive or Dropbox folder works), sorted by year, collection or the first author's initial, and rename them from a template.
+- Every PDF is copied into the `PDFs` folder in Trellis's library folder, and sorted into subfolders by year, collection or the first author's initial if you like. Copies can be named from a template, when they are added or later. See [Where the library lives](#where-the-library-lives).
 
 ### 10. Automation and backup
 
 - The `trellis` command-line tool searches, shows, reads, renders and exports papers, imports, tags and files them, writes their notes, highlights and outlines their PDFs, and opens them in the app.
 - `trellis://paper/<id>` links lead back to a paper, and a paper picker works with Apple Shortcuts.
-- Back up the whole library to a zip file and restore it.
+- Back up the library's database and settings to a zip file and restore them. The PDFs are not in it; copy the `PDFs` folder to keep those too.
 
 ### 11. AI assistants
 
@@ -147,7 +147,7 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 - Turn on Settings → Sync and the library stays the same on every Mac that does: papers, notes, tags, collections, highlights, tables of contents made in Trellis and reading positions, through iCloud Drive. No account or server beyond iCloud.
 - Changes sync by themselves within seconds. The button at the top right of the window syncs right away.
-- PDFs are copied into the sync folder, so a paper you add on one Mac opens on the others. PDFs you keep elsewhere stay where they are.
+- PDFs sync too, so a paper you add on one Mac opens on the others. Each Mac keeps its own copy, which opens without waiting for iCloud.
 - When the same paper is edited on two Macs, the later change wins. Any folder a sync service mirrors (Dropbox, Syncthing, a network share) works instead of iCloud Drive. See [Sync](#sync).
 
 ## Typical workflows
@@ -213,6 +213,8 @@ For development, `cargo run -p trellis-app` works on every platform.
 | macOS | `~/Library/Application Support/Trellis` |
 | Linux | `~/.local/share/Trellis` (or `$XDG_DATA_HOME/Trellis`) |
 | Windows | `%APPDATA%\Trellis` |
+
+It holds the database, the settings and the `PDFs` folder with a copy of every PDF. PDFs that a library from an earlier version refers to elsewhere are copied in when you open it; the originals stay as they are. On a Mac, a copy on the same disk as its original takes almost no extra space.
 
 To experiment without touching it, point `TRELLIS_DATA_DIR` at another folder and fill it with sample papers:
 
@@ -285,7 +287,7 @@ trellis open vaswani:2017                   # show it in Trellis
 trellis pick --annotations                  # choose a paper in a window, print it
 ```
 
-`trellis import` takes PDFs, folders of PDFs, .bib and .ris files, and DOIs, arXiv ids or ISBNs, and adds them as the app's Import does: PDFs are looked up online (`--offline` skips that) and their annotations read, papers already in the library are skipped (`--replace` updates them), and PDFs are organized or renamed if Settings say so. It prints one line per paper, or JSON with `--json`.
+`trellis import` takes PDFs, folders of PDFs, .bib and .ris files, and DOIs, arXiv ids or ISBNs, and adds them as the app's Import does: PDFs are looked up online (`--offline` skips that) and their annotations read, papers already in the library are skipped (`--replace` updates them), and PDFs are copied into the library folder, sorted and renamed as Settings say. It prints one line per paper, or JSON with `--json`.
 
 `trellis highlight` finds the passage in the PDF's text, whatever its line breaks and hyphens, and highlights it in yellow or the `--color` you name. `trellis outline --set` takes a JSON list such as `[{"title": "1 Introduction", "page": 1, "level": 1}]`, where pages count from 1 and level 2 sits under level 1. Both keep what they make in your library; the PDF is not changed.
 
@@ -338,7 +340,7 @@ All other preferences live in the Settings window and are saved to `settings.tom
 
 ```
 crates/core   trellis-core   Model, SQLite store, search/sort, BibTeX & RIS, metadata services,
-                             templates, export, file organizing, Zotero import, backup, the
+                             templates, export, PDF storage, Zotero import, backup, the
                              assistant's chats and its link to `opencode` (no UI)
 crates/pdf    trellis-pdf    PDF metadata, page text, annotations and region images
 crates/pdfdoc trellis-pdfdoc Opens, reads and renders PDFs with hayro, for trellis-pdf and the

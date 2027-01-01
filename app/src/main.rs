@@ -13,6 +13,7 @@ mod jobs;
 mod journal_impact;
 mod menus;
 mod ops;
+mod pdf_copies;
 mod picker;
 mod reader;
 mod settings_window;
@@ -179,6 +180,7 @@ fn main() {
         let mut s = Trellis::new(store);
         s.handle = Some(handle);
         s.pending_urls = urls;
+        s.copy_all_pdfs();
         s
     })
     .run();
@@ -253,6 +255,10 @@ fn sample_store() -> Store {
             .copied()
     {
         let _ = store.set_pdf(id, Some(pdf));
+        // Now, so that no snapshot shows it being copied.
+        let (lib, dir, settings) = (&store.lib, &store.dir, &store.settings);
+        trellis_core::files::store_outside(store.db(), lib, dir, settings, &[id], |_| {});
+        let _ = store.reload();
         // `TRELLIS_SAMPLE_PAGE=7`: the PDF was last left at that page.
         if let Some(page) = std::env::var("TRELLIS_SAMPLE_PAGE")
             .ok()

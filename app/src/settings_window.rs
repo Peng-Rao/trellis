@@ -11,8 +11,8 @@ use rune_kit::Switch;
 use trellis_core::ai;
 use trellis_core::opencode::{self, Error};
 use trellis_core::settings::{
-    Appearance, DEFAULT_FONT_SIZE, ExportFormat, MAX_FONT_SIZE, MIN_FONT_SIZE, OrganizeMode,
-    OrganizeScheme, Settings,
+    Appearance, DEFAULT_FONT_SIZE, ExportFormat, MAX_FONT_SIZE, MIN_FONT_SIZE, OrganizeScheme,
+    Settings,
 };
 use trellis_core::template;
 
@@ -145,8 +145,15 @@ impl Trellis {
             self.error(t!("Wait for sync to finish before restoring a backup."));
             return;
         }
+        if self.copying_pdfs() {
+            self.error(t!(
+                "Wait until the PDFs are copied before restoring a backup."
+            ));
+            return;
+        }
         let result = trellis_core::backup::restore(&mut self.store, &path);
         self.mutate(|_| Ok(()));
+        self.copy_all_pdfs();
         self.settings = SettingsState::new(&self.store.settings);
         self.settings.section = Section::Backup;
         self.reload_assistant();
@@ -390,11 +397,6 @@ fn general(s: &Trellis, look: &Look) -> El {
         .as_ref()
         .and_then(|r| r.file_stem().map(|s| s.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "Trellis".into());
-    let folder = g
-        .organize_dir
-        .as_ref()
-        .map(|d| d.display().to_string())
-        .unwrap_or_else(|| t!("Not set").into());
     let preview = s
         .store
         .lib
@@ -440,6 +442,82 @@ fn general(s: &Trellis, look: &Look) -> El {
         });
         if size == target { b.opacity(0.4) } else { b }
     };
+    let folder = trellis_core::files::pdf_dir(&s.store.dir);
+    let shown = folder.display().to_string();
+    let mut pdfs = group(look, t!("PDFs"))
+        .child(note(
+            look,
+            t!(
+                "Trellis keeps a copy of every PDF in its own folder, so your papers don’t depend on files elsewhere. The files you import stay where they are, unchanged."
+            ),
+        ))
+        .child(setting_row(
+            look,
+            t!("Folder"),
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    text(shown)
+                        .font(look.ty(12.0, 400.0))
+                        .color(p.text_secondary)
+                        .max_w(300.0)
+                        .truncate_middle(),
+                )
+                .child(button(
+                    look,
+                    "reveal-pdfs",
+                    t!("Show in Finder"),
+                    false,
+                    move |_, tx| {
+                        // Made with the first PDF.
+                        let _ = std::fs::create_dir_all(&folder);
+                        let _ = tx.reveal_path(&folder);
+                    },
+                )),
+        ))
+        .child(setting_row(
+            look,
+            t!("Subfolders"),
+            button(
+                look,
+                "organize-scheme",
+                crate::i18n::t(g.organize_scheme.label()),
+                false,
+                |s, tx| scheme_menu(s, tx),
+            ),
+        ))
+        .child(hint(
+            look,
+            t!(
+                "New PDFs go into these subfolders. To move one that is there already, choose Organize PDF in its paper’s menu."
+            ),
+        ));
+    if let Some(run) = s.copy_progress() {
+        pdfs = pdfs.child(note(
+            look,
+            &format!("{} {}/{}", run.label, run.done, run.total),
+        ));
+    } else if !s.copies.failed.is_empty() {
+        pdfs = pdfs
+            .child(
+                text(t!("These PDFs could not be copied:"))
+                    .font(look.body())
+                    .color(p.text),
+            )
+            .child(crate::pdf_copies::not_copied_list(
+                look,
+                &s.copies.failed,
+                200.0,
+            ))
+            .child(row().child(button(
+                look,
+                "retry-pdfs",
+                t!("Try Again"),
+                false,
+                |s, _| s.retry_pdfs(),
+            )));
+    }
     let mut rename = group(look, t!("Rename PDFs"))
         .child(setting_row(
             look,
@@ -535,72 +613,7 @@ fn general(s: &Trellis, look: &Look) -> El {
                         )),
                 )),
         )
-        .child(
-            group(look, t!("Organize PDFs"))
-                .child(note(
-                    look,
-                    t!(
-                        "Copy or move linked PDFs into one folder — an iCloud Drive or Dropbox folder syncs them — sorted into subfolders."
-                    ),
-                ))
-                .child(setting_row(
-                    look,
-                    t!("Folder"),
-                    row()
-                        .gap(8.0)
-                        .items_center()
-                        .child(
-                            text(folder)
-                                .font(look.ty(12.0, 400.0))
-                                .color(p.text_secondary)
-                                .max_w(300.0)
-                                .truncate_middle(),
-                        )
-                        .child(button(
-                            look,
-                            "choose-folder",
-                            t!("Choose…"),
-                            false,
-                            |s, tx| {
-                                s.choose_path(tx, t!("Use Folder"), true, |st, dir| {
-                                    st.general.organize_dir = Some(dir)
-                                })
-                            },
-                        )),
-                ))
-                .child(setting_row(
-                    look,
-                    t!("Method"),
-                    segmented(
-                        look,
-                        "organize-mode",
-                        &[
-                            (OrganizeMode::Copy, t!("Copy")),
-                            (OrganizeMode::Move, t!("Move")),
-                        ],
-                        g.organize_mode,
-                        |s, v| s.general.organize_mode = v,
-                    ),
-                ))
-                .child(setting_row(
-                    look,
-                    t!("Subfolders"),
-                    button(
-                        look,
-                        "organize-scheme",
-                        crate::i18n::t(g.organize_scheme.label()),
-                        false,
-                        |s, tx| scheme_menu(s, tx),
-                    ),
-                ))
-                .child(setting_row(
-                    look,
-                    t!("Organize automatically on import"),
-                    switch(look, "organize-on-import", g.organize_on_import, |s| {
-                        s.set(|st| st.general.organize_on_import = !st.general.organize_on_import)
-                    }),
-                )),
-        )
+        .child(pdfs)
         .child(rename)
         .child(group(look, t!("Deleting")).child(setting_row(
             look,
@@ -1310,7 +1323,9 @@ fn backup_section(s: &Trellis, look: &Look) -> El {
     let mut restore = group(look, t!("Backup & Restore"))
         .child(note(
             look,
-            t!("A backup holds the library database and settings. Linked PDFs are not included."),
+            t!(
+                "A backup holds the library database and settings. The PDFs are not in it: keep a copy of the PDFs folder in Trellis’s library folder too."
+            ),
         ))
         .child(
             row()

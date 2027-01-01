@@ -65,7 +65,7 @@ impl Trellis {
                 self.answer_duplicate(Duplicate::Replace, all, tx);
             }
             Some(Modal::Highlight(edit)) => self.save_highlight(*edit),
-            Some(Modal::About) | None => {}
+            Some(Modal::About | Modal::NotCopied(_)) | None => {}
         }
     }
 
@@ -287,6 +287,26 @@ pub fn modal_view(s: &Trellis, look: &Look) -> Option<El> {
                             .default_button(),
                         ),
                 );
+        }
+        Modal::NotCopied(failed) => {
+            let title = if failed.len() == 1 {
+                t!("1 PDF could not be copied").to_string()
+            } else {
+                tf!("{n} PDFs could not be copied", n = failed.len())
+            };
+            dialog = dialog
+                .child(title_el(&title))
+                .child(
+                    text(t!("Trellis keeps a copy of every PDF in its own folder. These papers still refer to the files below, and nothing was changed. Trellis tries again when it next starts, or from Settings → General."))
+                        .font(look.body())
+                        .color(p.text_secondary)
+                        .wrap(),
+                )
+                .child(crate::pdf_copies::not_copied_list(look, failed, 240.0))
+                .child(row().w_full().child(spacer()).child(
+                    button(look, "modal-ok", t!("OK"), true, |s, tx| s.close_modal(tx))
+                        .default_button(),
+                ));
         }
         Modal::Form(f) => {
             dialog = dialog
