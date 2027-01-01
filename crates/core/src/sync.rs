@@ -1136,7 +1136,11 @@ fn sync_pdfs(conn: &Connection, files_dir: &Path) -> Result<(usize, usize)> {
                     }
                 } else if !have.contains(&name) || (differ && later) {
                     let tmp = files_dir.join(format!(".{name}.tmp"));
-                    match std::fs::copy(&src, &tmp).and_then(|_| std::fs::rename(&tmp, &dest)) {
+                    // With its modification time, which tells the others
+                    // whether this version is newer than theirs.
+                    let copied = crate::files::complete_copy(&src, &tmp)
+                        .and_then(|()| std::fs::rename(&tmp, &dest));
+                    match copied {
                         Ok(()) => {
                             sent += 1;
                             if follows.is_some() {
@@ -1391,9 +1395,15 @@ mod tests {
         let id = add(&mut a, "With PDF");
         let pdf = root.path().join("paper.pdf");
         std::fs::write(&pdf, b"%PDF-1.4 test").unwrap();
+        let written = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_500_000_000);
+        let file = std::fs::File::options().write(true).open(&pdf).unwrap();
+        file.set_modified(written).unwrap();
         a.set_pdf(id, Some(pdf)).unwrap();
 
         assert_eq!(sync(&mut a, &folder).pdfs_sent, 1);
+        let shared = folder.join("files").join(pdf_name(&id.to_string()));
+        let shared = std::fs::metadata(shared).unwrap();
+        assert_eq!(shared.modified().unwrap(), written, "not when it was sent");
         let r = sync(&mut b, &folder);
         assert_eq!(r.pdfs_received, 1);
         let path = b.lib.paper(id).unwrap().pdf_path.clone().unwrap();

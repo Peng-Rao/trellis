@@ -25,6 +25,7 @@ All notable changes to Trellis are recorded here. Versions follow
 
 ### Fixed
 - Replacing a paper you already have with an import whose PDF is missing keeps the PDF the paper had.
+- Syncing a PDF from a Linux computer keeps the time the file was last changed, so an older version no longer passes for the newer one.
 
 ## [0.4.0] - 2026-12-24
 

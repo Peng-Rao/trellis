@@ -376,7 +376,7 @@ fn remove_abandoned(root: &Path) {
 
 /// Copies `src` to the new file `dest` with its modification time, checks
 /// that the two are the same, and waits until the copy is on the disk.
-fn complete_copy(src: &Path, dest: &Path) -> io::Result<()> {
+pub(crate) fn complete_copy(src: &Path, dest: &Path) -> io::Result<()> {
     let meta = std::fs::metadata(src)?;
     if locked(&meta) {
         // Only the content: a copy with the lock could not be given its name.
@@ -388,6 +388,7 @@ fn complete_copy(src: &Path, dest: &Path) -> io::Result<()> {
     }
     let file = File::options().write(true).open(dest)?;
     // Annotations are read again when this changes, and sync compares it.
+    // `fs::copy` keeps it on macOS and Windows, but not on Linux.
     file.set_modified(meta.modified()?)?;
     file.sync_all()?;
     if !same_content(src, dest)? {
@@ -417,7 +418,9 @@ fn make_writable(path: &Path, meta: &std::fs::Metadata) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         permissions.set_mode(permissions.mode() | 0o600);
     }
+    // The lint is about Unix, where this would let everyone write to it.
     #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
     std::fs::set_permissions(path, permissions)
 }
