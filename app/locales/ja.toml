@@ -406,3 +406,7 @@
 "Marking the PDF…" = "PDF に書き込み中…"
 "Search the web" = "ウェブを検索"
 "Remove this table of contents" = "この目次を削除"
+"A question can have {n} pictures at most." = "1 つの質問に付けられる画像は {n} 枚までです。"
+"Picture" = "画像"
+"Remove" = "削除"
+"The picture could not be read." = "画像を読み込めませんでした。"

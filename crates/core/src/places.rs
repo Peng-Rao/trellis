@@ -367,7 +367,7 @@ pub fn unlinked(answer: &str) -> String {
 
 enum Part<'a> {
     Text(&'a str),
-    /// Code, links and addresses, which stay as they are.
+    /// Code, formulas, links and addresses, which stay as they are.
     Verbatim(&'a str),
     /// The model's link to a paper.
     Ref {
@@ -388,6 +388,8 @@ fn parts(s: &str) -> Vec<Part<'_>> {
         };
         let part = if rest.starts_with('`') || (rest.starts_with("~~~") && line_start()) {
             code(rest, line_start()).map(|n| (n, Part::Verbatim(&rest[..n])))
+        } else if let Some(n) = formula(rest) {
+            Some((n, Part::Verbatim(&rest[..n])))
         } else if rest.starts_with('[') {
             markdown_link(rest)
         } else if rest.starts_with("http://") || rest.starts_with("https://") {
@@ -407,7 +409,11 @@ fn parts(s: &str) -> Vec<Part<'_>> {
             }
             None => {
                 // Past the whole of a run of backticks that opens nothing.
-                let run = rest.len() - rest.trim_start_matches('`').len();
+                let mut run = rest.len() - rest.trim_start_matches('`').len();
+                // A dollar sign written as such opens no formula.
+                if rest.starts_with("\\$") {
+                    run = 2;
+                }
                 i += run.max(rest.chars().next().map_or(1, char::len_utf8));
             }
         }
@@ -444,6 +450,31 @@ fn code(s: &str, line_start: bool) -> Option<usize> {
         at = start + len;
     }
     None
+}
+
+/// The length of the LaTeX formula that `s` starts with: `$x$`, `$$x$$`,
+/// `\(x\)` or `\[x\]`.
+fn formula(s: &str) -> Option<usize> {
+    let marks = [("$$", "$$"), ("\\[", "\\]"), ("\\(", "\\)"), ("$", "$")];
+    let (open, close) = marks.into_iter().find(|(open, _)| s.starts_with(open))?;
+    let inner = &s[open.len()..];
+    let end = if open == "$" {
+        let end = inner
+            .match_indices('$')
+            .map(|(i, _)| i)
+            .find(|i| !inner[..*i].ends_with('\\'))?;
+        let (x, after) = (&inner[..end], &inner[end + 1..]);
+        // `$5 to $6` are prices.
+        let price = x.is_empty()
+            || x.starts_with(char::is_whitespace)
+            || x.ends_with(char::is_whitespace)
+            || x.contains("\n\n")
+            || after.starts_with(|c: char| c.is_ascii_digit());
+        (!price).then_some(end)?
+    } else {
+        inner.find(close)?
+    };
+    Some(open.len() + end + close.len())
 }
 
 fn markdown_link(s: &str) -> Option<(usize, Part<'_>)> {
@@ -682,6 +713,31 @@ mod tests {
             (find_page(&front, "0"), find_page(&front, "9")),
             (None, None)
         );
+    }
+
+    #[test]
+    fn formulas_stay_as_they_are() {
+        let formulas = [
+            "$x_{Table 1}$",
+            "$$\nL = a + b \\tag{Table 1}\n$$",
+            r"\(a \text{ in Table 1}\)",
+            r"\[[Table 1](b)\]",
+            r"$5\$ + \text{Table 1}$",
+        ];
+        for f in formulas {
+            assert!(links(f).is_empty(), "{f}");
+            assert_eq!(links(&format!("{f} and Table 1")), ["Table 1>table/1"]);
+            assert_eq!(unlinked(f), f);
+        }
+        // Prices and lone signs are no formulas.
+        for text in [
+            "$5 in Table 1, $6 later",
+            "US$ in Table 1 or C$",
+            r"\$a in Table 1\$",
+            "$ Table 1 $",
+        ] {
+            assert_eq!(links(text), ["Table 1>table/1"], "{text}");
+        }
     }
 
     #[test]

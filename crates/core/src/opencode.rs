@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::pictures::Picture;
+
 /// Where to get the tool and the subscription.
 pub const SITE: &str = "https://opencode.ai/go";
 /// How a user signs in, in a terminal.
@@ -112,11 +114,14 @@ pub struct Question {
     /// Whether the model may search the web.
     pub web: bool,
     pub text: String,
+    pub pictures: Vec<Picture>,
     /// What the session has not been given yet.
     pub new: Vec<Attachment>,
     /// What it takes to go on in a new session when the old one is gone:
     /// everything given before, and what was said.
     pub before: Vec<Attachment>,
+    /// The pictures in what was said.
+    pub pictures_before: Vec<Picture>,
 }
 
 /// Where the tool is and where Trellis runs it.
@@ -513,9 +518,9 @@ impl Link {
                 Err(e) => return Err(e),
             }
         }
-        let attached: Vec<&Attachment> = match resumed {
-            Some(_) => q.new.iter().collect(),
-            None => q.before.iter().chain(&q.new).collect(),
+        let (before, pictures_before) = match resumed {
+            Some(_) => Default::default(),
+            None => (&q.before[..], &q.pictures_before[..]),
         };
         let session = match resumed {
             Some(id) => id,
@@ -537,14 +542,19 @@ impl Link {
         if stop.load(Ordering::Relaxed) {
             return Ok(());
         }
-        let mut prompt: Vec<Value> = attached
-            .iter()
-            .map(|a| {
-                json!({ "type": "resource", "resource": {
-                    "uri": a.uri, "mimeType": "text/plain", "text": a.text } })
-            })
-            .collect();
-        prompt.push(json!({ "type": "text", "text": q.text }));
+        let text = |a: &Attachment| {
+            json!({ "type": "resource", "resource": {
+                "uri": a.uri, "mimeType": "text/plain", "text": a.text } })
+        };
+        let picture =
+            |p: &Picture| json!({ "type": "image", "mimeType": p.mime, "data": p.base64() });
+        let mut prompt: Vec<Value> = before.iter().map(text).collect();
+        prompt.extend(pictures_before.iter().map(picture));
+        prompt.extend(q.new.iter().map(text));
+        prompt.extend(q.pictures.iter().map(picture));
+        if !q.text.is_empty() {
+            prompt.push(json!({ "type": "text", "text": q.text }));
+        }
         let id = self.request(
             "session/prompt",
             json!({ "sessionId": session, "prompt": prompt }),
@@ -600,7 +610,9 @@ impl Link {
                     }
                 }
                 Some("session_info_update") => {
-                    if let Some(title) = update["title"].as_str().filter(|t| !t.trim().is_empty()) {
+                    // Without words to go by, it says that there are none.
+                    let title = update["title"].as_str().filter(|_| !q.text.is_empty());
+                    if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
                         on(Event::Title(title.trim()));
                     }
                 }
@@ -727,19 +739,34 @@ mod tests {
             model: "opencode-go/glm".into(),
             web: false,
             text: "Why?".into(),
+            pictures: vec![picture(b"now")],
             new: vec![attachment("new")],
             before: vec![attachment("before")],
+            pictures_before: vec![picture(b"then")],
         }
     }
 
-    /// The URIs attached to the prompt that was sent.
+    fn picture(data: &[u8]) -> Picture {
+        Picture {
+            mime: "image/png".into(),
+            data: data.into(),
+            width: 1,
+            height: 1,
+        }
+    }
+
+    /// What is attached to the prompt that was sent: URIs, and pictures'
+    /// data.
     fn attached(sent: &[Value]) -> Vec<String> {
         sent.iter()
             .find(|v| v["method"] == "session/prompt")
             .and_then(|v| v["params"]["prompt"].as_array().cloned())
             .into_iter()
             .flatten()
-            .filter_map(|b| b["resource"]["uri"].as_str().map(str::to_string))
+            .filter_map(|b| {
+                let what = b["resource"]["uri"].as_str().or(b["data"].as_str());
+                what.map(str::to_string)
+            })
             .collect()
     }
 
@@ -778,8 +805,13 @@ mod tests {
         let (result, seen) = collect(&mut link, &question(None));
         assert_eq!(result, Ok(()));
         assert_eq!(seen, ["session ses_1", "title Reasons", "Be", "cause."]);
+        // A picture alone gives no name to go by, and sends no empty text.
+        let mut wordless = question(None);
+        wordless.text.clear();
+        let (_, seen) = collect(&mut link, &wordless);
+        assert_eq!(seen, ["session ses_1", "Be", "cause."]);
         let sent = sent.lock().unwrap();
-        assert_eq!(attached(&sent), ["before", "new"]);
+        assert_eq!(attached(&sent), ["before", "dGhlbg==", "new", "bm93"]);
         // The agent without tools and the model, before anything is asked.
         let options: Vec<_> = sent
             .iter()
@@ -853,7 +885,7 @@ mod tests {
         let (result, seen) = collect(&mut link, &question(Some("ses_1")));
         assert_eq!(result, Ok(()));
         assert!(seen.is_empty());
-        assert_eq!(attached(&sent.lock().unwrap()), ["new"]);
+        assert_eq!(attached(&sent.lock().unwrap()), ["new", "bm93"]);
     }
 
     #[test]
@@ -866,7 +898,10 @@ mod tests {
         });
         let (result, seen) = collect(&mut link, &question(Some("ses_1")));
         assert_eq!((result, seen), (Ok(()), vec!["session ses_2".to_string()]));
-        assert_eq!(attached(&sent.lock().unwrap()), ["before", "new"]);
+        assert_eq!(
+            attached(&sent.lock().unwrap()),
+            ["before", "dGhlbg==", "new", "bm93"]
+        );
     }
 
     #[test]

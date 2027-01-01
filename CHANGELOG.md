@@ -6,6 +6,8 @@ All notable changes to Trellis are recorded here. Versions follow
 ## [Unreleased]
 
 ### Added
+- **Paste pictures** into a question to the assistant: a screenshot of a figure, a copied image, or copied PNG, JPEG, WebP and GIF files. They show above your question, where ✕ takes one out again, and are kept with the chat. GLM-5.3 and DeepSeek V4 Pro can't see pictures; the other models can.
+- **Formulas** in the assistant's answers are drawn as mathematics instead of LaTeX code. One that is wider than the panel scrolls sideways, and **Copy** still gives you the LaTeX.
 - Trellis reopens with the PDF tabs you had open, each at the page where you stopped.
 - The assistant can **search the web**. It looks things up when you ask or when the papers don't hold the answer, and links the pages it used. The globe under the question turns this off and on. Searches go through OpenCode to the search service it uses.
 - The assistant can **highlight passages and add notes** in the PDFs you add to a chat, and **make a table of contents** for a PDF that lacks a good one. Just ask: "highlight the main claims" or "make an outline". Its answer says what it added and what it couldn't find in the PDF, ⌘Z takes all of it back in one step, and it can't change or delete the highlights you have.

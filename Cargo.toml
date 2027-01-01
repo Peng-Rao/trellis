@@ -15,7 +15,7 @@ rust-version = "1.100"
 # or Cargo builds two copies of it; bump them together on purpose.
 [workspace.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "98390fee5707b65f9a311d12433aa5456f05ad9c", features = ["native-file-dialog"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "98390fee5707b65f9a311d12433aa5456f05ad9c", default-features = false, features = ["shell-layout", "table", "menu", "markdown"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "98390fee5707b65f9a311d12433aa5456f05ad9c", default-features = false, features = ["shell-layout", "table", "menu", "markdown", "math"] }
 trellis-core = { path = "crates/core" }
 trellis-pdf = { path = "crates/pdf" }
 trellis-pdfdoc = { path = "crates/pdfdoc" }

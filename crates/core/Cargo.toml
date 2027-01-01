@@ -23,6 +23,8 @@ quick-xml.workspace = true
 dirs.workspace = true
 deunicode.workspace = true
 flate2.workspace = true
+base64 = { version = "0.23", default-features = false, features = ["std"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 
 [dev-dependencies]
 tempfile.workspace = true

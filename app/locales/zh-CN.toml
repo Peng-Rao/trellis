@@ -406,3 +406,7 @@
 "Marking the PDF…" = "正在标注 PDF…"
 "Search the web" = "搜索网页"
 "Remove this table of contents" = "移除这份目录"
+"A question can have {n} pictures at most." = "一个问题最多可附 {n} 张图片。"
+"Picture" = "图片"
+"Remove" = "移除"
+"The picture could not be read." = "无法读取这张图片。"

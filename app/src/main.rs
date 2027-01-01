@@ -89,6 +89,7 @@ fn main() {
     let spec = AppSpec::<Trellis> {
         min_size: Some(window_state::MIN_SIZE),
         poll: Some(poll),
+        setup: Some(|s: &mut Trellis, wake| s.assistant.math.set_waker(wake)),
         on_key: Some(actions::on_key),
         scenes: &[
             ("library", |_| {}),

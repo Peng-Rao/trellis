@@ -132,7 +132,7 @@ Your library is one SQLite file in a folder you can back up. Notes are plain Mar
 
 ### 11. AI assistants
 
-- The assistant panel (the button at the top right, or ⌥⌘A) answers questions about the papers you add to a chat, from their PDFs' text and with page numbers. It can search the web, and highlight passages or make a table of contents when you ask. It uses your OpenCode Go subscription, and your chats are kept. See [The assistant panel](#the-assistant-panel).
+- The assistant panel (the button at the top right, or ⌥⌘A) answers questions about the papers you add to a chat, from their PDFs' text and with page numbers. You can paste pictures into a question, and formulas in the answers are drawn as mathematics. It can search the web, and highlight passages or make a table of contents when you ask. It uses your OpenCode Go subscription, and your chats are kept. See [The assistant panel](#the-assistant-panel).
 - A Trellis skill teaches your agent to answer from your library, cite with your citekeys and give page numbers. The agent works through the `trellis` command-line tool: it can search, read, highlight and outline PDFs, cite, write notes, tag and file papers and add new ones, and never delete anything.
 - Settings → AI installs the skill for Claude Code and Codex in one click, and gives you a prompt that has any other agent install it. See [AI assistants](#ai-assistants).
 
@@ -303,11 +303,13 @@ The panel on the right of the window asks a model from your [OpenCode Go](https:
 4. Click a page, table, figure, section or equation named in an answer, like "Table 1" or "p. 4", to open the PDF there.
 5. Ask for changes too: "highlight the main claims in green", "note the limitations", "make a table of contents". The answer says what was added and what couldn't be found, and <kbd>⌘Z</kbd> takes it back.
 
+Paste a picture into the question, such as a screenshot of a figure, a copied image or an image file, to ask about what a PDF's text leaves out. A question can have up to 10. GLM-5.3 and DeepSeek V4 Pro can't see pictures; the other models can. Formulas in answers are drawn as mathematics, and **Copy** gives you their LaTeX.
+
 The globe under the question lets the model search the web, and is on until you turn it off. It looks things up when you ask, or when the papers don't hold the answer, and links the pages it used.
 
 A paper's details and the text of its PDF go along with your next question; scanned PDFs without text send only the details. Very long papers may lose their last pages, and Trellis says so. Chats are kept in your library, and are not synced; each one continues as a session of OpenCode's, and deleting a chat deletes that session too.
 
-Your questions and the papers' text are sent to OpenCode and the provider of the model you pick. Trellis doesn't list the models marked as contributor models, whose providers train on what they are sent. When it searches the web, its searches go to the search service OpenCode uses; if you haven't chosen one in OpenCode, OpenCode picks one.
+Your questions, the pictures in them and the papers' text are sent to OpenCode and the provider of the model you pick. Trellis doesn't list the models marked as contributor models, whose providers train on what they are sent. When it searches the web, its searches go to the search service OpenCode uses; if you haven't chosen one in OpenCode, OpenCode picks one.
 
 Web search is the model's only tool: it can't read files, run commands or open web addresses. Highlights and tables of contents are written in its answer, and Trellis checks them against the text of the papers in the chat before adding them to your library. The model can't change or delete the highlights you have.
 

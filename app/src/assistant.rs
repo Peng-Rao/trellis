@@ -5,6 +5,7 @@
 //! Each chat is kept in the library's database with the papers added to it,
 //! and goes on in a session of OpenCode's. A paper's text goes along with the
 //! first question after it was added; the session remembers it from there.
+//! Pictures pasted into a question are kept and sent with it.
 //!
 //! The model can search the web when the user lets it. What it is asked to
 //! highlight or outline comes at the end of its answer, and Trellis makes the
@@ -19,14 +20,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rune::{
-    Color, El, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx, col, el, icon, row, spacer, text,
-    text_input,
+    ClipboardContent, Color, El, Pixels, PopupItem, PopupMenu, ScrollSpec, SurfaceFit, TextEdit,
+    Tx, col, el, icon, row, spacer, text, text_input,
 };
 use rune_kit::shell::PaneState;
 use trellis_core::chat::{self, Chat, ChatId, Message, Source};
 use trellis_core::edits::{self, Plan};
 use trellis_core::model::PaperId;
 use trellis_core::opencode::{Attachment, Catalogue, Error, Event, Model, Question, Tool};
+use trellis_core::pictures::{self, Picture};
 use trellis_core::places::{self, Kind, Places};
 use trellis_core::store::Store;
 
@@ -46,6 +48,14 @@ const DRAFT: &str = "assistant-draft";
 const SCROLL: &str = "assistant-scroll";
 /// How often an arriving answer is drawn.
 const FLUSH: Duration = Duration::from_millis(50);
+
+/// The space on either side of the conversation.
+const MARGIN: f32 = 16.;
+
+/// The longest side, in points, of a picture in the conversation, and that of
+/// one in the question being written.
+const PICTURE: f32 = 220.;
+const THUMBNAIL: f32 = 56.;
 
 /// A PDF's text by page: each page's label and what is on it.
 type Pages = Arc<Vec<(String, String)>>;
@@ -100,6 +110,14 @@ pub struct AssistantState {
     chat: Chat,
     messages: Vec<Message>,
     draft: TextEdit,
+    /// The pictures in the question being written, and how many pastes are
+    /// still being read.
+    pictures: Vec<Picture>,
+    pasting: usize,
+    /// The pictures shown, as they are drawn; `None` until they are decoded.
+    drawn: Vec<(Arc<[u8]>, Option<Pixels>)>,
+    /// Draws the formulas in answers, in the background.
+    pub math: rune_kit::math::Client,
     texts: HashMap<PaperId, PaperText>,
     /// The answers shown, with their links, by what they were made from.
     linked: RefCell<HashMap<u64, String>>,
@@ -133,6 +151,10 @@ impl AssistantState {
             chat: Chat::new(Vec::new()),
             messages: Vec::new(),
             draft: TextEdit::new(""),
+            pictures: Vec::new(),
+            pasting: 0,
+            drawn: Vec::new(),
+            math: Default::default(),
             texts: HashMap::new(),
             linked: RefCell::default(),
             history: false,
@@ -154,6 +176,14 @@ impl AssistantState {
                 .get(id)
                 .is_none_or(|t| matches!(t.state, TextState::Reading))
         })
+    }
+
+    fn drawn(&self, picture: &Picture) -> Option<&Pixels> {
+        let found = self
+            .drawn
+            .iter()
+            .find(|(data, _)| Arc::ptr_eq(data, &picture.data))?;
+        found.1.as_ref()
     }
 
     fn places(&self, id: PaperId) -> Option<&Places> {
@@ -229,6 +259,7 @@ impl AssistantState {
                 mine: true,
                 text: self.chat.title.clone(),
                 model: String::new(),
+                pictures: Vec::new(),
             },
             Message {
                 mine: false,
@@ -238,6 +269,7 @@ impl AssistantState {
                        The text doesn't say how many people took part."
                     .into(),
                 model: "GLM-5.3".into(),
+                pictures: Vec::new(),
             },
         ];
     }
@@ -489,6 +521,85 @@ impl Trellis {
         if matches!(self.assistant.status, Status::Unknown) {
             self.check_opencode();
         }
+        self.draw_pictures();
+    }
+
+    /// Decodes the pictures that came into view, and forgets those that left.
+    fn draw_pictures(&mut self) {
+        let a = &mut self.assistant;
+        let sent = a.messages.iter().flat_map(|m| &m.pictures);
+        let shown: Vec<&Picture> = sent.chain(&a.pictures).collect();
+        a.drawn
+            .retain(|(data, _)| shown.iter().any(|p| Arc::ptr_eq(data, &p.data)));
+        let mut new = Vec::new();
+        for p in shown {
+            if !a.drawn.iter().any(|(data, _)| Arc::ptr_eq(data, &p.data)) {
+                a.drawn.push((p.data.clone(), None));
+                new.push(p.clone());
+            }
+        }
+        for p in new {
+            self.spawn(
+                "draw a picture in the chat",
+                // Sharp on screens with two pixels to the point.
+                move || (p.pixels(2 * PICTURE as u32), p.data),
+                |s, (pixels, data), _| {
+                    let mut drawn = s.assistant.drawn.iter_mut();
+                    if let Some((_, to)) = drawn.find(|(d, _)| Arc::ptr_eq(d, &data)) {
+                        *to = pixels.map(|(w, h, rgba)| Pixels::from_rgba(w, h, rgba));
+                    }
+                },
+            );
+        }
+    }
+
+    /// Takes the pictures of a paste into the question. `false` leaves the
+    /// paste to the text field.
+    fn paste_pictures(&mut self, pasted: &ClipboardContent) -> bool {
+        // Files come with their names as text and their icons as pictures.
+        let files: Vec<PathBuf> = pasted
+            .files()
+            .iter()
+            .filter(|f| Picture::is_one(f))
+            .cloned()
+            .collect();
+        // What has text of its own, like cells of a spreadsheet, is text.
+        let text = pasted.text();
+        let image = pasted
+            .image()
+            .filter(|_| pasted.files().is_empty())
+            .filter(|_| text.trim().is_empty() || pictures::is_address(text))
+            .cloned();
+        if files.is_empty() && image.is_none() {
+            return false;
+        }
+        self.assistant.pasting += 1;
+        self.spawn(
+            "read pasted pictures",
+            move || {
+                let files = files.iter().map(|f| Picture::open(f));
+                let image = image.iter().map(|i| Picture::new(i.png()));
+                files.chain(image).collect::<Vec<_>>()
+            },
+            |s, read, _| {
+                let a = &mut s.assistant;
+                a.pasting = a.pasting.saturating_sub(1);
+                let failed = read.iter().any(Option::is_none);
+                a.pictures.extend(read.into_iter().flatten());
+                let many = a.pictures.len() > pictures::MAX;
+                a.pictures.truncate(pictures::MAX);
+                if failed {
+                    s.error(t!("The picture could not be read."));
+                }
+                if many {
+                    s.error(tf!(
+                        "A question can have {n} pictures at most.",
+                        n = pictures::MAX
+                    ));
+                }
+            },
+        );
+        true
     }
 
     /// Opens a paper's PDF where an answer points.
@@ -549,7 +660,8 @@ impl Trellis {
         matches!(a.status, Status::Ready(_))
             && a.run.is_none()
             && !a.reading()
-            && !a.draft.text.trim().is_empty()
+            && a.pasting == 0
+            && !(a.draft.text.trim().is_empty() && a.pictures.is_empty())
     }
 
     fn send(&mut self, tx: &mut Tx) {
@@ -558,13 +670,19 @@ impl Trellis {
         }
         let question = self.assistant.draft.text.trim().to_string();
         let mut chat = self.assistant.chat.clone();
-        if chat.title.is_empty() {
-            chat.title = chat::title_from(&question);
+        // Named by the first question with words in it.
+        let asked = &self.assistant.messages;
+        if !asked.iter().any(|m| m.mine && !m.text.is_empty()) {
+            chat.title = match chat::title_from(&question) {
+                title if title.is_empty() => t!("Picture").into(),
+                title => title,
+            };
         }
         let message = Message {
             mine: true,
             text: question,
             model: String::new(),
+            pictures: self.assistant.pictures.clone(),
         };
         if !self.record(chat, message) {
             return;
@@ -572,6 +690,7 @@ impl Trellis {
         let mut draft = TextEdit::new("");
         draft.focused = self.assistant.draft.focused;
         self.assistant.draft = draft;
+        self.assistant.pictures.clear();
         tx.scroll_to_bottom(SCROLL);
         self.ask();
     }
@@ -643,6 +762,8 @@ impl Trellis {
             model: model.id,
             web: self.store.settings.assistant.web_search,
             text: question.text.clone(),
+            pictures: question.pictures.clone(),
+            pictures_before: said.iter().flat_map(|m| m.pictures.clone()).collect(),
             ..Default::default()
         };
         let said = said.to_vec();
@@ -833,6 +954,7 @@ impl Trellis {
                 mine: false,
                 text: text.to_string(),
                 model: run.model,
+                pictures: Vec::new(),
             };
             self.record(chat.clone(), message);
         }
@@ -1156,7 +1278,7 @@ fn conversation(s: &Trellis, look: &Look) -> El {
     let run = a.running_here();
     let mut list = col()
         .w_full()
-        .px(16.0)
+        .px(MARGIN)
         .pt(8.0)
         .pb(16.0)
         .gap(16.0)
@@ -1175,9 +1297,9 @@ fn conversation(s: &Trellis, look: &Look) -> El {
     let sources = a.sources();
     for (i, m) in a.messages.iter().enumerate() {
         list = list.child(if m.mine {
-            question(look, i, &m.text)
+            question(a, look, i, m)
         } else {
-            answer(look, i, &a.linked(&m.text, &sources), Some(m))
+            answer(a, look, i, &a.linked(&m.text, &sources), Some(m))
         });
     }
     if let Some(r) = run {
@@ -1190,7 +1312,7 @@ fn conversation(s: &Trellis, look: &Look) -> El {
             body.is_empty().then(|| t!("Thinking…").to_string())
         };
         if !body.is_empty() {
-            list = list.child(answer(look, a.messages.len(), &body, None));
+            list = list.child(answer(a, look, a.messages.len(), &body, None));
         }
         if let Some(doing) = doing {
             list = list.child(
@@ -1236,26 +1358,106 @@ fn conversation(s: &Trellis, look: &Look) -> El {
     scroller(SCROLL, true).child(list)
 }
 
-fn question(look: &Look, i: usize, body: &str) -> El {
+fn question(a: &AssistantState, look: &Look, i: usize, m: &Message) -> El {
     let p = look.p;
-    row().w_full().pl(32.0).justify_end().child(
-        text(body.to_string())
-            .key(format!("message-{i}"))
-            .font(look.body())
-            .color(p.text)
-            .wrap()
-            .selectable(true)
-            .shrink()
-            .px(12.0)
-            .py(8.0)
-            .radius(12.0)
-            .fill(p.chip),
-    )
+    let mut c = col().w_full().pl(32.0).gap(6.0).items_end();
+    if !m.pictures.is_empty() {
+        let pictures = m.pictures.iter().map(|picture| {
+            let (w, h) = (picture.width.max(1) as f32, picture.height.max(1) as f32);
+            // Small ones at their own size on a screen with two pixels to
+            // the point.
+            let scale = (PICTURE / w.max(h)).min(0.5);
+            self::picture(a, look, picture)
+                .size((w * scale).max(8.0), (h * scale).max(8.0))
+                .radius(8.0)
+        });
+        c = c.child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .justify_end()
+                .gap(6.0)
+                .children(pictures),
+        );
+    }
+    if !m.text.is_empty() {
+        c = c.child(
+            text(m.text.clone())
+                .key(format!("message-{i}"))
+                .font(look.body())
+                .color(p.text)
+                .wrap()
+                .selectable(true)
+                .max_w_full()
+                .px(12.0)
+                .py(8.0)
+                .radius(12.0)
+                .fill(p.chip),
+        );
+    }
+    c
+}
+
+/// A picture of the user's, or the space it takes until it is decoded.
+fn picture(a: &AssistantState, look: &Look, picture: &Picture) -> El {
+    let e = el()
+        .role("image")
+        .label(t!("Picture"))
+        .border(1.0, look.p.separator);
+    match a.drawn(picture) {
+        Some(pixels) => e.pixels_fit(pixels, SurfaceFit::Fill),
+        None => e.fill(look.p.chip),
+    }
+}
+
+/// The pictures in the question being written, each with a button to take it
+/// out again.
+fn thumbnails(a: &AssistantState, look: &Look) -> El {
+    let p = look.p;
+    let pictures = a.pictures.iter().enumerate().map(|(i, one)| {
+        picture(a, look, one)
+            .key(format!("picture-{i}"))
+            .size(THUMBNAIL, THUMBNAIL)
+            .radius(8.0)
+            .child(
+                el().key(format!("picture-remove-{i}"))
+                    .role("button")
+                    .label(t!("Remove"))
+                    .help(t!("Remove"))
+                    .focusable(true)
+                    .pin(None, Some(3.0), Some(3.0), None)
+                    .size(18.0, 18.0)
+                    .center()
+                    .radius(9.0)
+                    .fill(p.window)
+                    .border(1.0, p.separator)
+                    .on_press(move |s: &mut Trellis| {
+                        if i < s.assistant.pictures.len() {
+                            s.assistant.pictures.remove(i);
+                        }
+                    })
+                    .child(icon(&icons::X, 10.0).color(p.text_secondary)),
+            )
+    });
+    let waiting = (a.pasting > 0).then(|| {
+        el().key("picture-waiting")
+            .size(THUMBNAIL, THUMBNAIL)
+            .radius(8.0)
+            .fill(p.chip)
+    });
+    row()
+        .w_full()
+        .flex_wrap()
+        .gap(6.0)
+        .children(pictures.chain(waiting))
 }
 
 /// An answer as Markdown, and the message it is once it has all arrived.
-fn answer(look: &Look, i: usize, body: &str, message: Option<&Message>) -> El {
+fn answer(a: &AssistantState, look: &Look, i: usize, body: &str, message: Option<&Message>) -> El {
     let p = look.p;
+    // Formulas wider than this scroll sideways.
+    let style = rune_kit::MarkdownStyle::from_kit(&look.kit)
+        .text_width((a.pane.width() - 2.0 * MARGIN).max(0.0));
     let markdown = rune_kit::Markdown::new(body.to_string())
         .key(format!("message-{i}"))
         .selectable(true)
@@ -1269,6 +1471,7 @@ fn answer(look: &Look, i: usize, body: &str, message: Option<&Message>) -> El {
                 s.open_place(paper, place);
             }
         })
+        .style(style)
         .build(&look.kit);
     let mut c = col().w_full().gap(4.0).child(markdown);
     if let Some(m) = message {
@@ -1448,6 +1651,7 @@ fn composer(s: &Trellis, look: &Look) -> El {
         .min_h(look.px(40.0))
         .max_h(look.px(160.0))
         .on_edit(|s: &mut Trellis| &mut s.assistant.draft)
+        .on_input_paste(|s: &mut Trellis, pasted, _| s.paste_pictures(pasted))
         .on_submit(|s: &mut Trellis, tx: &mut Tx| s.send(tx));
     let model = a
         .model(&s.store.settings.assistant.model)
@@ -1534,17 +1738,17 @@ fn composer(s: &Trellis, look: &Look) -> El {
     if offered.is_some() || !a.chat.papers.is_empty() {
         c = c.child(papers);
     }
-    c.child(
-        col()
-            .w_full()
-            .gap(4.0)
-            .padding(8.0)
-            .radius(10.0)
-            .fill(p.window)
-            .border(1.0, p.separator)
-            .child(draft)
-            .child(tools),
-    )
+    let mut input = col()
+        .w_full()
+        .gap(4.0)
+        .padding(8.0)
+        .radius(10.0)
+        .fill(p.window)
+        .border(1.0, p.separator);
+    if !a.pictures.is_empty() || a.pasting > 0 {
+        input = input.child(thumbnails(a, look));
+    }
+    c.child(input.child(draft).child(tools))
 }
 
 impl AssistantState {

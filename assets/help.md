@@ -58,7 +58,7 @@ trellis outline vaswani:2017                  # a PDF's table of contents
 
 In Shortcuts, use *Run Shell Script* with one of these commands and pass the output to Obsidian, Bear, Notion or the clipboard. `trellis://paper/<id>` links (the `trellisurl` template variable) open a paper in Trellis.
 
-The assistant panel (⌥⌘A, or the button at the top right) answers questions about the papers you add to it, with your OpenCode Go subscription. It needs the `opencode` command-line tool, signed in with `opencode auth login`; Settings → AI shows whether it is connected. Click a page, table, figure, section or equation in an answer to open the PDF there.
+The assistant panel (⌥⌘A, or the button at the top right) answers questions about the papers you add to it, with your OpenCode Go subscription. It needs the `opencode` command-line tool, signed in with `opencode auth login`; Settings → AI shows whether it is connected. Click a page, table, figure, section or equation in an answer to open the PDF there. Paste a picture into the question to ask about a figure.
 
 The assistant can change things too. Ask it to highlight passages, add notes or make a table of contents, and its answer says what it added; ⌘Z takes it back. A table of contents it made shows in place of the PDF’s own, and the ✕ above it brings that one back. The PDF file itself is never changed. The globe under the question turns web search on and off.
 

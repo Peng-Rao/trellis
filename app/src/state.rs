@@ -621,6 +621,7 @@ impl Trellis {
         self.inspector.sync(&self.store, &self.selection);
         self.sync_preview();
         self.assistant_tick();
+        changed |= self.assistant.math.changed();
         self.save_layout_if_changed();
         for due in [self.sync_tick(), self.journals_tick()]
             .into_iter()
