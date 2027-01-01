@@ -3,7 +3,7 @@
 All notable changes to Trellis are recorded here. Versions follow
 [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.4.1] - 2027-01-01
 
 ### Added
 - **Paste pictures** into a question to the assistant: a screenshot of a figure, a copied image, or copied PNG, JPEG, WebP and GIF files. They show above your question, where ✕ takes one out again, and are kept with the chat. GLM-5.3 and DeepSeek V4 Pro can't see pictures; the other models can.
@@ -26,6 +26,16 @@ All notable changes to Trellis are recorded here. Versions follow
 ### Fixed
 - Replacing a paper you already have with an import whose PDF is missing keeps the PDF the paper had.
 - Syncing a PDF from a Linux computer keeps the time the file was last changed, so an older version no longer passes for the newer one.
+
+### Download
+
+| Platform | Installer | Archive |
+| --- | --- | --- |
+| macOS 14+ (Apple silicon) | `Trellis-0.4.1-macos-arm64.dmg`: open it and drag Trellis to Applications | `Trellis-0.4.1-macos-arm64.zip` |
+| Linux x64 (Debian, Ubuntu) | `trellis_0.4.1_amd64.deb`: `sudo apt install ./trellis_0.4.1_amd64.deb` | `Trellis-0.4.1-linux-x64.tar.gz` |
+| Windows 10/11 x64 | `Trellis-0.4.1-windows-x64-setup.exe` | `Trellis-0.4.1-windows-x64.zip` |
+
+The builds are not code-signed yet: on macOS, right-click Trellis and choose **Open** the first time; on Windows, choose **More info → Run anyway** in SmartScreen. `SHA256SUMS.txt` lists every file's checksum.
 
 ## [0.4.0] - 2026-12-24
 
